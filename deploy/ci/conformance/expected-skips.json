@@ -1,1 +1,44 @@
-[]
+[
+  {
+    "test-name": "oidcc-scope-profile",
+    "variant": "*",
+    "configuration-filename": "*",
+    "comment": "scopes_supported is openid and offline_access only, so the module has nothing to request (Story 2.11 scope rule, AuthorizeEndpoint.GrantableScopes; FR-23)."
+  },
+  {
+    "test-name": "oidcc-scope-email",
+    "variant": "*",
+    "configuration-filename": "*",
+    "comment": "scopes_supported is openid and offline_access only, so the module has nothing to request (Story 2.11 scope rule, AuthorizeEndpoint.GrantableScopes; FR-23)."
+  },
+  {
+    "test-name": "oidcc-scope-address",
+    "variant": "*",
+    "configuration-filename": "*",
+    "comment": "scopes_supported is openid and offline_access only, so the module has nothing to request (Story 2.11 scope rule, AuthorizeEndpoint.GrantableScopes; FR-23)."
+  },
+  {
+    "test-name": "oidcc-scope-phone",
+    "variant": "*",
+    "configuration-filename": "*",
+    "comment": "scopes_supported is openid and offline_access only, so the module has nothing to request (Story 2.11 scope rule, AuthorizeEndpoint.GrantableScopes; FR-23)."
+  },
+  {
+    "test-name": "oidcc-scope-all",
+    "variant": "*",
+    "configuration-filename": "*",
+    "comment": "scopes_supported is openid and offline_access only, so the module has nothing to request (Story 2.11 scope rule, AuthorizeEndpoint.GrantableScopes; FR-23)."
+  },
+  {
+    "test-name": "oidcc-alternate-happy-flow",
+    "variant": "*",
+    "configuration-filename": "*",
+    "comment": "scopes_supported is openid and offline_access only, so the module has nothing to request (Story 2.11 scope rule, AuthorizeEndpoint.GrantableScopes; FR-23)."
+  },
+  {
+    "test-name": "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported",
+    "variant": "*",
+    "configuration-filename": "*",
+    "comment": "Request objects are not supported: request is answered request_not_supported at the client's redirect URI (OIDC Core 6.1; Story 4.14, RefuseRequestObjects; FR-23), and the suite skips the module."
+  }
+]

@@ -87,12 +87,30 @@ formats, as `run-test-plan.py` reads them. Every entry's `comment` names the Gat
 rule is never relaxed to make a module pass: a module that fails a rule other than PKCE's presence is listed here
 instead.
 
-Both lists are empty. An entry is added only from a CI run that shows the module failing or skipped. With `--verbose`,
-the runner prints a template for each unexpected one, and each entry is then listed here with its reason.
+An entry is added only from a CI run that shows the module failing or skipped. With `--verbose`, the runner prints a
+template for each unexpected one. An expected entry that doesn't happen fails the run too, so the lists hold exactly what
+the Basic OP plan shows.
 
 | Module | Condition or skip | Rule | FR |
 | --- | --- | --- | --- |
-| None yet | | | |
+| `oidcc-server` | `EnsureIdTokenDoesNotContainNonRequestedClaims` (warning) | The ID token carries OpenIddict's `oi_tkn_id` and `oi_au_id`; stripping them is deferred | FR-23 |
+| `oidcc-userinfo-post-body` | `UserInfoEndpointWithAccessTokenInBodyNotSupported` (warning) | Userinfo takes the access token in the `Authorization` header only (Story 2.11); RFC 6750 §2.2 is a MAY | FR-23 |
+| `oidcc-prompt-none-logged-in` | `CheckIfAuthorizationEndpointError` (failure) | `prompt=none` is always `login_required`: no sign-in completes without the User (Story 2.11) | FR-23 |
+| `oidcc-id-token-hint` | `CheckIfAuthorizationEndpointError` (failure) | The same `prompt=none` rule | FR-23 |
+| `oidcc-ensure-request-with-acr-values-succeeds` | `ValidateIdTokenACRClaimAgainstAcrValuesRequest` (warning) | No `acr` claim: the ID token carries `auth_time` and `amr` only | FR-23 |
+| `oidcc-codereuse-30seconds` | `EnsureHttpStatusCodeIs4xx` (warning) | A reused code is refused, but the access token already issued from it isn't revoked (RFC 6749 §4.1.2 SHOULD); deferred | FR-23 |
+| `oidcc-claims-essential` | `EnsureUserInfoContainsName` (warning) | Userinfo carries `sub` only: the only scopes granted are `openid` and `offline_access` (Story 2.11) | FR-23 |
+| `oidcc-scope-profile`, `oidcc-scope-email`, `oidcc-scope-address`, `oidcc-scope-phone`, `oidcc-scope-all`, `oidcc-alternate-happy-flow` | skip | `scopes_supported` is `openid` and `offline_access` only (Story 2.11) | FR-23 |
+| `oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported` | skip | Request objects aren't supported, and are answered `request_not_supported` (OIDC Core §6.1) | FR-23 |
+
+**Request objects.** The first Basic OP run hung on
+`oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported`, waiting for a callback that never came:
+OpenIddict refused `request` and `request_uri` before the client was known, so Gatekeep could only show its static error
+page. Gatekeep now takes both out of the request and refuses them once the client and its exact registered redirect URI
+are trusted, with `request_not_supported` or `request_uri_not_supported` sent back to that URI with `state` and `iss`
+(OIDC Core §3.1.2.6, §6.1, §6.2). An unknown client or an unregistered redirect URI still gets the static page.
+Discovery still advertises `request_parameter_supported` and `request_uri_parameter_supported` as false, and no pushed
+authorization request is enabled.
 
 ## Reading the artifacts
 

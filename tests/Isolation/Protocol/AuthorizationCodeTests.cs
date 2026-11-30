@@ -231,6 +231,55 @@ public sealed class AuthorizationCodeTests(PostgresFixture postgres, OpenBaoFixt
         await AssertNothingBegunAsync(flow);
     }
 
+    /// <summary>
+    /// Story 4.14 (OIDC Core §3.1.2.6, §6.1, §6.2): request objects aren't supported, and a known client with its registered
+    /// redirect URI hears so there, with state and iss, never the static page. No sign-in begins.
+    /// </summary>
+    [Theory]
+    [InlineData("request", "eyJhbGciOiJub25lIn0.eyJzdGF0ZSI6Im90aGVyIn0.", "request_not_supported")]
+    [InlineData("request_uri", "https://client.code.test/request.jwt", "request_uri_not_supported")]
+    [InlineData("request_uri", "urn:ietf:params:oauth:request_uri:not-one-of-ours", "request_uri_not_supported")]
+    public async Task A_request_object_from_a_known_client_is_refused_by_a_redirect_with_iss(string parameter, string value, string error)
+    {
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+
+        using var authorize = await CodeFlow.AuthorizeAsync(
+            host, HostA, flow.ClientA.ClientId, Callback, Pkce.New(), user: null, state: "state-ro", extra: [(parameter, value)]);
+
+        AssertErrorRedirect(authorize, flow.A, error, "state-ro");
+        await AssertNothingBegunAsync(flow);
+    }
+
+    /// <summary>
+    /// Story 4.14: a request object changes nothing for a request with no trusted redirect target: an unknown client or a
+    /// redirect URI not registered still gets the static page, as without one, and never a redirect.
+    /// </summary>
+    [Fact]
+    public async Task A_request_object_with_an_unknown_client_or_an_unregistered_redirect_uri_gets_the_static_page()
+    {
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+        (string Name, string Value)[] request = [("request", "eyJhbGciOiJub25lIn0.eyJzdGF0ZSI6Im90aGVyIn0.")];
+
+        var unknown = PublicId.Format(PublicIdType.Application, Guid.CreateVersion7());
+        using (var response = await CodeFlow.AuthorizeAsync(host, HostA, unknown, Callback, Pkce.New(), user: null, state: "echo-me-not", extra: request))
+        {
+            await AssertStaticPageAsync(response, "echo-me-not", unknown);
+            Assert.Equal("invalid_client", (await StepPage.AssertGenericErrorAsync(response, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString());
+        }
+
+        var unregistered = OtherCallback + "-unregistered";
+        using (var response = await CodeFlow.AuthorizeAsync(
+            host, HostA, flow.ClientA.ClientId, unregistered, Pkce.New(), user: null, state: "echo-me-not", extra: request))
+        {
+            await AssertStaticPageAsync(response, "echo-me-not", unregistered);
+            Assert.Equal("invalid_request", (await StepPage.AssertGenericErrorAsync(response, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString());
+        }
+
+        await AssertNothingBegunAsync(flow);
+    }
+
     [Fact]
     public async Task Prompt_login_with_a_fresh_sign_in_issues_a_code_whose_ID_token_carries_its_auth_time_and_amr()
     {

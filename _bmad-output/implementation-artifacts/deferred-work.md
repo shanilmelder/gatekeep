@@ -477,3 +477,15 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-4-7-sign-up-and-verify-an-email-address.md`
   summary: Email verified in another browser shows "You can close this page." instead of "Log in" starting a new request for the Application stored with the link.
   evidence: Story 4.7 planning. Applications have no login-initiation URI to start a fresh authorization request from (EXPERIENCE.md Email verified row).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Strip OpenIddict's `oi_tkn_id` and `oi_au_id` from ID tokens.
+  evidence: Basic OP's `oidcc-server` warns `EnsureIdTokenDoesNotContainNonRequestedClaims`; listed as an expected warning (FR-23).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Revoke the tokens issued from an authorization code when that code is presented again.
+  evidence: A reused code is refused, but its access token stays valid; `oidcc-codereuse-30seconds` warns (RFC 6749 §4.1.2 SHOULD).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Let `prompt=none` complete silently with a reusable Session instead of always answering `login_required`.
+  evidence: `oidcc-prompt-none-logged-in` and `oidcc-id-token-hint` fail `CheckIfAuthorizationEndpointError`; listed as expected failures (Story 2.11 rule, FR-23).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Decide whether ID tokens carry an `acr` claim, and honour `acr_values` if so.
+  evidence: `oidcc-ensure-request-with-acr-values-succeeds` warns; FR-23 names `auth_time` and `amr` only.

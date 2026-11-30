@@ -162,6 +162,8 @@ deferred: []
 
 ## Spec Change Log
 
+- **Request objects answered at the client (found by the conformance run).** Basic OP's `oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported` hung waiting for a callback: OpenIddict refused `request` before the client was known, so Gatekeep showed its static page and the suite never heard back. OpenIddict's `ValidateRequestParameter` and `ValidateRequestUriParameter` are removed; `TakeRequestObjects` takes both parameters out of the request, and `RefuseRequestObjects`, right after `TrustRedirectTarget`, answers `request_not_supported` or `request_uri_not_supported` at the registered redirect URI with `state` and `iss` (OIDC Core §3.1.2.6, §6.1, §6.2). The module is then an expected skip. The seed also writes `client_secret_post` for the suite's module of that name, and the expected-failures and expected-skips files list the Basic OP deviations (`docs/conformance.md`).
+
 ## Review Triage Log
 
 ## Design Notes
@@ -171,6 +173,7 @@ deferred: []
 - **Logout needs no relaxation:** Story 4.13 already logs out on no-hint, no-params and bad-hint requests without redirecting. That's what `oidcc-rp-initiated-logout-no-params` and the related tests expect.
 - **RS256** is the Deployment algorithm (`TokenEndpoint.cs:206`), which the plans require.
 - **Name resolution:** every party resolves the Tenant, Admin and suite names to the runner (`host-gateway`) and talks through published ports 443 and 8443. That way the issuer `https://conformance.gatekeep.test/` and the suite's redirect URIs mean the same thing to the suite server, the browser agent and Gatekeep.
+- **Request objects:** unsupported, and said so to the client once its redirect target is trusted, like every other redirected error; before that, an unknown client or unregistered redirect URI gets the static page as without them. Found by the conformance run, not by the plan. No pushed authorization request or request caching is enabled, so no `request_uri` is ever Gatekeep's own.
 - **Expect iteration:** the harness can only be proven in CI. Each push to CI costs about 40 minutes, so read the suite's API and runner sources at the pinned tag before writing the agent.
 
 ## Verification

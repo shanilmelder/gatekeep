@@ -255,6 +255,15 @@ internal static class ProtocolServer
             // TrustRedirectTarget is the one redirect URI check (Story 3.2): exact, but for a native client's
             // loopback port as RFC 8252 §7.3 and Directory define it, never OpenIddict's own native rule.
             options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateClientRedirectUri.Descriptor);
+
+            // Request objects (Story 4.14, OIDC Core §6): OpenIddict refuses request and request_uri before the client is
+            // known, so only the static page could answer. Both are taken out of the request instead, and refused once the
+            // redirect target is trusted, with request_not_supported or request_uri_not_supported sent back to the client.
+            // No pushed authorization request or request caching is enabled, so no request_uri is ever Gatekeep's own.
+            options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateRequestParameter.Descriptor);
+            options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateRequestUriParameter.Descriptor);
+            options.AddEventHandler(TakeRequestObjects.Descriptor);
+            options.AddEventHandler(RefuseRequestObjects.Descriptor);
             options.AddEventHandler(ValidateGatekeepAuthorizationRequest.Descriptor);
             options.AddEventHandler(EndAuthorizeTransaction.Descriptor);
             options.AddEventHandler(RedirectTrustedErrors.Descriptor);

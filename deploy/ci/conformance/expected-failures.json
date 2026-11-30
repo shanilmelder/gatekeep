@@ -1,1 +1,65 @@
-[]
+[
+  {
+    "test-name": "oidcc-server",
+    "variant": "*",
+    "configuration-filename": "*",
+    "current-block": "",
+    "condition": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+    "expected-result": "warning",
+    "comment": "The ID token carries OpenIddict's token and authorization identifiers, oi_tkn_id and oi_au_id, which nothing requested. Stripping them is deferred (FR-23)."
+  },
+  {
+    "test-name": "oidcc-userinfo-post-body",
+    "variant": "*",
+    "configuration-filename": "*",
+    "current-block": "",
+    "condition": "UserInfoEndpointWithAccessTokenInBodyNotSupported",
+    "expected-result": "warning",
+    "comment": "The userinfo endpoint takes the access token in the Authorization header only (Story 2.11, TakeUserinfoBearerFromHeaderOnly); RFC 6750 section 2.2 is a MAY (FR-23)."
+  },
+  {
+    "test-name": "oidcc-prompt-none-logged-in",
+    "variant": "*",
+    "configuration-filename": "*",
+    "current-block": "Second authorization: Verify authorization endpoint response",
+    "condition": "CheckIfAuthorizationEndpointError",
+    "expected-result": "failure",
+    "comment": "prompt=none is always login_required: no sign-in completes without the User (Story 2.11 rule, ValidateGatekeepAuthorizationRequest in AuthorizeEndpoint.cs; FR-23)."
+  },
+  {
+    "test-name": "oidcc-id-token-hint",
+    "variant": "*",
+    "configuration-filename": "*",
+    "current-block": "Second authorization: Verify authorization endpoint response",
+    "condition": "CheckIfAuthorizationEndpointError",
+    "expected-result": "failure",
+    "comment": "The second request sends prompt=none, which is always login_required: no sign-in completes without the User (Story 2.11 rule, ValidateGatekeepAuthorizationRequest in AuthorizeEndpoint.cs; FR-23)."
+  },
+  {
+    "test-name": "oidcc-ensure-request-with-acr-values-succeeds",
+    "variant": "*",
+    "configuration-filename": "*",
+    "current-block": "Verify authorization endpoint response",
+    "condition": "ValidateIdTokenACRClaimAgainstAcrValuesRequest",
+    "expected-result": "warning",
+    "comment": "The ID token carries no acr claim: FR-23 names auth_time and amr only (AuthorizeEndpoint.SetUserClaims, Story 2.11)."
+  },
+  {
+    "test-name": "oidcc-codereuse-30seconds",
+    "variant": "*",
+    "configuration-filename": "*",
+    "current-block": "Testing if access token was revoked after authorization code reuse (the AS 'should' have revoked the access token)",
+    "condition": "EnsureHttpStatusCodeIs4xx",
+    "expected-result": "warning",
+    "comment": "A reused code is refused, but the access token already issued from it is not revoked; RFC 6749 section 4.1.2 is a SHOULD. Revoking it is deferred (FR-23)."
+  },
+  {
+    "test-name": "oidcc-claims-essential",
+    "variant": "*",
+    "configuration-filename": "*",
+    "current-block": "",
+    "condition": "EnsureUserInfoContainsName",
+    "expected-result": "warning",
+    "comment": "Userinfo carries sub only: the only scopes granted are openid and offline_access (Story 2.11 scope rule, AttachUserinfoSubject; FR-23)."
+  }
+]

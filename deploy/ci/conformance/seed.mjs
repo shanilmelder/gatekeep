@@ -9,7 +9,9 @@
 //   5. creates the web Applications `client` and `client2`, with the suite's callback and logout URLs, the database
 //      Connection enabled and a client secret each;
 //   6. signs one User up through Hosted Login's real pages;
-//   7. writes the suite's configuration and the User's credentials under /out/seed.
+//   7. writes the suite's configuration and the User's credentials under /out/seed: `client` and `client2`, and `client`'s
+//      credentials again as `client_secret_post`, which the suite's client_secret_post module reads (Gatekeep accepts
+//      client_secret_basic and client_secret_post from every client).
 //
 // Secrets are written only under /out/seed, which run.sh never prints and CI never uploads, and nothing secret is logged:
 // a failure names the request and its status or problem code only.
@@ -414,6 +416,8 @@ async function main() {
       server: { discoveryUrl: `${ISSUER}.well-known/openid-configuration` },
       client: clients.client,
       client2: clients.client2,
+      // The client_secret_post module authenticates with its own key; Gatekeep accepts either method from any client.
+      client_secret_post: clients.client,
     };
     await writeFile(`${OUT}/suite-config.json`, JSON.stringify(config, null, 2), { mode: 0o600 });
     await writeFile(`${OUT}/user.json`, JSON.stringify(user), { mode: 0o600 });
