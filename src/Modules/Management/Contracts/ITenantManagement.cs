@@ -203,8 +203,9 @@ public enum LabelChangeStatus
     FreshAssertionRequired,
 
     /// <summary>
-    /// The requested label is <c>prod</c> while <c>GATEKEEP_CONFORMANCE_TENANT</c> is set (Story 4.14, AD-25): nothing was
-    /// locked or written, no event, and no grant used.
+    /// The request would change an active Tenant's label to <c>prod</c> while <c>GATEKEEP_CONFORMANCE_TENANT</c> is set
+    /// (Story 4.14, AD-25): nothing was written, no event, and no grant used. A Tenant already Prod is
+    /// <see cref="Unchanged"/>.
     /// </summary>
     ConformanceTenantSet,
 }

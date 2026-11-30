@@ -823,11 +823,13 @@ internal sealed record CodeFlowSetup(
 
     public const string OtherCallback = "https://client.code.test/other-callback";
 
-    public static async Task<CodeFlowSetup> CreateAsync(PostgresFixture postgres, OpenBaoFixture bao, string hostA, string hostB)
+    /// <summary>Tenants A and B, labelled <paramref name="labelA"/> and <paramref name="labelB"/>.</summary>
+    public static async Task<CodeFlowSetup> CreateAsync(
+        PostgresFixture postgres, OpenBaoFixture bao, string hostA, string hostB, string labelA = "dev", string labelB = "dev")
     {
         var database = await ProtocolDatabase.CreateAsync(postgres);
-        var a = await database.AddTenantAsync(hostA);
-        var b = await database.AddTenantAsync(hostB);
+        var a = await database.AddTenantAsync(hostA, label: labelA);
+        var b = await database.AddTenantAsync(hostB, label: labelB);
         Assert.True(await database.ProvisionAsync(bao, a.TenantId));
         Assert.True(await database.ProvisionAsync(bao, b.TenantId));
         var client = await database.CreateWebClientAsync(a.TenantId, [Callback, OtherCallback]);
@@ -960,7 +962,7 @@ internal static class CodeFlow
 
     /// <summary>A code, from a successful authorization request.</summary>
     public static async Task<string> CodeAsync(
-        ProtocolHost host, string tenantHost, string clientId, string redirectUri, Pkce pkce, Guid user, string scope = "openid")
+        ProtocolHost host, string tenantHost, string clientId, string redirectUri, Pkce? pkce, Guid user, string scope = "openid")
     {
         using var response = await AuthorizeAsync(host, tenantHost, clientId, redirectUri, pkce, user, scope: scope);
         Assert.Equal(HttpStatusCode.Found, response.StatusCode);

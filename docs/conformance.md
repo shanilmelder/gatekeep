@@ -38,10 +38,13 @@ docker compose -f deploy/compose.dev.yaml run --rm --build --entrypoint sh stack
    - It creates the web Applications `client` and `client2`, each with the suite's callback and logout URLs, the
      database Connection enabled and a client secret.
    - It signs one User up through Hosted Login's real pages.
-   - The suite's configuration and the User's credentials go to `out/seed/`, which nothing prints and CI never uploads.
+   - The suite's configuration and the User's credentials go to `out/seed/`, which nothing prints and CI never uploads
+     as such.
 5. **The plans.** The suite's own runner, `run-test-plan.py`, fetched at the same tag and checked against its SHA-256,
    runs all three plans in a `python:3.13` container. It gets `CONFORMANCE_DEV_MODE=1`, `--export-dir`, and the two
    files below.
+   Its output is streamed to the job's log. If the browser agent stops while the plans run, the runner is stopped and
+   the job fails at once, rather than waiting out its timeout.
 6. **The browser agent** (`agent.mjs`) is the User. It drives Chromium, never the suite's HtmlUnit `browser` scripts,
    which can't run the React bundle reliably:
    - It visits every URL a waiting module shows, each module in a page of its own. One browser context serves the whole
@@ -63,6 +66,9 @@ AD-25 is the answer, and it relaxes exactly one rule.
 - **When it applies.** That Tenant must be labelled Dev, and the label is read on each request in the request's own
   transaction. Then an authorization request may leave out both `code_challenge` and `code_challenge_method`, and a code
   issued without a challenge is redeemed without a verifier.
+- **The token endpoint.** Its early check that a code exchange names a `code_verifier` is skipped for the same Tenant
+  under the same per-request rule. That stays safe because OpenIddict's own check of the code still runs: a code issued
+  with a challenge still needs its verifier, and is refused without one exactly as today.
 - **The record.** Each such authorization request writes `protocol.conformance.pkce_relaxed`, naming the client, to the
   Tenant's Log.
 - **Still enforced, for that Tenant too:**
@@ -94,8 +100,13 @@ Each run uploads:
 
 - **`conformance-basic`, `conformance-config` and `conformance-logout`:** each plan's JSON export and its HTML export, as
   the suite's own pages render them. Open the HTML zip's `index.html` to see each module's log.
-- **`conformance-logs`:** `run-test-plan.py`'s exports, `summary.md`, and the log of every Gatekeep service, the suite
-  and the agent.
+- **`conformance-logs`:** `run-test-plan.py`'s exports, `summary.md`, and the log of every Gatekeep service, the suite,
+  the runner and the agent.
+
+**They carry the throwaway stack's secrets.** The suite records its configuration and every request it makes, so the
+per-plan exports, the runner's exports and `suite.log` hold the stack's client secrets and the tokens it issued. CI logs
+never print them. They belong to the ephemeral stack only: its keys, clients and User are created for the run and die
+with it at teardown, so nothing in an artifact works against any other Gatekeep.
 
 The job summary holds `summary.md`. For each plan it gives the count of modules by result, and each failing or warning
 module with its condition. That condition is the `condition` an expected-failures entry names.

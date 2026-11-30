@@ -196,8 +196,10 @@ jobs:
           path: deploy/ci/conformance/out/results/logout/
           if-no-files-found: warn
 
-      # The runner's own exports, the summary and every service's log, for reading a failure. Never out/seed/, which
-      # holds the client secrets and the User's password.
+      # The runner's own exports, the summary and every service's log, for reading a failure. Not out/seed/ itself, but
+      # these artifacts, and the per-plan ones above, do carry the throwaway stack's client secrets and tokens: the suite
+      # records its configuration and every request in its exports and suite.log. CI logs never print them, and they
+      # die with the stack at teardown.
       - name: Upload the conformance logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

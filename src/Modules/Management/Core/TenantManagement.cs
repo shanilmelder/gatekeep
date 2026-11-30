@@ -50,15 +50,16 @@ internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing
             return new TenantCreationResult(TenantCreationStatus.TenantInvalid);
         }
 
-        // Story 4.14 (AD-25): no Prod Tenant while GATEKEEP_CONFORMANCE_TENANT is set. Nothing is written.
-        if (conformanceTenantSet && label == TenantLabel.Prod)
-        {
-            return new TenantCreationResult(TenantCreationStatus.ConformanceTenantSet);
-        }
-
         if (!TenantSubdomain.TryParse(input.Subdomain, _addressing.Zone, out var subdomain))
         {
             return new TenantCreationResult(TenantCreationStatus.SubdomainRefused);
+        }
+
+        // Story 4.14 (AD-25): no Prod Tenant while GATEKEEP_CONFORMANCE_TENANT is set. After every
+        // input check, so a bad name or Subdomain is answered as today, and before anything is written.
+        if (conformanceTenantSet && label == TenantLabel.Prod)
+        {
+            return new TenantCreationResult(TenantCreationStatus.ConformanceTenantSet);
         }
 
         // Derived once, here, and stored: nothing recomputes it later (AD-6).
@@ -289,12 +290,6 @@ internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing
             return new LabelChangeResult(LabelChangeStatus.Invalid);
         }
 
-        // Story 4.14 (AD-25): no Tenant becomes Prod while GATEKEEP_CONFORMANCE_TENANT is set. Nothing is locked or written.
-        if (conformanceTenantSet && label == TenantLabel.Prod)
-        {
-            return new LabelChangeResult(LabelChangeStatus.ConformanceTenantSet);
-        }
-
         // 3. The row lock, held to the end of the caller's transaction: the predicate below is
         // decided on the label this write replaces, never on one read earlier.
         var state = await _tenants.LockLabelAsync(tenantContext, tenantId, cancellationToken);
@@ -313,6 +308,13 @@ internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing
         if (state.Label == label)
         {
             return new LabelChangeResult(LabelChangeStatus.Unchanged, TenantValues.Stored(label));
+        }
+
+        // Story 4.14 (AD-25): no Tenant becomes Prod while GATEKEEP_CONFORMANCE_TENANT is set. Only an
+        // actual change to Prod: a Tenant already Prod is answered unchanged, above. Nothing is written.
+        if (conformanceTenantSet && label == TenantLabel.Prod)
+        {
+            return new LabelChangeResult(LabelChangeStatus.ConformanceTenantSet);
         }
 
         // 5. WhenProdTenant (FR-46): only removing Prod needs a fresh assertion. The gate uses up

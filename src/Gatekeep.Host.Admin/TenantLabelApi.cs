@@ -147,7 +147,7 @@ internal static class TenantLabelApi
                 return;
 
             case LabelChangeStatus.ConformanceTenantSet:
-                // Story 4.14: nothing was locked or written, and the scope rolls back unused.
+                // Story 4.14: nothing was written, and the scope rolls back unused, its row lock with it.
                 LogRefusal(context, AdminResponses.ConformanceTenantSet);
                 await AdminResponses.ConformanceTenantSetAsync(context);
                 return;

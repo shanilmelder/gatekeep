@@ -9,8 +9,9 @@ namespace Gatekeep.Tests.Isolation.Tenancy;
 /// <summary>
 /// Story 4.14 (AD-25) on the real Host.Admin and PostgreSQL: while <c>GATEKEEP_CONFORMANCE_TENANT</c> is set, labelling a
 /// Tenant Prod, on <c>PUT /api/v1/tenants/{tenantId}/label</c> or at creation, is 409 <c>conformance_tenant_set</c> with its
-/// fixed detail, and nothing is written or audited. Every other label, and every request with the setting off, behaves as
-/// before.
+/// fixed detail, and nothing is written or audited. It is decided after every check that runs before it today: a role
+/// that can't change the label is 403, a bad Subdomain is 400, and a Tenant already Prod is answered unchanged. Every
+/// other label, and every request with the setting off, behaves as before.
 /// </summary>
 public sealed class TenantLabelConformanceTests(PostgresFixture postgres)
 {
@@ -58,6 +59,37 @@ public sealed class TenantLabelConformanceTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task A_Tenant_already_Prod_sent_Prod_while_the_setting_is_set_is_unchanged()
+    {
+        await using var host = await AdminHost.StartAsync(postgres, null, Setting);
+        var tenant = await InsertAsync(host, "prod");
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+
+        using var response = await SetLabelAsync(host, cookie, csrf, tenant, "prod");
+
+        Assert.Equal("prod", await LabelOfAsync(response));
+        Assert.Equal("prod", await StoredLabelAsync(host, tenant));
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenant}'"));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Theory]
+    [InlineData("editor")]
+    [InlineData("viewer")]
+    public async Task Anyone_but_the_Owner_sending_Prod_while_the_setting_is_set_is_403_not_409(string role)
+    {
+        await using var host = await AdminHost.StartAsync(postgres, null, Setting);
+        var tenant = await InsertAsync(host, "dev");
+        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, role);
+
+        using var response = await SetLabelAsync(host, cookie, csrf, tenant, "prod");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("access_denied", await CodeAsync(response));
+        Assert.Equal("dev", await StoredLabelAsync(host, tenant));
+    }
+
+    [Fact]
     public async Task Labelling_a_Tenant_Prod_with_the_setting_off_is_allowed()
     {
         await using var host = await AdminHost.StartAsync(postgres);
@@ -86,6 +118,19 @@ public sealed class TenantLabelConformanceTests(PostgresFixture postgres)
         Assert.Equal(events, await host.ScalarAsync<long>("SELECT count(*) FROM deployment_audit_event"));
     }
 
+    [Fact]
+    public async Task Creating_a_Prod_Tenant_with_a_bad_subdomain_while_the_setting_is_set_is_400_subdomain_refused()
+    {
+        await using var host = await AdminHost.StartAsync(postgres, null, Setting);
+        var (cookie, csrf, _) = await host.OwnerSessionAsync();
+
+        using var response = await CreateAsync(host, cookie, csrf, "prod", "Bad_Name");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("subdomain_refused", await CodeAsync(response));
+        Assert.Equal(0L, await host.ScalarAsync<long>("SELECT count(*) FROM tenant"));
+    }
+
     [Theory]
     [InlineData("dev")]
     [InlineData("staging")]
@@ -112,12 +157,12 @@ public sealed class TenantLabelConformanceTests(PostgresFixture postgres)
         Assert.Equal(["code", "detail", "traceId"], json.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
     }
 
-    private static Task<HttpResponseMessage> CreateAsync(AdminHost host, string cookie, string csrf, string label) =>
+    private static Task<HttpResponseMessage> CreateAsync(AdminHost host, string cookie, string csrf, string label, string subdomain = "conformance") =>
         host.SendAsync(
             HttpMethod.Post,
             TenantsPath,
             cookie,
             csrf,
             AdminHost.Origin,
-            JsonSerializer.Serialize(new { name = "Conformance", subdomain = "conformance", label }));
+            JsonSerializer.Serialize(new { name = "Conformance", subdomain, label }));
 }

@@ -167,6 +167,7 @@ deferred: []
 ## Design Notes
 
 - **Why PKCE is the relaxed rule:** the suite's OIDCC server tests never send `code_challenge` (only `oidcc-ensure-request-with-valid-pkce-succeeds` does), and there is no config switch for it. AR-41 flagged this as unconfirmed. AD-25 is the agreed answer: relax it for one named Dev Tenant, with each use recorded.
+- **Token endpoint:** the token endpoint's early `code_verifier` presence check is skipped for the same Tenant under the same per-request rule. That stays safe because OpenIddict's own check of the code still runs: a code issued with a challenge still needs its verifier.
 - **Logout needs no relaxation:** Story 4.13 already logs out on no-hint, no-params and bad-hint requests without redirecting. That's what `oidcc-rp-initiated-logout-no-params` and the related tests expect.
 - **RS256** is the Deployment algorithm (`TokenEndpoint.cs:206`), which the plans require.
 - **Name resolution:** every party resolves the Tenant, Admin and suite names to the runner (`host-gateway`) and talks through published ports 443 and 8443. That way the issuer `https://conformance.gatekeep.test/` and the suite's redirect URIs mean the same thing to the suite server, the browser agent and Gatekeep.

@@ -71,12 +71,40 @@ public sealed class ConformanceTenantTests(PostgresFixture postgres, OpenBaoFixt
         var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
         await using var host = await flow.StartHostAsync(conformanceTenant: Named);
 
+        await using var off = await flow.StartHostAsync();
+
         var code = await CodeFlow.CodeAsync(host, HostA, flow.ClientA.ClientId, Callback, Pkce.New(), flow.UserA);
         Assert.Equal(0L, await RelaxedEventsAsync(flow.Database, flow.A.TenantId));
 
+        // The setting-off answer first: its early check refuses before the code is read, so the code is still unused.
+        using var today = await ExchangeWithoutVerifierAsync(off, HostA, flow.ClientA.ClientId, flow.ClientA.Secret, code);
         using var refused = await ExchangeWithoutVerifierAsync(host, HostA, flow.ClientA.ClientId, flow.ClientA.Secret, code);
-        Assert.Equal(HttpStatusCode.BadRequest, refused.Status);
+
+        // The early check is skipped here; OpenIddict's own check of the code refuses it with the same answer.
+        AssertMissingVerifier(refused);
+        Assert.Equal(today.Body.RootElement.GetRawText(), refused.Body.RootElement.GetRawText());
         Assert.False(refused.Body.RootElement.TryGetProperty("access_token", out _));
+    }
+
+    [Fact]
+    public async Task A_code_issued_without_a_challenge_while_Dev_is_refused_as_today_once_the_Tenant_is_relabelled_staging()
+    {
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync(conformanceTenant: Named);
+        await using var off = await flow.StartHostAsync();
+
+        var code = await CodeFlow.CodeAsync(host, HostA, flow.ClientA.ClientId, Callback, pkce: null, flow.UserA);
+
+        await PostgresFixture.ExecuteAsync(
+            flow.Database.Superuser,
+            $"SET session_replication_role = replica; UPDATE tenant SET label = 'staging' WHERE id = '{flow.A.TenantId}'; SET session_replication_role = DEFAULT");
+
+        // The label is read on the exchange too: no longer Dev, so the early check refuses, as it does with the setting off.
+        using var refused = await ExchangeWithoutVerifierAsync(host, HostA, flow.ClientA.ClientId, flow.ClientA.Secret, code);
+        using var today = await ExchangeWithoutVerifierAsync(off, HostA, flow.ClientA.ClientId, flow.ClientA.Secret, code);
+
+        AssertMissingVerifier(refused);
+        Assert.Equal(today.Body.RootElement.GetRawText(), refused.Body.RootElement.GetRawText());
     }
 
     [Fact]
@@ -104,19 +132,24 @@ public sealed class ConformanceTenantTests(PostgresFixture postgres, OpenBaoFixt
         Assert.Equal(1L, await RelaxedEventsAsync(flow.Database, flow.A.TenantId));
     }
 
-    [Fact]
-    public async Task Another_Dev_Tenant_without_PKCE_is_refused_exactly_as_with_the_setting_off()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("S256")]
+    public async Task Another_Dev_Tenant_without_PKCE_is_refused_exactly_as_with_the_setting_off(string? method)
     {
-        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB, labelB: "dev");
         var clientB = await flow.Database.CreateWebClientAsync(flow.B.TenantId, [Callback]);
         await using var on = await flow.StartHostAsync(conformanceTenant: Named);
         await using var off = await flow.StartHostAsync();
 
-        using var refused = await CodeFlow.AuthorizeAsync(on, HostB, clientB.ClientId, Callback, pkce: null, user: null, state: "state-b");
-        using var today = await CodeFlow.AuthorizeAsync(off, HostB, clientB.ClientId, Callback, pkce: null, user: null, state: "state-b");
+        // A method alone, with no challenge, is the same refusal: the missing challenge is checked first.
+        (string Name, string Value)[]? parameters = method is null ? null : [("code_challenge_method", method)];
+        using var refused = await CodeFlow.AuthorizeAsync(on, HostB, clientB.ClientId, Callback, pkce: null, user: null, state: "state-b", extra: parameters);
+        using var today = await CodeFlow.AuthorizeAsync(off, HostB, clientB.ClientId, Callback, pkce: null, user: null, state: "state-b", extra: parameters);
 
         AssertInvalidRequestRedirect(refused, flow.B, "state-b");
-        Assert.Equal(today.Headers.Location, refused.Headers.Location);
+        Assert.Equal(MissingChallengeLocation(flow.B, "state-b"), refused.Headers.Location!.OriginalString);
+        Assert.Equal(today.Headers.Location!.OriginalString, refused.Headers.Location!.OriginalString);
         Assert.Equal(0L, await RelaxedEventsAsync(flow.Database, flow.B.TenantId));
         Assert.Equal(0L, await flow.Database.ScalarAsync<long>("SELECT count(*) FROM signin_transaction"));
     }
@@ -130,6 +163,28 @@ public sealed class ConformanceTenantTests(PostgresFixture postgres, OpenBaoFixt
         using var refused = await CodeFlow.AuthorizeAsync(off, HostA, flow.ClientA.ClientId, Callback, pkce: null, user: null, state: "state-o");
 
         AssertInvalidRequestRedirect(refused, flow.A, "state-o");
+        Assert.Equal(0L, await RelaxedEventsAsync(flow.Database, flow.A.TenantId));
+        Assert.Equal(0L, await flow.Database.ScalarAsync<long>("SELECT count(*) FROM signin_transaction"));
+    }
+
+    [Fact]
+    public async Task A_relaxed_request_refused_later_keeps_no_event()
+    {
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        await using var on = await flow.StartHostAsync(conformanceTenant: Named);
+        await using var off = await flow.StartHostAsync();
+        (string Name, string Value)[] parameters = [("prompt", "none")];
+
+        // With the setting off the missing challenge is the answer: the PKCE check runs before prompt=none's refusal.
+        using var today = await CodeFlow.AuthorizeAsync(off, HostA, flow.ClientA.ClientId, Callback, pkce: null, user: null, state: "state-n", extra: parameters);
+        AssertInvalidRequestRedirect(today, flow.A, "state-n");
+
+        // Relaxed, the request goes on to prompt=none, which refuses it: the event written for it is rolled back with it.
+        using var refused = await CodeFlow.AuthorizeAsync(on, HostA, flow.ClientA.ClientId, Callback, pkce: null, user: null, state: "state-n", extra: parameters);
+        Assert.Equal(HttpStatusCode.Found, refused.StatusCode);
+        var query = QueryHelpers.ParseQuery(refused.Headers.Location!.Query);
+        Assert.Equal("login_required", query["error"].ToString());
+        Assert.Equal(flow.A.Issuer, query["iss"].ToString());
         Assert.Equal(0L, await RelaxedEventsAsync(flow.Database, flow.A.TenantId));
         Assert.Equal(0L, await flow.Database.ScalarAsync<long>("SELECT count(*) FROM signin_transaction"));
     }
@@ -170,7 +225,7 @@ public sealed class ConformanceTenantTests(PostgresFixture postgres, OpenBaoFixt
     [Fact]
     public async Task A_code_exchange_without_a_verifier_at_another_Tenant_is_refused_as_with_the_setting_off()
     {
-        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB, labelB: "dev");
         await using var on = await flow.StartHostAsync(conformanceTenant: "beta");
         await using var off = await flow.StartHostAsync();
 
@@ -193,6 +248,26 @@ public sealed class ConformanceTenantTests(PostgresFixture postgres, OpenBaoFixt
         Assert.Equal(tenant.Issuer, query["iss"].ToString());
         Assert.Equal(state, query["state"].ToString());
         Assert.False(query.ContainsKey("code"));
+    }
+
+    /// <summary>
+    /// Today's answer to a code request without <c>code_challenge</c>, literally: OpenIddict's ID2029 error for the
+    /// parameter, then <c>state</c> and <c>iss</c>, each value escaped as the redirect escapes it.
+    /// </summary>
+    private static string MissingChallengeLocation(ResolvedTenant tenant, string state) =>
+        $"{Callback}?error=invalid_request"
+        + $"&error_description={Uri.EscapeDataString("The mandatory 'code_challenge' parameter is missing.")}"
+        + $"&error_uri={Uri.EscapeDataString("https://documentation.openiddict.com/errors/ID2029")}"
+        + $"&state={Uri.EscapeDataString(state)}"
+        + $"&iss={Uri.EscapeDataString(tenant.Issuer)}";
+
+    /// <summary>Today's answer to a code exchange without <c>code_verifier</c>: OpenIddict's ID2029 error for the parameter.</summary>
+    private static void AssertMissingVerifier(TokenResponse response)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.Status);
+        Assert.Equal("invalid_request", response.Error);
+        Assert.Equal("The mandatory 'code_verifier' parameter is missing.", response.Body.RootElement.GetProperty("error_description").GetString());
+        Assert.Equal("https://documentation.openiddict.com/errors/ID2029", response.Body.RootElement.GetProperty("error_uri").GetString());
     }
 
     private static Task<long> RelaxedEventsAsync(ProtocolDatabase database, Guid tenantId) =>

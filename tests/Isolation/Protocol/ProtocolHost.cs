@@ -210,12 +210,13 @@ internal sealed class ProtocolDatabase(PostgresFixture postgres, string name)
 
     /// <summary>
     /// An active Tenant on <paramref name="host"/>, with its stored issuer <c>https://{host}/</c> unless one is given, and
-    /// from Story 3.7 an API identified by <see cref="TestApi"/>, with the default lifetimes and offline access off.
+    /// from Story 3.7 an API identified by <see cref="TestApi"/>, with the default lifetimes and offline access off. It is
+    /// labelled <paramref name="label"/>, Dev unless a test names another (Story 4.14).
     /// </summary>
-    public async Task<ResolvedTenant> AddTenantAsync(string host, string? issuer = null)
+    public async Task<ResolvedTenant> AddTenantAsync(string host, string? issuer = null, string label = "dev")
     {
         var id = Guid.CreateVersion7();
-        await TestTenants.InsertAsync(Superuser, id, host);
+        await TestTenants.InsertAsync(Superuser, id, host, label: label);
         await PostgresFixture.ExecuteAsync(
             Superuser,
             $"INSERT INTO api (tenant_id, id, name, identifier, created_at) VALUES ('{id}', '{Guid.CreateVersion7()}', 'Test API', '{TestApi}', now())");

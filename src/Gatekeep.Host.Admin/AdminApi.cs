@@ -1444,7 +1444,7 @@ internal static class AdminApi
                 "tenancy.tenant.prod_label_removed, on the Tenant's own Log. An unchanged label writes nothing and is 200. A body " +
                 "that isn't JSON, is over 4096 bytes, misses label or has the wrong type, and an unknown label, is 400 " +
                 "tenant_invalid. A Tenant still being created is 409 tenant_not_active. While GATEKEEP_CONFORMANCE_TENANT is set, " +
-                "label prod is 409 conformance_tenant_set with a fixed detail, and nothing is locked or written.")
+                "a change to prod is 409 conformance_tenant_set with a fixed detail, and nothing is written; a Tenant already Prod is unchanged.")
             .Produces<TenantLabelResponse>(StatusCodes.Status200OK)
             .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status401Unauthorized)

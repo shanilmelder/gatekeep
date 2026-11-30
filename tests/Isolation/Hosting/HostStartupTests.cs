@@ -720,6 +720,53 @@ public sealed class HostStartupTests(PostgresFixture postgres) : IDisposable
         Assert.Contains("GATEKEEP_CONFORMANCE_TENANT set", process.Output, StringComparison.Ordinal);
     }
 
+    /// <summary>Story 4.14: a deleted Tenant is no Tenant, whatever its label was, so a deleted Prod Tenant doesn't block the start.</summary>
+    [Theory]
+    [InlineData("Hosted")]
+    [InlineData("Admin")]
+    public async Task Host_with_the_conformance_Tenant_set_and_only_a_deleted_Prod_Tenant_starts(string host)
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        await TestTenants.InsertAsync(postgres.SuperuserConnection(database), Guid.CreateVersion7(), status: "deleted", label: "prod");
+        var health = HostProcess.FreePort();
+
+        using var process = HostProcess.Start(
+            host,
+            Connections(Databases(host), database)
+                .Concat(Custody())
+                .Append(ConformanceSetting)
+                .Append($"--Gatekeep:HealthPort={health}")
+                .Append($"--Gatekeep:PublicPort={HostProcess.FreePort()}"));
+        var (status, _) = await process.GetAsync(health, HealthEndpoint, Timeout, Cancellation);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("GATEKEEP_CONFORMANCE_TENANT set", process.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("refuses to start", process.Output, StringComparison.Ordinal);
+    }
+
+    /// <summary>Story 4.14: an empty GATEKEEP_CONFORMANCE_TENANT, as Compose passes it by default, is off: a Prod Tenant is fine.</summary>
+    [Theory]
+    [InlineData("Hosted")]
+    [InlineData("Admin")]
+    public async Task Host_with_an_empty_conformance_Tenant_and_a_Prod_Tenant_starts_normally(string host)
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        await TestTenants.InsertAsync(postgres.SuperuserConnection(database), Guid.CreateVersion7(), label: "prod");
+        var health = HostProcess.FreePort();
+
+        using var process = HostProcess.Start(
+            host,
+            Connections(Databases(host), database)
+                .Concat(Custody())
+                .Append("--Gatekeep:ConformanceTenant=")
+                .Append($"--Gatekeep:HealthPort={health}")
+                .Append($"--Gatekeep:PublicPort={HostProcess.FreePort()}"));
+        var (status, _) = await process.GetAsync(health, HealthEndpoint, Timeout, Cancellation);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.DoesNotContain("GATEKEEP_CONFORMANCE_TENANT", process.Output, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(null, true)]
     [InlineData("", true)]

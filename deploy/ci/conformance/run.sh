@@ -14,7 +14,9 @@
 # nginx's published 8443.
 #
 # Results go to deploy/ci/conformance/out/: results/{basic,config,logout}/ (each plan's JSON and HTML exports), export/
-# (run-test-plan.py's own), summary.md and logs/. Secrets go only to out/seed/, which nothing prints and CI never uploads.
+# (run-test-plan.py's own), summary.md and logs/. The seed's secrets go to out/seed/, which nothing prints and CI never
+# uploads; the suite's exports and log record its configuration, so the uploaded artifacts do carry the throwaway stack's
+# client secrets and tokens, which die with the stack at teardown.
 # It exits as run-test-plan.py does: 1 on any unexpected failure, warning or skip, an expected one that didn't happen, or
 # a module that didn't finish. It always tears down, the suite, volumes and secrets included.
 set -eu
@@ -37,6 +39,7 @@ BUSYBOX=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694b
 TOOLS=gatekeep/tests:local
 PYTHON=python:3.13.11-alpine@sha256:2f607129b1b915a949320bf0c4831a73d1c1b1be663c2b1d8c93aa35a5f44a95
 AGENT=gatekeep-conformance-agent
+RUNNER=gatekeep-conformance-runner
 
 # The suite's runner at the tag its images are, each file checked against its SHA-256.
 SUITE_TAG=release-v5.3.5
@@ -76,15 +79,18 @@ until_true() {
     done
 }
 
-# Every service's log, and the agent's, into out/logs/ for the job's artifact: never printed here.
+# Every service's log, the agent's and the runner's, into out/logs/ for the job's artifact: never printed here. With
+# no out/ to write to (its making failed), there is nothing to save.
 save_logs() {
-    mkdir -p "$OUT/logs"
+    mkdir -p "$OUT/logs" 2> /dev/null && [ -w "$OUT/logs" ] || return 0
     $C logs --no-color > "$OUT/logs/gatekeep.log" 2>&1 || true
     $S logs --no-color > "$OUT/logs/suite.log" 2>&1 || true
     docker logs "$AGENT" > "$OUT/logs/agent.log" 2>&1 || true
+    docker logs "$RUNNER" > "$OUT/logs/runner.log" 2>&1 || true
 }
 
 teardown() {
+    docker rm -f "$RUNNER" > /dev/null 2>&1 || true
     docker rm -f "$AGENT" > /dev/null 2>&1 || true
     $S down --volumes --remove-orphans > /dev/null 2>&1 || true
     $C --profile tools --profile setup down --volumes --remove-orphans > /dev/null 2>&1 || true
@@ -94,15 +100,16 @@ teardown() {
 
 finish() {
     status=$?
-    save_logs
+    save_logs || true
     teardown
     exit "$status"
 }
 
 teardown
+# Set before out/ is made, so a failure from here on still tears down.
+trap finish EXIT
 docker run --rm -v "$ROOT/$HERE:/here" "$BUSYBOX" sh -c 'rm -rf /here/out && mkdir -p /here/out/ca /here/out/seed /here/out/export /here/out/results /here/out/runner/certs-keys /here/out/logs && chmod 0700 /here/out/seed' \
     || fail "couldn't make $HERE/out."
-trap finish EXIT
 
 say "building images."
 # One service at a time, as stack-check.sh builds them, so a small runner's memory holds.
@@ -173,20 +180,39 @@ for plan in $PLANS; do
     set -- "$@" "$plan" /out/seed/suite-config.json
 done
 set +f
-set +e
+# Detached, so this script can watch the agent beside it: a runner left waiting on a browser that crashed would hold the
+# job to its timeout. Its output, which carries no secret even with --verbose, is streamed here as it comes.
 # shellcheck disable=SC2086
-docker run --rm --add-host "$SUITE_HOST:host-gateway" -v "$OUT:/out" -v "$ROOT/$HERE:/conformance:ro" -w /out/runner \
+docker run -d --name "$RUNNER" --add-host "$SUITE_HOST:host-gateway" -v "$OUT:/out" -v "$ROOT/$HERE:/conformance:ro" -w /out/runner \
     -e CONFORMANCE_SERVER="$SUITE_URL" -e CONFORMANCE_DEV_MODE=1 -e PIP_DISABLE_PIP_VERSION_CHECK=1 "$PYTHON" sh -c '
         pip install --quiet --no-cache-dir --root-user-action=ignore httpx==0.28.1 pyparsing==3.2.3 || exit 3
         exec python run-test-plan.py --verbose --export-dir /out/export \
             --expected-failures-file /conformance/expected-failures.json \
-            --expected-skips-file /conformance/expected-skips.json "$@"' sh "$@"
-runner=$?
-set -e
+            --expected-skips-file /conformance/expected-skips.json "$@"' sh "$@" > /dev/null \
+    || fail "run-test-plan.py didn't start."
+docker logs -f "$RUNNER" &
+streaming=$!
+
+# While the runner runs, the agent must too: without it no module that waits on the browser ever ends.
+running() { [ "$(docker inspect --format '{{.State.Running}}' "$1" 2> /dev/null)" = true ]; }
+agent_lost=
+while running "$RUNNER"; do
+    if ! running "$AGENT"; then
+        agent_lost=1
+        say "the browser agent stopped while the plans ran: stopping run-test-plan.py."
+        docker stop "$RUNNER" > /dev/null 2>&1 || true
+        break
+    fi
+    sleep 5
+done
+runner=$(docker wait "$RUNNER" 2> /dev/null) || runner=125
+wait "$streaming" 2> /dev/null || true
 echo "$runner" > "$OUT/runner.done"
 
+[ -z "$agent_lost" ] || fail "the browser agent stopped before run-test-plan.py finished: see logs/agent.log in the conformance-logs artifact."
+
 say "waiting for the agent's evidence."
-agent_done() { [ "$(docker inspect --format '{{.State.Running}}' "$AGENT" 2> /dev/null)" = false ]; }
+agent_done() { ! running "$AGENT"; }
 until_true 600 agent_done || say "the agent didn't finish its evidence in time."
 [ -f "$OUT/summary.md" ] || say "no summary was written."
 

@@ -148,17 +148,20 @@ async function serve(browser, user) {
   const modules = new Map();
 
   const handle = async (id) => {
-    const status = await api(`api/runner/${encodeURIComponent(id)}`);
-    if (status?.status !== 'WAITING') return;
-
+    // Registered, and marked busy, before any await: the next poll finds this module taken, so no second driver opens a
+    // page for it or visits its URLs again while the status call or the new page is still on its way.
     let module = modules.get(id);
+    if (module?.busy) return;
     if (!module) {
-      module = { id, page: await context.newPage(), visited: new Set(), uploaded: new Set(), busy: false };
+      module = { id, page: null, visited: new Set(), uploaded: new Set(), busy: true };
       modules.set(id, module);
     }
-    if (module.busy) return;
     module.busy = true;
     try {
+      const status = await api(`api/runner/${encodeURIComponent(id)}`);
+      if (status?.status !== 'WAITING') return;
+      module.page ??= await context.newPage();
+
       const browserStatus = await api(`api/runner/browser/${encodeURIComponent(id)}`);
       for (const url of (browserStatus?.urls ?? []).map(urlOf).filter(Boolean)) {
         if (module.visited.has(url)) continue;
@@ -168,19 +171,31 @@ async function serve(browser, user) {
         await drive(module, url, user);
       }
       if (module.visited.size > 0) await uploadPlaceholders(module);
+    } catch (error) {
+      // A module that never got its page is forgotten, so the next poll starts it afresh.
+      if (!module.page && modules.get(id) === module) modules.delete(id);
+      throw error;
     } finally {
       module.busy = false;
     }
   };
 
   while (!(await exists(DONE))) {
-    const running = new Set((await api('api/runner/running')) ?? []);
+    // A poll that failed says nothing about what is running: the tick is skipped, and no module's page or visited URLs
+    // are dropped for it.
+    const listed = await api('api/runner/running');
+    if (!Array.isArray(listed)) {
+      await sleep(POLL_MS);
+      continue;
+    }
+    const running = new Set(listed);
     for (const id of running) {
+      // Never awaited, so one module's failure is caught here and never reaches the loop or the process.
       handle(id).catch((error) => say(`${id}: ${error?.name ?? 'error'} while driving the browser.`));
     }
     for (const [id, module] of modules) {
       if (!running.has(id) && !module.busy) {
-        await module.page.close().catch(() => {});
+        await module.page?.close().catch(() => {});
         modules.delete(id);
       }
     }
@@ -263,6 +278,11 @@ async function main() {
   }
   await evidence();
 }
+
+// A rejection or exception that escapes one module's handling is logged and the run goes on: only main() failing ends
+// the agent.
+process.on('unhandledRejection', (error) => say(`${error?.name ?? 'error'} outside a module, ignored.`));
+process.on('uncaughtException', (error) => say(`${error?.name ?? 'error'} outside a module, ignored.`));
 
 main().catch(async (error) => {
   say(`FAIL ${error?.name ?? 'Error'}: ${String(error?.message ?? '').split('\n')[0]}`);
