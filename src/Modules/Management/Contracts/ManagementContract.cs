@@ -10,12 +10,27 @@ public static class ManagementContract
     /// Creating and listing Tenants (Story 1.27), under <paramref name="addressing"/>. It runs as
     /// <c>gk_admin</c>, in a Deployment scope, and writes its events through <paramref name="appender"/>.
     /// </summary>
-    public static ITenantManagement CreateTenants(IAuditAppender appender, TenantAddressing addressing)
+    /// <remarks>
+    /// With <paramref name="conformanceTenantSet"/> (Story 4.14, AD-25: <c>GATEKEEP_CONFORMANCE_TENANT</c> is set), labelling
+    /// a Tenant Prod, at creation or after, is refused.
+    /// </remarks>
+    public static ITenantManagement CreateTenants(IAuditAppender appender, TenantAddressing addressing, bool conformanceTenantSet = false)
     {
         ArgumentNullException.ThrowIfNull(appender);
         ArgumentNullException.ThrowIfNull(addressing);
-        return new TenantManagement(appender, addressing);
+        return new TenantManagement(appender, addressing, conformanceTenantSet);
     }
+
+    /// <summary>
+    /// Whether any Tenant that isn't deleted is labelled Prod (Story 4.14), read once through
+    /// <paramref name="connectionString"/>: Host.Admin refuses to start when one is while <c>GATEKEEP_CONFORMANCE_TENANT</c>
+    /// is set. A read that fails throws, so it is never taken for "no Prod".
+    /// </summary>
+    public static Task<bool> ProdTenantExistsAsync(string connectionString, CancellationToken cancellationToken) =>
+        Gatekeep.Modules.Tenancy.Contracts.TenancyContract.ProdTenantExistsAsync(connectionString, cancellationToken);
+
+    /// <summary>Whether <paramref name="subdomain"/> is a usable Tenant Subdomain, the zone aside (Story 4.14's setting).</summary>
+    public static bool IsUsableSubdomain(string subdomain) => Gatekeep.Modules.Tenancy.Contracts.TenantSubdomain.IsUsable(subdomain);
 
     /// <summary>
     /// The Signing keys page (Stories 9.1 to 9.3), as <c>gk_admin</c>, in the path Tenant's own scope. The

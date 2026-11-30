@@ -1,0 +1,54 @@
+# The OpenID Foundation conformance suite (Story 4.14), test only, never part of a Deployment. deploy/ci/conformance/run.sh
+# brings it up beside the production stack as its own Compose project and tears it down with it. Its prebuilt images at
+# release-v5.3.5, as the suite's own docker-compose-prebuilt.yml runs them, each pinned by digest.
+#
+# Every name resolves to the Docker host (host-gateway), so the suite reaches the conformance Tenant through Caddy's
+# published port 443, and itself through nginx's published 8443, exactly as the browser agent and Gatekeep do: the issuer
+# https://conformance.gatekeep.test/ and the redirect URIs under https://suite.gatekeep.test:8443/ mean the same thing to
+# every party.
+
+services:
+  mongodb:
+    image: mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070
+    # The suite's results live only as long as the run: the exports are the record.
+    tmpfs: ["/data/db"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "500k"
+        max-file: "5"
+
+  server:
+    image: registry.gitlab.com/openid/conformance-suite:release-v5.3.5@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961
+    environment:
+      BASE_URL: https://suite.gatekeep.test:8443
+      BASE_MTLS_URL: https://suite.gatekeep.test:8444
+      MONGODB_HOST: mongodb
+      # Dev mode: no login, so the runner and the agent call the API with no token.
+      SPRING_PROFILES_ACTIVE: dev
+      OIDC_GOOGLE_CLIENTID: google-client
+      OIDC_GOOGLE_SECRET: google-secret
+      OIDC_GITLAB_CLIENTID: gitlab-client
+      OIDC_GITLAB_SECRET: gitlab-secret
+    extra_hosts:
+      - "conformance.gatekeep.test:host-gateway"
+      - "suite.gatekeep.test:host-gateway"
+    depends_on:
+      - mongodb
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "1"
+
+  nginx:
+    image: registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+    ports:
+      - "8443:8443"
+    depends_on:
+      - server
+    logging:
+      driver: json-file
+      options:
+        max-size: "500k"
+        max-file: "5"

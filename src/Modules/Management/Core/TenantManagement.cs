@@ -13,7 +13,8 @@ namespace Gatekeep.Modules.Management.Core;
 /// Operation then does what only Host.Worker may (AD-10, AD-30). From Story 1.28 also the Tenant
 /// switcher's list of an Admin's Tenants and the Tenant Owner's label change.
 /// </summary>
-internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing addressing) : ITenantManagement
+internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing addressing, bool conformanceTenantSet = false)
+    : ITenantManagement
 {
     private static readonly OperationType CreationType = OperationsContract.TenantCreationOperation;
 
@@ -52,6 +53,13 @@ internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing
         if (!TenantSubdomain.TryParse(input.Subdomain, _addressing.Zone, out var subdomain))
         {
             return new TenantCreationResult(TenantCreationStatus.SubdomainRefused);
+        }
+
+        // Story 4.14 (AD-25): no Prod Tenant while GATEKEEP_CONFORMANCE_TENANT is set. After every
+        // input check, so a bad name or Subdomain is answered as today, and before anything is written.
+        if (conformanceTenantSet && label == TenantLabel.Prod)
+        {
+            return new TenantCreationResult(TenantCreationStatus.ConformanceTenantSet);
         }
 
         // Derived once, here, and stored: nothing recomputes it later (AD-6).
@@ -300,6 +308,13 @@ internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing
         if (state.Label == label)
         {
             return new LabelChangeResult(LabelChangeStatus.Unchanged, TenantValues.Stored(label));
+        }
+
+        // Story 4.14 (AD-25): no Tenant becomes Prod while GATEKEEP_CONFORMANCE_TENANT is set. Only an
+        // actual change to Prod: a Tenant already Prod is answered unchanged, above. Nothing is written.
+        if (conformanceTenantSet && label == TenantLabel.Prod)
+        {
+            return new LabelChangeResult(LabelChangeStatus.ConformanceTenantSet);
         }
 
         // 5. WhenProdTenant (FR-46): only removing Prod needs a fresh assertion. The gate uses up

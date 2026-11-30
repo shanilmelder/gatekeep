@@ -12,6 +12,7 @@
 graft/
 deploy/secrets/
 deploy/secrets-*/
+deploy/ci/conformance/out/
 deploy/trust/
 deploy/release.env
 dist/

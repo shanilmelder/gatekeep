@@ -343,7 +343,7 @@ export interface paths {
         put?: never;
         /**
          * Create a Tenant with its permanent Tenant Subdomain, and start the Operation that finishes it.
-         * @description Deployment Owner only. The only request that takes a Tenant Subdomain: it can never be changed, and a host once issued is never reused. In one transaction it stores the Tenant as creating, with its host and the issuer, WebAuthn RP ID and email link base derived from it once; makes the caller its Tenant Owner; starts its tenancy.tenant.create Operation; and writes tenancy.tenant.created. The Operation creates the Tenant's keys, then its settings, and makes it active; until then its host isn't served. A body that isn't JSON, is over 4096 bytes, misses a field or has the wrong type, and an invalid name or label, is 400 tenant_invalid. A malformed, reserved or taken subdomain is the same 400 subdomain_refused, which never says which. Location names the Operation on the Tenant's own path.
+         * @description Deployment Owner only. The only request that takes a Tenant Subdomain: it can never be changed, and a host once issued is never reused. In one transaction it stores the Tenant as creating, with its host and the issuer, WebAuthn RP ID and email link base derived from it once; makes the caller its Tenant Owner; starts its tenancy.tenant.create Operation; and writes tenancy.tenant.created. The Operation creates the Tenant's keys, then its settings, and makes it active; until then its host isn't served. A body that isn't JSON, is over 4096 bytes, misses a field or has the wrong type, and an invalid name or label, is 400 tenant_invalid. A malformed, reserved or taken subdomain is the same 400 subdomain_refused, which never says which. While GATEKEEP_CONFORMANCE_TENANT is set, label prod is 409 conformance_tenant_set with a fixed detail, and nothing is written. Location names the Operation on the Tenant's own path.
          */
         post: operations["CreateTenant"];
         delete?: never;
@@ -470,7 +470,7 @@ export interface paths {
         get: operations["GetTenantLabel"];
         /**
          * Change the path Tenant's environment label.
-         * @description Tenant Owner only, in an active Tenant. The only request that changes a Tenant's label after creation, and it changes nothing else: no setting or policy changes with it. Removing the Prod label needs a fresh assertion for tenant.label.manage in this Tenant, begun on POST /api/v1/tenants/{tenantId}/assertions, which is used up once the locked label is found to be Prod, whatever follows; raising a label, moving between dev and staging, and an unchanged label need none, and any change uses up an unused grant this Session holds for it. A change writes tenancy.tenant.label_changed, or tenancy.tenant.prod_label_removed, on the Tenant's own Log. An unchanged label writes nothing and is 200. A body that isn't JSON, is over 4096 bytes, misses label or has the wrong type, and an unknown label, is 400 tenant_invalid. A Tenant still being created is 409 tenant_not_active.
+         * @description Tenant Owner only, in an active Tenant. The only request that changes a Tenant's label after creation, and it changes nothing else: no setting or policy changes with it. Removing the Prod label needs a fresh assertion for tenant.label.manage in this Tenant, begun on POST /api/v1/tenants/{tenantId}/assertions, which is used up once the locked label is found to be Prod, whatever follows; raising a label, moving between dev and staging, and an unchanged label need none, and any change uses up an unused grant this Session holds for it. A change writes tenancy.tenant.label_changed, or tenancy.tenant.prod_label_removed, on the Tenant's own Log. An unchanged label writes nothing and is 200. A body that isn't JSON, is over 4096 bytes, misses label or has the wrong type, and an unknown label, is 400 tenant_invalid. A Tenant still being created is 409 tenant_not_active. While GATEKEEP_CONFORMANCE_TENANT is set, a change to prod is 409 conformance_tenant_set with a fixed detail, and nothing is written; a Tenant already Prod is unchanged.
          */
         put: operations["SetTenantLabel"];
         post?: never;
@@ -1183,11 +1183,12 @@ export interface components {
         };
         ApiProblem: {
             /** @enum {string} */
-            code: "bootstrap_refused" | "credential_refused" | "signin_refused" | "rate_limited" | "access_denied" | "fresh_assertion_required" | "assertion_refused" | "credentials_minimum" | "credentials_maximum" | "recovery_code_refused" | "recovery_code_superseded" | "enrolment_refused" | "tenant_invalid" | "subdomain_refused" | "operation_not_failed" | "tenant_mismatch" | "tenant_not_active" | "tenant_deleted" | "tenant_busy" | "confirmation_mismatch" | "invalid_request" | "application_invalid" | "not_found" | "custom_scheme_acknowledgement_required" | "client_secret_not_applicable" | "client_secret_limit_reached" | "api_invalid" | "api_identifier_taken" | "permission_taken" | "permission_limit_reached" | "api_built_in" | "signing_key_not_ready" | "application_not_machine" | "email_provider_invalid" | "connection_invalid" | "tenant_settings_invalid";
+            code: "bootstrap_refused" | "credential_refused" | "signin_refused" | "rate_limited" | "access_denied" | "fresh_assertion_required" | "assertion_refused" | "credentials_minimum" | "credentials_maximum" | "recovery_code_refused" | "recovery_code_superseded" | "enrolment_refused" | "tenant_invalid" | "subdomain_refused" | "operation_not_failed" | "tenant_mismatch" | "tenant_not_active" | "conformance_tenant_set" | "tenant_deleted" | "tenant_busy" | "confirmation_mismatch" | "invalid_request" | "application_invalid" | "not_found" | "custom_scheme_acknowledgement_required" | "client_secret_not_applicable" | "client_secret_limit_reached" | "api_invalid" | "api_identifier_taken" | "permission_taken" | "permission_limit_reached" | "api_built_in" | "signing_key_not_ready" | "application_not_machine" | "email_provider_invalid" | "connection_invalid" | "tenant_settings_invalid";
             traceId: string;
             errors?: null | components["schemas"]["ApiProblemError"][];
             /** Format: int32 */
             retryAfterSeconds?: null | number;
+            detail?: null | string;
         };
         ApiProblemError: {
             /** @enum {string} */
@@ -2718,6 +2719,15 @@ export interface operations {
             };
             /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -51,6 +51,14 @@ public static class TenancyContract
         TenancyAdapters.UseTenantResolution(app, connectionString);
 
     /// <summary>
+    /// Whether any Tenant that isn't deleted is labelled Prod (Story 4.14, AD-25): Host.Hosted and Host.Admin read it once
+    /// at startup while <c>GATEKEEP_CONFORMANCE_TENANT</c> is set, and refuse to start when it is. A read that fails throws,
+    /// so it is never taken for "no Prod".
+    /// </summary>
+    public static Task<bool> ProdTenantExistsAsync(string connectionString, CancellationToken cancellationToken) =>
+        TenancyAdapters.ProdTenantExistsAsync(connectionString, cancellationToken);
+
+    /// <summary>
     /// The Hosted Login theme stylesheet of <paramref name="tenant"/> (AD-21, Story 4.1), generated from
     /// the default design tokens and named by its content's hash. Per-Tenant overrides are Epic 15's.
     /// </summary>

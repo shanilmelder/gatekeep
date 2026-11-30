@@ -96,6 +96,27 @@ internal static class TenancyAdapters
         return Task.CompletedTask;
     }
 
+    private const string AnyProd = "SELECT EXISTS (SELECT 1 FROM tenant WHERE label = 'prod' AND status <> 'deleted')";
+
+    /// <summary>
+    /// Whether any Tenant that isn't deleted is labelled Prod (Story 4.14), read once through <paramref name="connectionString"/>
+    /// with short timeouts and no pool kept. A read that fails throws: it never answers "no Prod".
+    /// </summary>
+    public static async Task<bool> ProdTenantExistsAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(connectionString);
+
+        var builder = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Timeout = ConnectTimeoutSeconds,
+            CommandTimeout = LookupTimeoutSeconds,
+            Pooling = false,
+        };
+        await using var source = NpgsqlDataSource.Create(builder.ConnectionString);
+        await using var command = source.CreateCommand(AnyProd);
+        return await command.ExecuteScalarAsync(cancellationToken) is not false;
+    }
+
     private static async Task<ResolvedTenant?> ResolveAsync(NpgsqlDataSource source, string host, CancellationToken cancellationToken)
     {
         // The whole host as sent, lower-cased: no trailing-dot removal or other normalization.

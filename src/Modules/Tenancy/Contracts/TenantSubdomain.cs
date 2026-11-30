@@ -44,6 +44,12 @@ public sealed class TenantSubdomain
         return true;
     }
 
+    /// <summary>
+    /// The shape rule and the reserved list, without the zone: what a setting that names a Tenant by its Subdomain must be,
+    /// such as <c>GATEKEEP_CONFORMANCE_TENANT</c> (Story 4.14), on a host that doesn't know the zone.
+    /// </summary>
+    public static bool IsUsable(string? text) => IsWellFormed(text) && !ReservedSubdomains.Contains(text!);
+
     /// <summary>The shape rule alone, without the reserved list or the zone: what the dashboard checks too.</summary>
     public static bool IsWellFormed(string? text)
     {

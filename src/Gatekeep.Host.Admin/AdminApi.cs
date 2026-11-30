@@ -435,9 +435,12 @@ internal static class AdminApi
                 "Operation; and writes tenancy.tenant.created. The Operation creates the Tenant's keys, then its settings, and makes " +
                 "it active; until then its host isn't served. A body that isn't JSON, is over 4096 bytes, misses a field or has the " +
                 "wrong type, and an invalid name or label, is 400 tenant_invalid. A malformed, reserved or taken subdomain is the " +
-                "same 400 subdomain_refused, which never says which. Location names the Operation on the Tenant's own path.")
+                "same 400 subdomain_refused, which never says which. While GATEKEEP_CONFORMANCE_TENANT is set, label prod is 409 " +
+                "conformance_tenant_set with a fixed detail, and nothing is written. Location names the Operation on the Tenant's " +
+                "own path.")
             .Produces<TenantCreatedResponse>(StatusCodes.Status202Accepted)
             .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
@@ -1440,7 +1443,8 @@ internal static class AdminApi
                 "staging, and an unchanged label need none, and any change uses up an unused grant this Session holds for it. A change writes tenancy.tenant.label_changed, or " +
                 "tenancy.tenant.prod_label_removed, on the Tenant's own Log. An unchanged label writes nothing and is 200. A body " +
                 "that isn't JSON, is over 4096 bytes, misses label or has the wrong type, and an unknown label, is 400 " +
-                "tenant_invalid. A Tenant still being created is 409 tenant_not_active.")
+                "tenant_invalid. A Tenant still being created is 409 tenant_not_active. While GATEKEEP_CONFORMANCE_TENANT is set, " +
+                "a change to prod is 409 conformance_tenant_set with a fixed detail, and nothing is written; a Tenant already Prod is unchanged.")
             .Produces<TenantLabelResponse>(StatusCodes.Status200OK)
             .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status401Unauthorized)

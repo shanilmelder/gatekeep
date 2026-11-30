@@ -161,7 +161,58 @@ public static class GatekeepHosting
             return 1;
         }
 
+        if (await RefusesConformanceTenantAsync(app, settings))
+        {
+            await app.DisposeAsync();
+            return 1;
+        }
+
         await app.RunAsync();
         return 0;
     }
+
+    /// <summary>
+    /// Story 4.14 (AD-25): with <see cref="HostSettingNames.ConformanceTenant"/> set, the host reads whether any Tenant is
+    /// labelled Prod before it serves, and refuses to start when one is, or when the read fails: a label it couldn't read is
+    /// never taken for "no Prod". Only the setting's environment name is logged, never its value or the error's message.
+    /// </summary>
+    private static async Task<bool> RefusesConformanceTenantAsync(WebApplication app, ResolvedSettings settings)
+    {
+        if (settings.ConformanceTenant is null || settings.Profile.ProdTenantExists is not { } prodTenantExists)
+        {
+            return false;
+        }
+
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Host");
+        bool exists;
+        try
+        {
+            using var timeout = new CancellationTokenSource(ConformanceCheckTimeout);
+            exists = await prodTenantExists(app.Services, timeout.Token);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            logger.LogCritical(
+                "{Host} refuses to start: GATEKEEP_CONFORMANCE_TENANT is set and whether a Prod Tenant exists couldn't be read, on {ErrorType}.",
+                settings.Profile.Name,
+                e.GetType().Name);
+            return true;
+        }
+
+        if (exists)
+        {
+            logger.LogCritical(
+                "{Host} refuses to start: GATEKEEP_CONFORMANCE_TENANT is set and a Prod Tenant exists.",
+                settings.Profile.Name);
+            return true;
+        }
+
+        logger.LogWarning(
+            "{Host} runs with GATEKEEP_CONFORMANCE_TENANT set: one Dev Tenant's code flows may leave out PKCE. Never in production.",
+            settings.Profile.Name);
+        return false;
+    }
+
+    /// <summary>How long the startup Prod Tenant read may take in all (Story 4.14).</summary>
+    private static readonly TimeSpan ConformanceCheckTimeout = TimeSpan.FromSeconds(30);
 }

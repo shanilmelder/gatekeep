@@ -131,7 +131,15 @@ internal static class ProtocolServer
             options.AllowClientCredentialsFlow();
             options.AllowAuthorizationCodeFlow();
             options.AllowRefreshTokenFlow();
-            options.RequireProofKeyForCodeExchange();
+
+            // PKCE (FR-13) is Gatekeep's own check on both endpoints, in place of OpenIddict's global requirement and its
+            // per-Application one, with the global check's exact answers: it relaxes nothing unless GATEKEEP_CONFORMANCE_TENANT
+            // names the request's Tenant and that Tenant is labelled Dev on this request (Story 4.14, AD-25). The method
+            // checks (S256 only) and a code's own challenge check stay OpenIddict's.
+            options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateProofKeyForCodeExchangeRequirement.Descriptor);
+            options.RemoveEventHandler(OpenIddictServerHandlers.Exchange.ValidateProofKeyForCodeExchangeRequirement.Descriptor);
+            options.AddEventHandler(RequireCodeChallenge.Descriptor);
+            options.AddEventHandler(RequireCodeVerifier.Descriptor);
 
             // Refresh tokens are {tenantPublicId}.{random} reference tokens, like codes, rotated on every use
             // (rolling, OpenIddict's default, kept) with no leeway: a rotated one presented again is reuse
@@ -247,6 +255,15 @@ internal static class ProtocolServer
             // TrustRedirectTarget is the one redirect URI check (Story 3.2): exact, but for a native client's
             // loopback port as RFC 8252 §7.3 and Directory define it, never OpenIddict's own native rule.
             options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateClientRedirectUri.Descriptor);
+
+            // Request objects (Story 4.14, OIDC Core §6): OpenIddict refuses request and request_uri before the client is
+            // known, so only the static page could answer. Both are taken out of the request instead, and refused once the
+            // redirect target is trusted, with request_not_supported or request_uri_not_supported sent back to the client.
+            // No pushed authorization request or request caching is enabled, so no request_uri is ever Gatekeep's own.
+            options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateRequestParameter.Descriptor);
+            options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateRequestUriParameter.Descriptor);
+            options.AddEventHandler(TakeRequestObjects.Descriptor);
+            options.AddEventHandler(RefuseRequestObjects.Descriptor);
             options.AddEventHandler(ValidateGatekeepAuthorizationRequest.Descriptor);
             options.AddEventHandler(EndAuthorizeTransaction.Descriptor);
             options.AddEventHandler(RedirectTrustedErrors.Descriptor);

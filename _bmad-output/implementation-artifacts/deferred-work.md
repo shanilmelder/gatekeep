@@ -315,6 +315,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-28-switch-tenants-and-set-the-environment-label.md`
   summary: Refuse to label a Tenant Prod while `GATEKEEP_CONFORMANCE_TENANT` is set (Story 4.14, AD-21).
   evidence: Story 1.28 out of scope: any Tenant Owner can label any active Tenant Prod; threat model T-36.
+  status: done in Story 4.14. `TenantManagement` refuses a label change to Prod and a Prod Tenant creation with 409 `conformance_tenant_set` while the setting is set, and `Host.Hosted` and `Host.Admin` refuse to start with it set while any Prod Tenant exists; `TenantLabelConformanceTests` and `HostStartupTests` cover both.
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-28-switch-tenants-and-set-the-environment-label.md`
   summary: The Applications list as the Tenant landing (Story 3.1).
   evidence: Story 1.28 `[ASSUMPTION]`: `/tenants/{tenantId}` and the landing with a Tenant Role open the Tenant settings page, which holds only the environment.
@@ -476,3 +477,15 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-4-7-sign-up-and-verify-an-email-address.md`
   summary: Email verified in another browser shows "You can close this page." instead of "Log in" starting a new request for the Application stored with the link.
   evidence: Story 4.7 planning. Applications have no login-initiation URI to start a fresh authorization request from (EXPERIENCE.md Email verified row).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Strip OpenIddict's `oi_tkn_id` and `oi_au_id` from ID tokens.
+  evidence: Basic OP's `oidcc-server` warns `EnsureIdTokenDoesNotContainNonRequestedClaims`; listed as an expected warning (FR-23).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Revoke the tokens issued from an authorization code when that code is presented again.
+  evidence: A reused code is refused, but its access token stays valid; `oidcc-codereuse-30seconds` warns (RFC 6749 §4.1.2 SHOULD).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Let `prompt=none` complete silently with a reusable Session instead of always answering `login_required`.
+  evidence: `oidcc-prompt-none-logged-in` and `oidcc-id-token-hint` fail `CheckIfAuthorizationEndpointError`; listed as expected failures (Story 2.11 rule, FR-23).
+- source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
+  summary: Decide whether ID tokens carry an `acr` claim, and honour `acr_values` if so.
+  evidence: `oidcc-ensure-request-with-acr-values-succeeds` warns; FR-23 names `auth_time` and `amr` only.

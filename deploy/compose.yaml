@@ -197,6 +197,9 @@ services:
       # Caddy's hosted-edge subnet: the X-Forwarded-For it sets is believed from there only, so
       # token requests are counted by the client's address (Story 2.5).
       Gatekeep__ForwardedBy: 10.201.1.0/24
+      # Never in production (Story 4.14): the one Dev Tenant, by its Subdomain, whose code flows may leave out PKCE for
+      # the OpenID conformance suite. With it set, the host refuses to start while any Prod Tenant exists.
+      Gatekeep__ConformanceTenant: ${GATEKEEP_CONFORMANCE_TENANT:-}
       Custody__SocketPath: /run/openbao/openbao.sock
       Custody__RoleIdFile: /run/secrets/openbao_role_id
       Custody__SecretIdFile: /run/secrets/openbao_secret_id
@@ -233,6 +236,9 @@ services:
       # a new Tenant's issuer, RP ID and email link base are derived from them once and stored (Story 1.27).
       Gatekeep__TenantZone: ${GATEKEEP_TENANT_ZONE:-gatekeep.localhost}
       Gatekeep__TenantHttpsPort: ${GATEKEEP_HTTPS_PORT:-443}
+      # Never in production (Story 4.14): while set, no Tenant is created or labelled Prod, and the host refuses to start
+      # while any Prod Tenant exists.
+      Gatekeep__ConformanceTenant: ${GATEKEEP_CONFORMANCE_TENANT:-}
       Custody__SocketPath: /run/openbao/openbao.sock
       Custody__RoleIdFile: /run/secrets/openbao_role_id
       Custody__SecretIdFile: /run/secrets/openbao_secret_id

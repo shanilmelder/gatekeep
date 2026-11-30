@@ -231,6 +231,61 @@ public sealed class AuthorizationCodeTests(PostgresFixture postgres, OpenBaoFixt
         await AssertNothingBegunAsync(flow);
     }
 
+    /// <summary>
+    /// Story 4.14 (OIDC Core §3.1.2.6, §6.1, §6.2): request objects aren't supported, and a known client with its registered
+    /// redirect URI hears so there, with state and iss, never the static page. No sign-in begins.
+    /// </summary>
+    [Theory]
+    [InlineData("request", "eyJhbGciOiJub25lIn0.eyJzdGF0ZSI6Im90aGVyIn0.", "request_not_supported")]
+    [InlineData("request_uri", "https://client.code.test/request.jwt", "request_uri_not_supported")]
+    [InlineData("request_uri", "urn:ietf:params:oauth:request_uri:not-one-of-ours", "request_uri_not_supported")]
+    public async Task A_request_object_from_a_known_client_is_refused_by_a_redirect_with_iss(string parameter, string value, string error)
+    {
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+
+        using var authorize = await CodeFlow.AuthorizeAsync(
+            host, HostA, flow.ClientA.ClientId, Callback, Pkce.New(), user: null, state: "state-ro", extra: [(parameter, value)]);
+
+        AssertErrorRedirect(authorize, flow.A, error, "state-ro");
+        await AssertNothingBegunAsync(flow);
+    }
+
+    /// <summary>
+    /// Story 4.14: a request object changes nothing for a request with no trusted redirect target: an unknown client or a
+    /// redirect URI not registered still gets the static page, as without one, and never a redirect.
+    /// </summary>
+    [Fact]
+    public async Task A_request_object_with_an_unknown_client_or_an_unregistered_redirect_uri_gets_the_static_page()
+    {
+        var flow = await CodeFlowSetup.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+        (string Name, string Value)[] request = [("request", "eyJhbGciOiJub25lIn0.eyJzdGF0ZSI6Im90aGVyIn0.")];
+
+        var unknown = PublicId.Format(PublicIdType.Application, Guid.CreateVersion7());
+        string? today;
+        using (var withoutRequest = await CodeFlow.AuthorizeAsync(host, HostA, unknown, Callback, Pkce.New(), user: null, state: "echo-me-not"))
+        {
+            today = (await StepPage.AssertGenericErrorAsync(withoutRequest, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString();
+        }
+        using (var response = await CodeFlow.AuthorizeAsync(host, HostA, unknown, Callback, Pkce.New(), user: null, state: "echo-me-not", extra: request))
+        {
+            await AssertStaticPageAsync(response, "echo-me-not", unknown);
+            // The same code an unknown client gets without a request object.
+            Assert.Equal(today, (await StepPage.AssertGenericErrorAsync(response, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString());
+        }
+
+        var unregistered = OtherCallback + "-unregistered";
+        using (var response = await CodeFlow.AuthorizeAsync(
+            host, HostA, flow.ClientA.ClientId, unregistered, Pkce.New(), user: null, state: "echo-me-not", extra: request))
+        {
+            await AssertStaticPageAsync(response, "echo-me-not", unregistered);
+            Assert.Equal("invalid_request", (await StepPage.AssertGenericErrorAsync(response, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString());
+        }
+
+        await AssertNothingBegunAsync(flow);
+    }
+
     [Fact]
     public async Task Prompt_login_with_a_fresh_sign_in_issues_a_code_whose_ID_token_carries_its_auth_time_and_amr()
     {
@@ -823,11 +878,13 @@ internal sealed record CodeFlowSetup(
 
     public const string OtherCallback = "https://client.code.test/other-callback";
 
-    public static async Task<CodeFlowSetup> CreateAsync(PostgresFixture postgres, OpenBaoFixture bao, string hostA, string hostB)
+    /// <summary>Tenants A and B, labelled <paramref name="labelA"/> and <paramref name="labelB"/>.</summary>
+    public static async Task<CodeFlowSetup> CreateAsync(
+        PostgresFixture postgres, OpenBaoFixture bao, string hostA, string hostB, string labelA = "dev", string labelB = "dev")
     {
         var database = await ProtocolDatabase.CreateAsync(postgres);
-        var a = await database.AddTenantAsync(hostA);
-        var b = await database.AddTenantAsync(hostB);
+        var a = await database.AddTenantAsync(hostA, label: labelA);
+        var b = await database.AddTenantAsync(hostB, label: labelB);
         Assert.True(await database.ProvisionAsync(bao, a.TenantId));
         Assert.True(await database.ProvisionAsync(bao, b.TenantId));
         var client = await database.CreateWebClientAsync(a.TenantId, [Callback, OtherCallback]);
@@ -839,13 +896,15 @@ internal sealed record CodeFlowSetup(
     public Task<ProtocolHost> StartHostAsync(
         TimeProvider? time = null,
         Action<Microsoft.Extensions.Logging.ILoggingBuilder>? logging = null,
-        Action<IServiceCollection>? configure = null) =>
+        Action<IServiceCollection>? configure = null,
+        string? conformanceTenant = null) =>
         ProtocolHost.StartAsync(
             Database.Hosted,
             Bao,
             time: time,
             logging: logging,
-            configure: configure);
+            configure: configure,
+            conformanceTenant: conformanceTenant);
 }
 
 /// <summary>A PKCE pair: a 256-bit verifier, and its S256 challenge.</summary>
@@ -958,7 +1017,7 @@ internal static class CodeFlow
 
     /// <summary>A code, from a successful authorization request.</summary>
     public static async Task<string> CodeAsync(
-        ProtocolHost host, string tenantHost, string clientId, string redirectUri, Pkce pkce, Guid user, string scope = "openid")
+        ProtocolHost host, string tenantHost, string clientId, string redirectUri, Pkce? pkce, Guid user, string scope = "openid")
     {
         using var response = await AuthorizeAsync(host, tenantHost, clientId, redirectUri, pkce, user, scope: scope);
         Assert.Equal(HttpStatusCode.Found, response.StatusCode);

@@ -74,7 +74,8 @@ internal sealed class ProtocolHost : IAsyncDisposable
     /// for a test of its overflow. <paramref name="signUpLimits"/> replaces the sign-up and verification send limits
     /// (Story 4.8), for a test that sends more than they allow or wants to reach them sooner, and
     /// <paramref name="signInLimits"/> the password submit limits (Story 4.9), and <paramref name="resetLimits"/> the reset
-    /// request limits (Story 4.11).
+    /// request limits (Story 4.11). <paramref name="conformanceTenant"/> is <c>GATEKEEP_CONFORMANCE_TENANT</c> as Host.Hosted
+    /// passes it (Story 4.14): null is off.
     /// </summary>
     public static async Task<ProtocolHost> StartAsync(
         string hostedConnection,
@@ -87,7 +88,8 @@ internal sealed class ProtocolHost : IAsyncDisposable
         Gatekeep.Modules.Authentication.Contracts.PasswordHashLimits? hashLimits = null,
         SignUpLimits? signUpLimits = null,
         SignInLimits? signInLimits = null,
-        PasswordResetLimits? resetLimits = null)
+        PasswordResetLimits? resetLimits = null,
+        string? conformanceTenant = null)
     {
         var custody = new ControlledCustody(bao.Custody(OpenBaoFixture.Hosted));
         var logs = new CapturingLoggerProvider();
@@ -148,7 +150,7 @@ internal sealed class ProtocolHost : IAsyncDisposable
                 provider => new TestOnlyCredentialStep(provider.GetRequiredService<TimeProvider>()));
         }
 
-        builder.Services.AddGatekeepProtocol(_ => hostedConnection, TestStepPages.Create);
+        builder.Services.AddGatekeepProtocol(_ => hostedConnection, TestStepPages.Create, conformanceTenant);
         configure?.Invoke(builder.Services);
 
         var app = builder.Build();
@@ -208,12 +210,13 @@ internal sealed class ProtocolDatabase(PostgresFixture postgres, string name)
 
     /// <summary>
     /// An active Tenant on <paramref name="host"/>, with its stored issuer <c>https://{host}/</c> unless one is given, and
-    /// from Story 3.7 an API identified by <see cref="TestApi"/>, with the default lifetimes and offline access off.
+    /// from Story 3.7 an API identified by <see cref="TestApi"/>, with the default lifetimes and offline access off. It is
+    /// labelled <paramref name="label"/>, Dev unless a test names another (Story 4.14).
     /// </summary>
-    public async Task<ResolvedTenant> AddTenantAsync(string host, string? issuer = null)
+    public async Task<ResolvedTenant> AddTenantAsync(string host, string? issuer = null, string label = "dev")
     {
         var id = Guid.CreateVersion7();
-        await TestTenants.InsertAsync(Superuser, id, host);
+        await TestTenants.InsertAsync(Superuser, id, host, label: label);
         await PostgresFixture.ExecuteAsync(
             Superuser,
             $"INSERT INTO api (tenant_id, id, name, identifier, created_at) VALUES ('{id}', '{Guid.CreateVersion7()}', 'Test API', '{TestApi}', now())");

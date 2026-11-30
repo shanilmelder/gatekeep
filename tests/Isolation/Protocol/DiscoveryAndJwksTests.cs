@@ -59,6 +59,10 @@ public sealed class DiscoveryAndJwksTests(PostgresFixture postgres, OpenBaoFixtu
         Assert.Equal(["RS256"], root.GetProperty("id_token_signing_alg_values_supported").EnumerateArray().Select(e => e.GetString()));
         // Story 4.13: RP-Initiated Logout.
         Assert.Equal($"{a.Issuer}connect/endsession", root.GetProperty("end_session_endpoint").GetString());
+        // Story 4.14: no request objects, by value or by reference (request_uri_parameter_supported defaults to true when left
+        // out, so it must be there).
+        Assert.False(root.TryGetProperty("request_parameter_supported", out var byValue) && byValue.GetBoolean());
+        Assert.False(root.GetProperty("request_uri_parameter_supported").GetBoolean());
         Assert.Equal(0, host.Custody.Calls(KeyOperation.Sign));
     }
 
@@ -479,6 +483,19 @@ public sealed class DiscoveryAndJwksTests(PostgresFixture postgres, OpenBaoFixtu
         {
             Assert.DoesNotContain(handlers, d => d.ServiceDescriptor.ServiceType == removed);
         }
+
+        // Story 4.14: OpenIddict's early request object checks are gone. Gatekeep takes both parameters out where the first
+        // ran, before OpenIddict's authentication, and refuses them right after the redirect target is trusted.
+        Assert.DoesNotContain(handlers, d => d.ServiceDescriptor.ServiceType == typeof(OpenIddict.Server.OpenIddictServerHandlers.Authentication.ValidateRequestParameter));
+        Assert.DoesNotContain(handlers, d => d.ServiceDescriptor.ServiceType == typeof(OpenIddict.Server.OpenIddictServerHandlers.Authentication.ValidateRequestUriParameter));
+        var take = Assert.Single(handlers, d => d.ServiceDescriptor.ServiceType.FullName == "Gatekeep.Modules.Protocol.Core.TakeRequestObjects");
+        Assert.True(take.Order < OpenIddict.Server.OpenIddictServerHandlers.Authentication.ValidateAuthentication.Descriptor.Order);
+        var trust = Assert.Single(handlers, d => d.ServiceDescriptor.ServiceType.FullName == "Gatekeep.Modules.Protocol.Core.TrustRedirectTarget");
+        var refuse = Assert.Single(handlers, d => d.ServiceDescriptor.ServiceType.FullName == "Gatekeep.Modules.Protocol.Core.RefuseRequestObjects");
+        Assert.True(refuse.Order > trust.Order);
+        Assert.True(refuse.Order < OpenIddict.Server.OpenIddictServerHandlers.Authentication.ValidateResponseTypeParameter.Descriptor.Order);
+        Assert.False(host.GlobalOptions.RequirePushedAuthorizationRequests);
+        Assert.Empty(host.GlobalOptions.PushedAuthorizationEndpointUris);
 
         var logoutPage = Assert.Single(handlers, d => d.ServiceDescriptor.ServiceType.FullName == "Gatekeep.Modules.Protocol.Core.AnswerEndSessionWithLogoutPage");
         Assert.Equal(typeof(ApplyEndSessionResponseContext), logoutPage.ContextType);

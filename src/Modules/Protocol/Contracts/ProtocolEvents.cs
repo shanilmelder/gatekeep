@@ -18,4 +18,14 @@ public static class ProtocolEvents
         "A client credential issued by another Tenant was refused at this Tenant's token endpoint. Names nothing of the other Tenant.",
         AuditOutcome.Failure,
         TenantLogClass.CrossTenantRejection);
+
+    /// <summary>
+    /// Written to the conformance Tenant's Log for each authorization request served without PKCE (Story 4.14, AD-25): only
+    /// while <c>GATEKEEP_CONFORMANCE_TENANT</c> names that Tenant and it is labelled Dev. Anonymous, targeting the client,
+    /// and recording nothing secret.
+    /// </summary>
+    public static readonly AuditEventDefinition ConformancePkceRelaxed = new(
+        new AuditTypeCode("protocol.conformance.pkce_relaxed"),
+        "An authorization request without PKCE was allowed for the conformance Tenant, a Dev Tenant named by GATEKEEP_CONFORMANCE_TENANT.",
+        AuditOutcome.Success);
 }

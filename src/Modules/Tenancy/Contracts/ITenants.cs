@@ -310,6 +310,14 @@ public interface ITenants
     Task<TenantSignupSettings?> GetSignupSettingsAsync(CommandContext context, Guid tenantId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Whether the Tenant is active, labelled Dev now, and its Tenant Subdomain is <paramref name="subdomain"/> (Story 4.14,
+    /// the conformance Tenant). It only reads, with no lock, in the Tenant's own context, so each request that asks reads
+    /// the label it is judged by: nothing caches it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<bool> IsDevTenantWithSubdomainAsync(CommandContext context, Guid tenantId, string subdomain, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Replaces an <c>active</c> Tenant's settings (Story 4.6) with <paramref name="settings"/>, which the caller has checked
     /// with <see cref="TenancyContract.CheckSettings"/> on the label it holds the lock of (<see cref="LockSettingsAsync"/>).
     /// When they differ from what is stored it writes them and <see cref="TenancyEvents.SettingsUpdated"/>, the Actor
