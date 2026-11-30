@@ -29,6 +29,9 @@ TestResults/
 # The Docker host's secrets directory (docs/install.md). Never committed or backed up.
 /deploy/secrets/
 /deploy/secrets-*/
+# The conformance job's secrets and its results (Story 4.14, deploy/ci/conformance/run.sh).
+/deploy/secrets-conformance/
+/deploy/ci/conformance/out/
 
 # Parallel Claude Code worktrees (git worktree add .claude/worktrees/...). Never committed.
 /.claude/worktrees/

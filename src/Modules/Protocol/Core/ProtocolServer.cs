@@ -131,7 +131,15 @@ internal static class ProtocolServer
             options.AllowClientCredentialsFlow();
             options.AllowAuthorizationCodeFlow();
             options.AllowRefreshTokenFlow();
-            options.RequireProofKeyForCodeExchange();
+
+            // PKCE (FR-13) is Gatekeep's own check on both endpoints, in place of OpenIddict's global requirement and its
+            // per-Application one, with the global check's exact answers: it relaxes nothing unless GATEKEEP_CONFORMANCE_TENANT
+            // names the request's Tenant and that Tenant is labelled Dev on this request (Story 4.14, AD-25). The method
+            // checks (S256 only) and a code's own challenge check stay OpenIddict's.
+            options.RemoveEventHandler(OpenIddictServerHandlers.Authentication.ValidateProofKeyForCodeExchangeRequirement.Descriptor);
+            options.RemoveEventHandler(OpenIddictServerHandlers.Exchange.ValidateProofKeyForCodeExchangeRequirement.Descriptor);
+            options.AddEventHandler(RequireCodeChallenge.Descriptor);
+            options.AddEventHandler(RequireCodeVerifier.Descriptor);
 
             // Refresh tokens are {tenantPublicId}.{random} reference tokens, like codes, rotated on every use
             // (rolling, OpenIddict's default, kept) with no leeway: a rotated one presented again is reuse

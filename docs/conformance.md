@@ -1,0 +1,101 @@
+# OpenID conformance
+
+Gatekeep is checked against the OpenID Foundation conformance suite on every pull request (Story 4.14, FR-23, SM-4). The
+`conformance` job in `.github/workflows/ci.yml` runs three plans against the real production stack:
+
+- **Basic OP:** `oidcc-basic-certification-test-plan[server_metadata=discovery][client_registration=static_client]`
+- **Config OP:** `oidcc-config-certification-test-plan`
+- **RP-Initiated Logout OP:** `oidcc-rp-initiated-logout-certification-test-plan[response_type=code][client_registration=static_client]`
+
+The job fails, and with it `build`, when any module fails, warns or is skipped without being listed below, when a listed
+one doesn't happen, or when a module doesn't finish. A module that ends as `REVIEW`, because it asked for a screenshot,
+counts as a pass. Making every module pass is Story 18.2's: this job runs the plans, records the results and stops
+regressions.
+
+## How CI runs them
+
+`deploy/ci/conformance/run.sh` runs in the `stack` container of `deploy/compose.dev.yaml`, as the stack check does. CI
+calls it with `GATEKEEP_HOST_REPO` set to the checkout:
+
+```sh
+docker compose -f deploy/compose.dev.yaml run --rm --build --entrypoint sh stack deploy/ci/conformance/run.sh
+```
+
+1. **The stack.** It installs the production stack exactly as `deploy/ci/stack-check.sh` does, as the Compose project
+   `gatekeep-conformance` with the secrets directory `deploy/secrets-conformance`. It sets the Tenant zone
+   `gatekeep.test`, the Admin hostname `admin.gatekeep-admin.test`, HTTPS on 443, and
+   `GATEKEEP_CONFORMANCE_TENANT=conformance`. The names aren't under `.localhost`, which Chromium always sends to loopback.
+2. **The suite.** `deploy/ci/conformance/compose.suite.yaml` runs the suite's prebuilt server and nginx images at
+   `release-v5.3.5`, with MongoDB, each pinned by digest, in dev mode at `https://suite.gatekeep.test:8443`.
+3. **Names.** Every party resolves the conformance Tenant's host, the Admin hostname and the suite's name to the Docker
+   host (`host-gateway`). Traffic goes through Caddy's published 443 and nginx's published 8443, so the issuer
+   `https://conformance.gatekeep.test/` and the suite's redirect URIs mean the same thing to the suite, the browser and
+   Gatekeep.
+4. **The seed** (`seed.mjs`, in the tests image with its Chromium). It uses public surfaces only:
+   - It claims the bootstrap token.
+   - It registers the Deployment Owner's two passkeys with virtual authenticators over CDP, then signs in.
+   - Through the Admin API it creates the Dev Tenant `conformance`, turns email verification off and allows sign-up.
+   - It creates the web Applications `client` and `client2`, each with the suite's callback and logout URLs, the
+     database Connection enabled and a client secret.
+   - It signs one User up through Hosted Login's real pages.
+   - The suite's configuration and the User's credentials go to `out/seed/`, which nothing prints and CI never uploads.
+5. **The plans.** The suite's own runner, `run-test-plan.py`, fetched at the same tag and checked against its SHA-256,
+   runs all three plans in a `python:3.13` container. It gets `CONFORMANCE_DEV_MODE=1`, `--export-dir`, and the two
+   files below.
+6. **The browser agent** (`agent.mjs`) is the User. It drives Chromium, never the suite's HtmlUnit `browser` scripts,
+   which can't run the React bundle reliably:
+   - It visits every URL a waiting module shows, each module in a page of its own. One browser context serves the whole
+     run, as one person's browser would, so the User's Session carries from module to module. A context per module
+     would sign in for nearly every one, past the 30 password submits one source may make in 15 minutes.
+   - On Hosted Login it types the User's email, then the password. On "Log out of conformance?" it confirms.
+   - For a module that waits for a screenshot, it uploads the last Gatekeep page it saw.
+7. **Teardown.** The stack, the suite, their volumes and the secrets directory are always removed.
+
+## The relaxed rule
+
+The suite's OIDCC server tests never send PKCE: every module's base class, `AbstractOIDCCServerTest`, leaves out
+`code_challenge`, and only `oidcc-ensure-request-with-valid-pkce-succeeds` sends one. There is no setting to change that
+(AR-41). Gatekeep requires PKCE on every code flow (FR-13), so without help the suite would fail almost every module.
+
+AD-25 is the answer, and it relaxes exactly one rule.
+
+- **The setting.** `GATEKEEP_CONFORMANCE_TENANT` names one Tenant by its Tenant Subdomain.
+- **When it applies.** That Tenant must be labelled Dev, and the label is read on each request in the request's own
+  transaction. Then an authorization request may leave out both `code_challenge` and `code_challenge_method`, and a code
+  issued without a challenge is redeemed without a verifier.
+- **The record.** Each such authorization request writes `protocol.conformance.pkce_relaxed`, naming the client, to the
+  Tenant's Log.
+- **Still enforced, for that Tenant too:**
+  - `plain` is refused, and a challenge must be S256.
+  - Discovery advertises S256 only.
+  - A code issued with a challenge still needs its verifier.
+- **Every other Tenant, and every request with the setting unset,** gets exactly the answer it gets without it.
+- **No Prod.** With it set, `Host.Hosted` and `Host.Admin` refuse to start while any Prod Tenant exists. Creating or
+  labelling a Tenant Prod is `409 conformance_tenant_set`. Never set it in production (`docs/install.md`,
+  `docs/threat-model.md` T-36).
+
+## Expected failures and skips (the FR-23 deviation record)
+
+`deploy/ci/conformance/expected-failures.json` and `deploy/ci/conformance/expected-skips.json` are the suite's own
+formats, as `run-test-plan.py` reads them. Every entry's `comment` names the Gatekeep rule and the FR it comes from. A
+rule is never relaxed to make a module pass: a module that fails a rule other than PKCE's presence is listed here
+instead.
+
+Both lists are empty. An entry is added only from a CI run that shows the module failing or skipped. With `--verbose`,
+the runner prints a template for each unexpected one, and each entry is then listed here with its reason.
+
+| Module | Condition or skip | Rule | FR |
+| --- | --- | --- | --- |
+| None yet | | | |
+
+## Reading the artifacts
+
+Each run uploads:
+
+- **`conformance-basic`, `conformance-config` and `conformance-logout`:** each plan's JSON export and its HTML export, as
+  the suite's own pages render them. Open the HTML zip's `index.html` to see each module's log.
+- **`conformance-logs`:** `run-test-plan.py`'s exports, `summary.md`, and the log of every Gatekeep service, the suite
+  and the agent.
+
+The job summary holds `summary.md`. For each plan it gives the count of modules by result, and each failing or warning
+module with its condition. That condition is the `condition` an expected-failures entry names.

@@ -2,7 +2,8 @@
 title: 'Story 4.14: Run OpenID conformance on real sign-in'
 type: 'feature'
 created: '2026-11-27'
-status: 'ready-for-dev'
+status: 'in-progress'
+baseline_revision: 'd83b556da21b1dd5e24f244278bc47f5df4b8c77'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

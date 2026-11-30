@@ -26,6 +26,13 @@ public sealed class ApiProblem
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? RetryAfterSeconds { get; init; }
+
+    /// <summary>
+    /// Only on <c>conformance_tenant_set</c> (Story 4.14): the fixed text "A Tenant can't be labelled Prod while
+    /// GATEKEEP_CONFORMANCE_TENANT is set." Absent on every other problem.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Detail { get; init; }
 }
 
 /// <summary>One refused line or field of an Application settings save (Story 3.2) or tokens save (Story 3.4), an API write (Story 3.6) or an email provider save (Story 4.4).</summary>
@@ -128,6 +135,15 @@ internal static class AdminResponses
 
     /// <summary>A label change on a Tenant that is still being created (Story 1.28).</summary>
     public const string TenantNotActive = "tenant_not_active";
+
+    /// <summary>
+    /// A Tenant created or labelled Prod while <c>GATEKEEP_CONFORMANCE_TENANT</c> is set (Story 4.14, AD-25), with the fixed
+    /// <see cref="ConformanceTenantSetDetail"/>. Nothing was written.
+    /// </summary>
+    public const string ConformanceTenantSet = "conformance_tenant_set";
+
+    /// <summary>The one detail <see cref="ConformanceTenantSet"/> carries.</summary>
+    public const string ConformanceTenantSetDetail = "A Tenant can't be labelled Prod while GATEKEEP_CONFORMANCE_TENANT is set.";
 
     /// <summary>A deletion of a Tenant already being deleted, or deleted, or a creation retry of one (Story 1.29).</summary>
     public const string TenantDeleted = "tenant_deleted";
@@ -281,6 +297,7 @@ internal static class AdminResponses
         OperationNotFailed,
         TenantMismatch,
         TenantNotActive,
+        ConformanceTenantSet,
         TenantDeleted,
         TenantBusy,
         ConfirmationMismatch,
@@ -402,6 +419,22 @@ internal static class AdminResponses
     }
 
     public static Task ProblemAsync(HttpContext context, int status, string code) => ProblemAsync(context, status, code, errors: null);
+
+    /// <summary>
+    /// Story 4.14: 409 <see cref="ConformanceTenantSet"/> with its fixed detail, for a Tenant created or labelled Prod while
+    /// <c>GATEKEEP_CONFORMANCE_TENANT</c> is set.
+    /// </summary>
+    public static Task ConformanceTenantSetAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status409Conflict;
+        context.Response.ContentType = ProblemContentType;
+        context.Response.Headers.CacheControl = "no-store";
+        return JsonAsync(
+            context,
+            new ApiProblem { Code = ConformanceTenantSet, TraceId = TraceId(context), Detail = ConformanceTenantSetDetail },
+            setContentType: false,
+            cancellationToken: CancellationToken.None);
+    }
 
     /// <summary>A problem with its <paramref name="errors"/>, when it carries any (Story 3.2's settings save).</summary>
     public static Task ProblemAsync(HttpContext context, int status, string code, IReadOnlyList<ApiProblemError>? errors) =>

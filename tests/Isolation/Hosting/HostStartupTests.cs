@@ -629,6 +629,97 @@ public sealed class HostStartupTests(PostgresFixture postgres) : IDisposable
         Assert.Contains("Gatekeep:HealthPort", output);
     }
 
+    private const string ConformanceSetting = "--Gatekeep:ConformanceTenant=conformance";
+
+    /// <summary>Story 4.14 (AD-25): with GATEKEEP_CONFORMANCE_TENANT set, a Prod Tenant anywhere refuses the start.</summary>
+    [Theory]
+    [InlineData("Hosted")]
+    [InlineData("Admin")]
+    public async Task Host_with_the_conformance_Tenant_set_and_a_Prod_Tenant_refuses_to_start(string host)
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        await TestTenants.InsertAsync(postgres.SuperuserConnection(database), Guid.CreateVersion7(), label: "prod");
+
+        using var process = HostProcess.Start(
+            host,
+            Connections(Databases(host), database)
+                .Concat(Custody())
+                .Append(ConformanceSetting)
+                .Append($"--Gatekeep:HealthPort={HostProcess.FreePort()}")
+                .Append($"--Gatekeep:PublicPort={HostProcess.FreePort()}"));
+        var output = await process.WaitForExitAsync(Timeout, Cancellation);
+
+        Assert.Equal(1, process.ExitCode);
+        Assert.Contains($"Host.{host} refuses to start: GATEKEEP_CONFORMANCE_TENANT is set and a Prod Tenant exists.", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>Story 4.14: a label the host can't read is never taken for "no Prod".</summary>
+    [Theory]
+    [InlineData("Hosted")]
+    [InlineData("Admin")]
+    public async Task Host_with_the_conformance_Tenant_set_and_an_unreadable_database_refuses_to_start(string host)
+    {
+        var (name, role) = Databases(host)[0];
+
+        using var process = HostProcess.Start(
+            host,
+            Custody()
+                .Append($"--ConnectionStrings:{name}=Host=127.0.0.1;Port={HostProcess.FreePort()};Database=gatekeep;Username={role};Password={PostgresFixture.Password};Timeout=2")
+                .Append(ConformanceSetting)
+                .Append($"--Gatekeep:HealthPort={HostProcess.FreePort()}")
+                .Append($"--Gatekeep:PublicPort={HostProcess.FreePort()}"));
+        var output = await process.WaitForExitAsync(Timeout, Cancellation);
+
+        Assert.Equal(1, process.ExitCode);
+        Assert.Contains($"Host.{host} refuses to start: GATEKEEP_CONFORMANCE_TENANT is set and whether a Prod Tenant exists couldn't be read", output, StringComparison.Ordinal);
+        Assert.DoesNotContain(PostgresFixture.Password, output, StringComparison.Ordinal);
+    }
+
+    /// <summary>Story 4.14: a value that isn't a usable Tenant Subdomain is a refused setting, named and never echoed.</summary>
+    [Theory]
+    [InlineData("Hosted", "Bad_Name")]
+    [InlineData("Admin", "Bad_Name")]
+    [InlineData("Hosted", "admin")]
+    [InlineData("Admin", "-conformance")]
+    public async Task Host_with_a_malformed_conformance_Tenant_refuses_naming_the_setting(string host, string value)
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+
+        using var process = HostProcess.Start(
+            host,
+            Connections(Databases(host), database)
+                .Concat(Custody())
+                .Append($"--Gatekeep:ConformanceTenant={value}")
+                .Append($"--Gatekeep:HealthPort={HostProcess.FreePort()}"));
+        var output = await process.WaitForExitAsync(Timeout, Cancellation);
+
+        Assert.Equal(1, process.ExitCode);
+        Assert.Contains($"Host.{host} refuses to start. Missing or unsafe settings: Gatekeep:ConformanceTenant.", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>Story 4.14: with the conformance Tenant set and no Prod Tenant, the host starts, and says so.</summary>
+    [Theory]
+    [InlineData("Hosted")]
+    [InlineData("Admin")]
+    public async Task Host_with_the_conformance_Tenant_set_and_no_Prod_Tenant_starts(string host)
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        await TestTenants.InsertAsync(postgres.SuperuserConnection(database), Guid.CreateVersion7(), label: "staging");
+        var health = HostProcess.FreePort();
+
+        using var process = HostProcess.Start(
+            host,
+            Connections(Databases(host), database)
+                .Concat(Custody())
+                .Append(ConformanceSetting)
+                .Append($"--Gatekeep:HealthPort={health}")
+                .Append($"--Gatekeep:PublicPort={HostProcess.FreePort()}"));
+        var (status, _) = await process.GetAsync(health, HealthEndpoint, Timeout, Cancellation);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("GATEKEEP_CONFORMANCE_TENANT set", process.Output, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(null, true)]
     [InlineData("", true)]

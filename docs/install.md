@@ -222,6 +222,12 @@ Caddy is the only way in (AD-2, AD-26). It serves two sites and refuses everythi
 - **`Host.Admin` reads the Tenant zone and the HTTPS port too** (Story 1.27). The `admin` service gets `GATEKEEP_TENANT_ZONE` and `GATEKEEP_HTTPS_PORT` as `Gatekeep:TenantZone` and `Gatekeep:TenantHttpsPort`. When a Tenant is created, its issuer, WebAuthn RP ID and email link base are derived from its Tenant Subdomain, the zone and the port once and stored: `https://acme.id.example.com/`, with `:{port}` before the slash when the port isn't 443. Changing either setting later doesn't change an existing Tenant, so pick them before creating any. `Host.Admin` refuses to start, naming the setting, when the zone is malformed or the Admin hostname is the zone or under it.
 - The Admin site is public, with no VPN and no IP allowlist (`sprint-change-proposal-2026-11-02-public-admin.md`). Its protection is WebAuthn-only sign-in and the controls in `docs/threat-model.md`, T-47.
 
+### Never in production
+
+| Setting | Default | Read by | What it does |
+| --- | --- | --- | --- |
+| `GATEKEEP_CONFORMANCE_TENANT` | empty (off) | `Host.Hosted` and `Host.Admin`, as `Gatekeep:ConformanceTenant` | **Never set it in production.** CI sets it to run the OpenID conformance suite (`docs/conformance.md`). It names one Tenant by its Tenant Subdomain, such as `conformance`; while that Tenant is labelled Dev, its code flows may leave out PKCE, and each such request writes `protocol.conformance.pkce_relaxed` to its Log. A value that isn't a usable Tenant Subdomain refuses the start, naming `Gatekeep:ConformanceTenant`. **A Prod Tenant blocks it:** with it set, both hosts refuse to start while any Tenant is labelled Prod, or when they can't read whether one is, and creating or labelling a Tenant Prod is refused with `409 conformance_tenant_set`. |
+
 ### TLS modes
 
 Caddy gets certificates for both sites in one of two modes. **Only `deploy/compose.cloudflare.yaml` switches the mode**: `compose.yaml` sets `GATEKEEP_TLS_MODE` to `internal` itself, so setting it in `deploy/.env` or the environment has no effect.

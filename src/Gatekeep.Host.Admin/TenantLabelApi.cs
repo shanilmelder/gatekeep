@@ -146,6 +146,12 @@ internal static class TenantLabelApi
                 await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.TenantNotActive);
                 return;
 
+            case LabelChangeStatus.ConformanceTenantSet:
+                // Story 4.14: nothing was locked or written, and the scope rolls back unused.
+                LogRefusal(context, AdminResponses.ConformanceTenantSet);
+                await AdminResponses.ConformanceTenantSetAsync(context);
+                return;
+
             default:
                 await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
                 return;
@@ -155,9 +161,12 @@ internal static class TenantLabelApi
     /// <summary>A refusal, logged under its fixed code only: never the label, the Tenant's name or its host.</summary>
     private static Task RefuseAsync(HttpContext context, int status, string problem)
     {
+        LogRefusal(context, problem);
+        return AdminResponses.ProblemAsync(context, status, problem);
+    }
+
+    private static void LogRefusal(HttpContext context, string problem) =>
         context.RequestServices.GetRequiredService<ILoggerFactory>()
             .CreateLogger("Gatekeep.Host.Admin")
             .LogInformation("A Tenant label request was refused with {Problem}, trace {TraceId}.", problem, AdminResponses.TraceId(context));
-        return AdminResponses.ProblemAsync(context, status, problem);
-    }
 }

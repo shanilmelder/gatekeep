@@ -13,7 +13,8 @@ namespace Gatekeep.Modules.Management.Core;
 /// Operation then does what only Host.Worker may (AD-10, AD-30). From Story 1.28 also the Tenant
 /// switcher's list of an Admin's Tenants and the Tenant Owner's label change.
 /// </summary>
-internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing addressing) : ITenantManagement
+internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing addressing, bool conformanceTenantSet = false)
+    : ITenantManagement
 {
     private static readonly OperationType CreationType = OperationsContract.TenantCreationOperation;
 
@@ -47,6 +48,12 @@ internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing
         if (!TenantName.TryNormalize(input.Name, out var name) || !TenantValues.TryParseLabel(input.Label, out var label))
         {
             return new TenantCreationResult(TenantCreationStatus.TenantInvalid);
+        }
+
+        // Story 4.14 (AD-25): no Prod Tenant while GATEKEEP_CONFORMANCE_TENANT is set. Nothing is written.
+        if (conformanceTenantSet && label == TenantLabel.Prod)
+        {
+            return new TenantCreationResult(TenantCreationStatus.ConformanceTenantSet);
         }
 
         if (!TenantSubdomain.TryParse(input.Subdomain, _addressing.Zone, out var subdomain))
@@ -280,6 +287,12 @@ internal sealed class TenantManagement(IAuditAppender appender, TenantAddressing
         if (!TenantValues.TryParseLabel(requested, out var label))
         {
             return new LabelChangeResult(LabelChangeStatus.Invalid);
+        }
+
+        // Story 4.14 (AD-25): no Tenant becomes Prod while GATEKEEP_CONFORMANCE_TENANT is set. Nothing is locked or written.
+        if (conformanceTenantSet && label == TenantLabel.Prod)
+        {
+            return new LabelChangeResult(LabelChangeStatus.ConformanceTenantSet);
         }
 
         // 3. The row lock, held to the end of the caller's transaction: the predicate below is

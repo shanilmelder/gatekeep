@@ -156,11 +156,19 @@ public static class ProtocolContract
     /// host's <c>IJobEnqueuer</c>, which the host must register, and hashes within <see cref="PasswordHashLimits"/>, the
     /// defaults unless the host registered its own first. Password reset (Story 4.11) counts under
     /// <see cref="PasswordResetLimits"/> and hashes through the same gate.
+    /// <para>
+    /// Every code flow needs S256 PKCE (FR-13). <paramref name="conformanceTenant"/>, the Tenant Subdomain
+    /// <c>GATEKEEP_CONFORMANCE_TENANT</c> names (Story 4.14, AD-25), relaxes one rule for that one Tenant: while its label,
+    /// read on each request, is Dev, an authorization request may leave out <c>code_challenge</c> (and its method), each such
+    /// request writing <see cref="ProtocolEvents.ConformancePkceRelaxed"/> to its Log, and a code issued without a challenge
+    /// is redeemed without a verifier. Null is off, and every Tenant gets exactly the responses it gets without it.
+    /// </para>
     /// </summary>
     public static IServiceCollection AddGatekeepProtocol(
         this IServiceCollection services,
         Func<IServiceProvider, string> hostedConnectionString,
-        Func<IServiceProvider, IStepPages> stepPages)
+        Func<IServiceProvider, IStepPages> stepPages,
+        string? conformanceTenant = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(hostedConnectionString);
@@ -176,6 +184,7 @@ public static class ProtocolContract
 
         // Story 4.2: the one sign-in, over the bound sign-in transaction and the Session cookie.
         services.AddSingleton<IAuthorizationSignIn, HostedAuthorizationSignIn>();
+        services.AddSingleton(new ConformanceTenant(string.IsNullOrEmpty(conformanceTenant) ? null : conformanceTenant));
         ProtocolServer.Add(services, hostedConnectionString);
         return services;
     }

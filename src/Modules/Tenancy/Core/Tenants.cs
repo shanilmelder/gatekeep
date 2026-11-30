@@ -122,6 +122,17 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
         WHERE t.id = @id
         """;
 
+    // Story 4.14: the conformance Tenant counts only while it is Dev, read on the request that asks. A subdomain host is
+    // {subdomain}.{zone}, and a subdomain holds no dot, so its first label is the subdomain.
+    private const string ReadConformanceTenant =
+        """
+        SELECT EXISTS (
+          SELECT 1
+          FROM tenant t
+          JOIN tenant_host h ON h.tenant_id = t.id AND h.kind = 'subdomain'
+          WHERE t.id = @id AND t.label = 'dev' AND t.status = 'active' AND split_part(h.host, '.', 1) = @subdomain)
+        """;
+
     // A Tenant whose creation wrote its row has one; one inserted as a test fixture may not, and gets it now.
     private const string SaveSettings =
         """
@@ -467,6 +478,19 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
             reader.IsDBNull(0) ? null : reader.GetString(0),
             reader.GetBoolean(1),
             reader.IsDBNull(2) ? null : reader.GetString(2));
+    }
+
+    public async Task<bool> IsDevTenantWithSubdomainAsync(
+        CommandContext context, Guid tenantId, string subdomain, CancellationToken cancellationToken)
+    {
+        RequireOwnContext(context, tenantId);
+        ArgumentException.ThrowIfNullOrEmpty(subdomain);
+
+        await using var command = context.CreateCommand();
+        command.CommandText = ReadConformanceTenant;
+        Add(command, "id", tenantId);
+        Add(command, "subdomain", subdomain);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
     public async Task<bool> SaveSettingsAsync(

@@ -62,11 +62,13 @@ internal sealed class AdminApiServices : IAsyncDisposable
         Enrolments = AdminsContract.CreateEnrolments(AuditContract.CreateAppender());
 
         // Built on first use: the OpenAPI document build has no Tenant zone.
+        // Story 4.14: while GATEKEEP_CONFORMANCE_TENANT is set, no Tenant is created or labelled Prod.
         _tenants = new(() => ManagementContract.CreateTenants(
             AuditContract.CreateAppender(),
             TryAddressing(configuration, out var addressing)
                 ? addressing
-                : throw new InvalidOperationException($"{TenantZoneSetting} or {TenantHttpsPortSetting} is malformed.")));
+                : throw new InvalidOperationException($"{TenantZoneSetting} or {TenantHttpsPortSetting} is malformed."),
+            conformanceTenantSet: ConformanceTenantSetting.Read(configuration) is not null));
     }
 
     /// <summary>Creating and listing Tenants (Story 1.27), under the configured Tenant zone and HTTPS port.</summary>
@@ -205,6 +207,9 @@ internal sealed class AdminApiServices : IAsyncDisposable
             // Malformed, or the Admin hostname is the zone or under it (AD-6).
             refused.Add(TenantZoneSetting);
         }
+
+        // Story 4.14: GATEKEEP_CONFORMANCE_TENANT, when set, names a usable Tenant Subdomain.
+        refused.AddRange(ConformanceTenantSetting.Refused(configuration, ManagementContract.IsUsableSubdomain));
 
         return refused;
     }

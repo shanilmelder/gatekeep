@@ -839,13 +839,15 @@ internal sealed record CodeFlowSetup(
     public Task<ProtocolHost> StartHostAsync(
         TimeProvider? time = null,
         Action<Microsoft.Extensions.Logging.ILoggingBuilder>? logging = null,
-        Action<IServiceCollection>? configure = null) =>
+        Action<IServiceCollection>? configure = null,
+        string? conformanceTenant = null) =>
         ProtocolHost.StartAsync(
             Database.Hosted,
             Bao,
             time: time,
             logging: logging,
-            configure: configure);
+            configure: configure,
+            conformanceTenant: conformanceTenant);
 }
 
 /// <summary>A PKCE pair: a 256-bit verifier, and its S256 challenge.</summary>

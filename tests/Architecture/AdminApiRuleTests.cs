@@ -233,7 +233,7 @@ public class AdminApiRuleTests
         Assert.Equal("X-Gatekeep-CSRF", csrf.GetProperty("name").GetString());
 
         Assert.Equal(
-            ["code", "traceId", "errors", "retryAfterSeconds"],
+            ["code", "traceId", "errors", "retryAfterSeconds", "detail"],
             document.RootElement.GetProperty("components").GetProperty("schemas").GetProperty("ApiProblem")
                 .GetProperty("properties").EnumerateObject().Select(p => p.Name));
     }

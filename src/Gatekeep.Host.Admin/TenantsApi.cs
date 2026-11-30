@@ -344,6 +344,18 @@ internal static class TenantsApi
                 await RefuseAsync(context, StatusCodes.Status400BadRequest, AdminResponses.SubdomainRefused, "A Tenant creation");
                 return;
 
+            case TenantCreationStatus.ConformanceTenantSet:
+                // Story 4.14: nothing was written, and the scope rolls back unused.
+                context.RequestServices.GetRequiredService<ILoggerFactory>()
+                    .CreateLogger("Gatekeep.Host.Admin")
+                    .LogInformation(
+                        "{Request} was refused with {Problem}, trace {TraceId}.",
+                        "A Tenant creation",
+                        AdminResponses.ConformanceTenantSet,
+                        AdminResponses.TraceId(context));
+                await AdminResponses.ConformanceTenantSetAsync(context);
+                return;
+
             default:
                 await RefuseAsync(context, StatusCodes.Status400BadRequest, AdminResponses.TenantInvalid, "A Tenant creation");
                 return;

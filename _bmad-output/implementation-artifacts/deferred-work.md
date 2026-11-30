@@ -315,6 +315,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-28-switch-tenants-and-set-the-environment-label.md`
   summary: Refuse to label a Tenant Prod while `GATEKEEP_CONFORMANCE_TENANT` is set (Story 4.14, AD-21).
   evidence: Story 1.28 out of scope: any Tenant Owner can label any active Tenant Prod; threat model T-36.
+  status: done in Story 4.14. `TenantManagement` refuses a label change to Prod and a Prod Tenant creation with 409 `conformance_tenant_set` while the setting is set, and `Host.Hosted` and `Host.Admin` refuse to start with it set while any Prod Tenant exists; `TenantLabelConformanceTests` and `HostStartupTests` cover both.
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-28-switch-tenants-and-set-the-environment-label.md`
   summary: The Applications list as the Tenant landing (Story 3.1).
   evidence: Story 1.28 `[ASSUMPTION]`: `/tenants/{tenantId}` and the landing with a Tenant Role open the Tenant settings page, which holds only the environment.

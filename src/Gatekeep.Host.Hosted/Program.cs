@@ -22,12 +22,17 @@ builder.Logging.AddGatekeepLogging();
 // and checked once here. Without a valid one the host refuses to start, naming the web root.
 var webRoot = HostedLoginFiles.WebRoot(builder.Environment);
 var stepPage = StepPageTemplate.TryLoad(webRoot);
+// Story 4.14 (AD-25): GATEKEEP_CONFORMANCE_TENANT, when set, names a usable Tenant Subdomain, and the host refuses to start
+// while any Prod Tenant exists.
 builder.AddGatekeepHost(new HostProfile(
     "Host.Hosted",
     ["Hosted"],
     HasPublicEndpoint: true,
     HasForwardingProxy: true,
-    RefusedHostSettings: _ => stepPage is null ? [StepPageTemplate.WebRootSetting] : []));
+    RefusedHostSettings: configuration => (stepPage is null ? [StepPageTemplate.WebRootSetting] : Array.Empty<string>())
+        .Concat(ConformanceTenantSetting.Refused(configuration, TenantSubdomain.IsUsable)),
+    ProdTenantExists: (services, cancellationToken) =>
+        TenancyContract.ProdTenantExistsAsync(services.GetRequiredService<HostDatabases>()["Hosted"], cancellationToken)));
 
 // Each Tenant's OpenID Provider (Stories 2.3, 2.5 and 2.9): discovery, JWKS, Client Credentials and
 // the code flow with PKCE, as gk_hosted. Its audit events, such as a refused cross-Tenant credential,
@@ -43,9 +48,11 @@ builder.Services.AddSingleton<IAuditAppender>(AuditContract.CreateAppender());
 // link under the Tenant's payload key (host-hosted.hcl), and the database lets gk_hosted enqueue only notification types.
 builder.Services.AddSingleton<IJobEnqueuer>(provider =>
     OperationsContract.CreateEnqueuer(OperationsContract.ProductionRegistry, provider.GetService<IKeyCustody>()));
+// Story 4.14: the conformance Tenant, if one is named, whose code flows may leave out PKCE while it is labelled Dev.
 builder.Services.AddGatekeepProtocol(
     services => services.GetRequiredService<HostDatabases>()["Hosted"],
-    _ => new HostedStepPages(stepPage!));
+    _ => new HostedStepPages(stepPage!),
+    conformanceTenant: ConformanceTenantSetting.Read(builder.Configuration));
 var app = builder.Build();
 
 // First on the public port, before routing (AD-6): the whole host, matched exactly against an

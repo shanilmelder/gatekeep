@@ -35,6 +35,12 @@ namespace Gatekeep.Adapters.Hosting;
 /// adapters reach providers only through <c>EgressHttp</c> and <c>EgressSmtp</c>. Only a host whose Compose service joins
 /// the <c>egress</c> network sets it.
 /// </param>
+/// <param name="ProdTenantExists">
+/// For a host that reads <see cref="HostSettingNames.ConformanceTenant"/> (Story 4.14, AD-25), as Host.Hosted and Host.Admin
+/// do: whether any Tenant that isn't deleted is labelled Prod, read from the database once the settings pass and before the
+/// host serves, while that setting is set. True, or a read that throws, refuses the start. The host checks the setting's
+/// value itself, through <paramref name="RefusedHostSettings"/>.
+/// </param>
 public sealed record HostProfile(
     string Name,
     IReadOnlyList<string> Databases,
@@ -43,7 +49,8 @@ public sealed record HostProfile(
     bool HasForwardingProxy = false,
     Func<IConfiguration, IEnumerable<string>>? RefusedHostSettings = null,
     bool UsesOffServer = false,
-    bool SendsEmail = false);
+    bool SendsEmail = false,
+    Func<IServiceProvider, CancellationToken, Task<bool>>? ProdTenantExists = null);
 
 /// <summary>
 /// The names of every setting a host reads. A refusal names these, never a value. None of
@@ -80,6 +87,13 @@ public static class HostSettingNames
     /// <summary>The <see cref="ForwardedBy"/> value that names no proxy.</summary>
     public const string NoProxy = "none";
 
+    /// <summary>
+    /// <c>GATEKEEP_CONFORMANCE_TENANT</c> (Story 4.14, AD-25): the one Tenant, by its Tenant Subdomain, for which the OpenID
+    /// conformance suite's code flows may leave out PKCE while it is labelled Dev. Unset or empty is off. Never set in
+    /// production: a host refuses to start with it while any Prod Tenant exists, and no Tenant can be labelled Prod.
+    /// </summary>
+    public const string ConformanceTenant = "Gatekeep:ConformanceTenant";
+
     public const string CustodySocketPath = "Custody:SocketPath";
 
     public const string CustodyRoleIdFile = "Custody:RoleIdFile";
@@ -113,6 +127,27 @@ public static class HostSettingNames
 
     /// <summary>The password, from a secret file. It replaces any password in the connection string.</summary>
     public static string Password(string database) => $"Database:{database}:Password";
+}
+
+/// <summary>
+/// <see cref="HostSettingNames.ConformanceTenant"/> (Story 4.14), as Host.Hosted and Host.Admin read it: unset or empty is
+/// off, and any other value must be a usable Tenant Subdomain, by the rule the host passes in, or it is a refused setting.
+/// </summary>
+public static class ConformanceTenantSetting
+{
+    /// <summary>The Tenant Subdomain the setting names, or null when it is unset or empty.</summary>
+    public static string? Read(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return configuration[HostSettingNames.ConformanceTenant] is { Length: > 0 } value ? value : null;
+    }
+
+    /// <summary>The setting's name when it is set to a value <paramref name="isUsable"/> refuses; else nothing.</summary>
+    public static IEnumerable<string> Refused(IConfiguration configuration, Func<string, bool> isUsable)
+    {
+        ArgumentNullException.ThrowIfNull(isUsable);
+        return Read(configuration) is { } value && !isUsable(value) ? [HostSettingNames.ConformanceTenant] : [];
+    }
 }
 
 /// <summary>The connection strings a host resolved at startup, each with its password.</summary>
@@ -176,6 +211,12 @@ internal sealed record ResolvedSettings(
 
     /// <summary>The alert channel and bucket, when the profile uses them and every setting resolved.</summary>
     public OffServerSettings? OffServer { get; init; }
+
+    /// <summary>
+    /// <see cref="HostSettingNames.ConformanceTenant"/> as set, when the profile reads it (it has
+    /// <see cref="HostProfile.ProdTenantExists"/>) and it isn't empty; else null, which is off.
+    /// </summary>
+    public string? ConformanceTenant { get; init; }
 }
 
 internal static class HostSettings
@@ -248,11 +289,15 @@ internal static class HostSettings
 
         var offServer = profile.UsesOffServer ? ResolveOffServer(configuration, refused) : null;
 
+        // Story 4.14: read only by a host that can check for a Prod Tenant; its value is checked by the host's own rule.
+        var conformanceTenant = profile.ProdTenantExists is not null ? ConformanceTenantSetting.Read(configuration) : null;
+
         return new ResolvedSettings(profile, databases, custody, healthPort, publicPort, refused)
         {
             Origin = origin,
             ForwardedBy = forwardedBy,
             OffServer = offServer,
+            ConformanceTenant = conformanceTenant,
         };
     }
 

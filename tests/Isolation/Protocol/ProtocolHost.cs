@@ -74,7 +74,8 @@ internal sealed class ProtocolHost : IAsyncDisposable
     /// for a test of its overflow. <paramref name="signUpLimits"/> replaces the sign-up and verification send limits
     /// (Story 4.8), for a test that sends more than they allow or wants to reach them sooner, and
     /// <paramref name="signInLimits"/> the password submit limits (Story 4.9), and <paramref name="resetLimits"/> the reset
-    /// request limits (Story 4.11).
+    /// request limits (Story 4.11). <paramref name="conformanceTenant"/> is <c>GATEKEEP_CONFORMANCE_TENANT</c> as Host.Hosted
+    /// passes it (Story 4.14): null is off.
     /// </summary>
     public static async Task<ProtocolHost> StartAsync(
         string hostedConnection,
@@ -87,7 +88,8 @@ internal sealed class ProtocolHost : IAsyncDisposable
         Gatekeep.Modules.Authentication.Contracts.PasswordHashLimits? hashLimits = null,
         SignUpLimits? signUpLimits = null,
         SignInLimits? signInLimits = null,
-        PasswordResetLimits? resetLimits = null)
+        PasswordResetLimits? resetLimits = null,
+        string? conformanceTenant = null)
     {
         var custody = new ControlledCustody(bao.Custody(OpenBaoFixture.Hosted));
         var logs = new CapturingLoggerProvider();
@@ -148,7 +150,7 @@ internal sealed class ProtocolHost : IAsyncDisposable
                 provider => new TestOnlyCredentialStep(provider.GetRequiredService<TimeProvider>()));
         }
 
-        builder.Services.AddGatekeepProtocol(_ => hostedConnection, TestStepPages.Create);
+        builder.Services.AddGatekeepProtocol(_ => hostedConnection, TestStepPages.Create, conformanceTenant);
         configure?.Invoke(builder.Services);
 
         var app = builder.Build();

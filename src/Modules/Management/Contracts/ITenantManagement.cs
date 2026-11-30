@@ -138,6 +138,9 @@ public enum TenantCreationStatus
 
     /// <summary>The subdomain is malformed, reserved or taken, alike. Nothing was written.</summary>
     SubdomainRefused,
+
+    /// <summary>The label is <c>prod</c> while <c>GATEKEEP_CONFORMANCE_TENANT</c> is set (Story 4.14, AD-25). Nothing was written.</summary>
+    ConformanceTenantSet,
 }
 
 public sealed record TenantCreationResult(TenantCreationStatus Status, ManagedTenant? Tenant = null, ManagedOperation? Operation = null);
@@ -198,6 +201,12 @@ public enum LabelChangeStatus
 
     /// <summary>Removing Prod, and the fresh-assertion gate found no grant: it has already answered.</summary>
     FreshAssertionRequired,
+
+    /// <summary>
+    /// The requested label is <c>prod</c> while <c>GATEKEEP_CONFORMANCE_TENANT</c> is set (Story 4.14, AD-25): nothing was
+    /// locked or written, no event, and no grant used.
+    /// </summary>
+    ConformanceTenantSet,
 }
 
 /// <summary>A label change's outcome, and the label the Tenant has after it when it was changed or unchanged.</summary>

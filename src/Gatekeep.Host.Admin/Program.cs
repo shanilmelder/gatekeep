@@ -17,7 +17,11 @@ builder.AddGatekeepHost(new HostProfile(
     HasPublicEndpoint: true,
     HasPublicOrigin: true,
     HasForwardingProxy: true,
-    RefusedHostSettings: AdminApiServices.RefusedSettings));
+    RefusedHostSettings: AdminApiServices.RefusedSettings,
+    // Story 4.14 (AD-25): with GATEKEEP_CONFORMANCE_TENANT set, no start while any Prod Tenant exists.
+    ProdTenantExists: (services, cancellationToken) =>
+        Gatekeep.Modules.Management.Contracts.ManagementContract.ProdTenantExistsAsync(
+            services.GetRequiredService<HostDatabases>()["Admin"], cancellationToken)));
 builder.Services.AddAdminApi();
 var app = builder.Build();
 
