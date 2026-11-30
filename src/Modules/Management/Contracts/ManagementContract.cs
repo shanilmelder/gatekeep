@@ -142,6 +142,31 @@ public static class ManagementContract
     }
 
     /// <summary>
+    /// A Tenant's Users (Story 5.1), as <c>gk_admin</c>, in the path Tenant's own scope, over Identity's contract, with the
+    /// database Connection read through Directory's. It only reads; <paramref name="appender"/> is Directory's dependency.
+    /// </summary>
+    public static IUserManagement CreateUsers(IAuditAppender appender)
+    {
+        ArgumentNullException.ThrowIfNull(appender);
+        return new UserManagement(appender);
+    }
+
+    /// <summary>The Admin API ID of a Tenant's database Connection (Story 4.12): in v1 a Connection's ID is its kind.</summary>
+    public const string DatabaseConnectionId = Gatekeep.Modules.Directory.Contracts.DirectoryContract.DatabaseConnectionKind;
+
+    /// <summary>A User whose email isn't verified (Story 5.1).</summary>
+    public const string UserStatusUnverified = "unverified";
+
+    /// <summary>A User whose email is verified (Story 5.1). Story 5.4 adds <c>blocked</c>.</summary>
+    public const string UserStatusActive = "active";
+
+    /// <summary>A User's statuses (Story 5.1), in a fixed order.</summary>
+    public static IReadOnlyList<string> UserStatuses { get; } = [UserStatusUnverified, UserStatusActive];
+
+    /// <summary>The Connection IDs a User can show or be searched by (Story 5.1): in v1 only <c>database</c>.</summary>
+    public static IReadOnlyList<string> UserConnections { get; } = [DatabaseConnectionId];
+
+    /// <summary>
     /// A Tenant's APIs and their Permissions (Story 3.6), as <c>gk_admin</c>, in the path Tenant's own scope, over
     /// Directory's contract. Each write's event goes through <paramref name="appender"/>.
     /// </summary>

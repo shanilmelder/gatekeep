@@ -333,7 +333,32 @@ public class CapabilityRuleTests
                     .Select(o => o.Key)
                     .Order(StringComparer.Ordinal));
         }
+
+        // Story 5.1: the Users list is tenant.users.read, any Tenant Role and machine principals, with no fresh assertion.
+        // These are the only routes that declare it.
+        foreach (var (route, capability, machine) in UserRoutes)
+        {
+            Assert.Null(Fresh(operations[route]));
+            var routeAccess = operations[route].GetProperty("x-gatekeep-access");
+            Assert.Equal("capability", routeAccess.GetProperty("kind").GetString());
+            Assert.Equal(capability, routeAccess.GetProperty("capability").GetString());
+            Assert.Equal(machine, routeAccess.GetProperty("machineAllowed").GetBoolean());
+            Assert.Equal("never", routeAccess.GetProperty("freshAssertion").GetString());
+        }
+
+        Assert.Equal(
+            UserRoutes.Where(r => r.Capability == "tenant.users.read").Select(r => r.Route).Order(StringComparer.Ordinal),
+            operations
+                .Where(o => o.Value.GetProperty("x-gatekeep-access").TryGetProperty("capability", out var c) && c.GetString() == "tenant.users.read")
+                .Select(o => o.Key)
+                .Order(StringComparer.Ordinal));
     }
+
+    private static readonly (string Route, string Capability, bool MachineAllowed)[] UserRoutes =
+    [
+        // Story 5.1: list and search a Tenant's Users.
+        ("get /api/v1/tenants/{tenantId}/users", "tenant.users.read", true),
+    ];
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] ConnectionRoutes =
     [

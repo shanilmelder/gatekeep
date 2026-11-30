@@ -24,6 +24,16 @@ public static class IdentityContract
         UserEmails.ReadAsync(context, userId, cancellationToken);
 
     /// <summary>
+    /// One page of the context Tenant's Users (Story 5.1, FR-30): at most <paramref name="limit"/>, newest first by ID
+    /// (UUIDv7), after <paramref name="after"/> when it is given, matching <paramref name="filter"/>. It reads only the
+    /// credential-free columns <c>gk_admin</c> is granted and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't a Tenant's.</exception>
+    public static Task<UserDirectoryPage> ListUsersAsync(
+        CommandContext context, UserDirectoryFilter filter, Guid? after, int limit, CancellationToken cancellationToken) =>
+        UserDirectoryReader.ListAsync(context, filter, after, limit, cancellationToken);
+
+    /// <summary>
     /// Users, their password credentials and their verification links (Story 4.7), with every event through
     /// <paramref name="audit"/> and every time from <paramref name="time"/>.
     /// </summary>

@@ -796,6 +796,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenantId}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The path Tenant's Users, optionally searched by one field: newest first, 50 a page.
+         * @description Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope: no other Tenant's User is ever listed, and the read isn't audited. Each User's usr_ ID, email, its Connection (database when it holds a password on the Tenant's database Connection, else null), its status (unverified until its email is verified, then active) and when it was created; never a credential, hash, Session, token or internal reference. field and value are sent together or not at all; with neither, every User is listed. An email matches exactly, ignoring case, with no pattern or query syntax. nextCursor is the last User's ID when an older page follows, else null; pass it back as cursor with the same search. A parameter sent twice or empty, field without value or value without field, an unknown field, a user that isn't a usr_ ID, a connection other than database, a status other than unverified or active, or a cursor that isn't a usr_ ID is 400 invalid_request. A search that matches nothing, another Tenant's User ID included, is an empty list. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        get: operations["ListUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{tenantId}/applications/{applicationId}": {
         parameters: {
             query?: never;
@@ -1665,6 +1685,19 @@ export interface components {
             emailVerificationOff: boolean;
             emailVerificationOffAvailable: boolean;
             defaultAudience: null | string;
+        };
+        UserListResponse: {
+            users: components["schemas"]["UserResponse"][];
+            nextCursor: null | string;
+        };
+        UserResponse: {
+            id: string;
+            email: null | string;
+            /** @enum {null|string} */
+            connection: "database" | null;
+            /** @enum {string} */
+            status: "unverified" | "active";
+            createdAt: string;
         };
     };
     responses: never;
@@ -4365,6 +4398,68 @@ export interface operations {
             };
             /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ListUsers: {
+        parameters: {
+            query?: {
+                /** @description The one field to search by: email, user, connection or status. Sent with value, or neither is sent. */
+                field?: string;
+                /** @description What the field must be: for email an address, matched exactly ignoring case; for user a usr_ ID; for connection database; for status unverified or active. */
+                value?: string;
+                /** @description The previous page's nextCursor: a usr_ public ID. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserListResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

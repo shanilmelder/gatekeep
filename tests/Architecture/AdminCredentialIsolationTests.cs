@@ -8,7 +8,8 @@ namespace Gatekeep.Tests.Architecture;
 /// Story 1.23, FR-46: a Tenant User's credential can't authenticate an Admin, because no table or
 /// flow is shared. <c>gk_admin</c>, the role Admin sign-in runs as, holds no grant on any table
 /// Identity, Authentication or Sessions owns, but Story 3.5's revocation columns on <c>token</c> and
-/// <c>"authorization"</c> and Story 9.3's on <c>user_session</c>, which hold no credential; and neither Admins nor the Fido2 adapter reaches
+/// <c>"authorization"</c> and Story 9.3's on <c>user_session</c>, and Story 5.1's credential-free read of <c>"user"</c> and
+/// <c>password_credential</c>, which hold no credential; and neither Admins nor the Fido2 adapter reaches
 /// those modules, directly or through another module, in the edge list the build enforces.
 /// </summary>
 public class AdminCredentialIsolationTests
@@ -36,7 +37,9 @@ public class AdminCredentialIsolationTests
             // path, in Host.Admin's transaction; Story 9.3: a Signing Key revocation may end every Session of its
             // Tenant the same way. Those are the only column grants gk_admin holds here: it reads the references the
             // revocation's WHERE names and sets a row's status or end, never a credential, subject or payload.
-            if (RevocationGrants.TryGetValue(name, out var grants))
+            // Story 5.1: the Users list reads a User's ID, email, verification and creation time, and which Connection its
+            // password was made under; never a hash, a credential's status or a terms field.
+            if (RevocationGrants.TryGetValue(name, out var grants) || UserSearchGrants.TryGetValue(name, out grants))
             {
                 Assert.Equal(grants, ColumnGrants(Get(table, "ColumnGrants"), "gk_admin"));
             }
@@ -56,6 +59,16 @@ public class AdminCredentialIsolationTests
         ["authorization"] = ["SELECT application_id,id,status,tenant_id", "UPDATE concurrency_token,status"],
         ["token"] = ["SELECT application_id,authorization_id,status,tenant_id", "UPDATE concurrency_token,status"],
         ["user_session"] = ["SELECT ended_at,tenant_id", "UPDATE end_reason,ended_at"],
+    };
+
+    /// <summary>
+    /// Story 5.1's named exemption: gk_admin's only column grants for the Users list, sorted. Nothing else of an Identity
+    /// table, and no write.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> UserSearchGrants = new(StringComparer.Ordinal)
+    {
+        ["user"] = ["SELECT created_at,email,email_verified_at,id,tenant_id"],
+        ["password_credential"] = ["SELECT connection_id,tenant_id,user_id"],
     };
 
     private static List<string> ColumnGrants(object? grants, string role) =>

@@ -37,7 +37,12 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         { TableRegistry.Hosted, "UPDATE one_time_token SET token_hash = sha256('x')" },
         { TableRegistry.Hosted, "UPDATE one_time_token SET expires_at = now()" },
         { TableRegistry.Hosted, "UPDATE one_time_token SET credential_id = gen_random_uuid()" },
-        { TableRegistry.Admin, "SELECT count(*) FROM password_credential" },
+        // Story 5.1: gk_admin reads which Connection a User's password was made under, and nothing else of it or of a User.
+        { TableRegistry.Admin, "SELECT password_hash FROM password_credential" },
+        { TableRegistry.Admin, "SELECT status FROM password_credential" },
+        { TableRegistry.Admin, "SELECT id FROM password_credential" },
+        { TableRegistry.Admin, "SELECT terms_accepted_url FROM \"user\"" },
+        { TableRegistry.Admin, "UPDATE password_credential SET connection_id = gen_random_uuid()" },
         { TableRegistry.Admin, "SELECT count(*) FROM one_time_token" },
         { TableRegistry.Admin, "UPDATE \"user\" SET email_verified_at = now()" },
         { TableRegistry.Worker, "SELECT password_hash FROM password_credential" },

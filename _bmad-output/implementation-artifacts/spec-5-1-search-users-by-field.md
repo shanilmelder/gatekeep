@@ -2,7 +2,8 @@
 title: 'Story 5.1: Search Users by field'
 type: 'feature'
 created: '2026-11-30'
-status: 'ready-for-dev'
+baseline_revision: '44c829c86f8d66b0021a8a2694efcfe4924fe8a0'
+status: 'in-review'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

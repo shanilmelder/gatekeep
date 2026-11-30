@@ -416,6 +416,23 @@ describe('api-client', () => {
     assert.equal(TENANT_HEADER in calls[1].init.headers, false);
   });
 
+  it("lists the Tenant's Users with only the set field, value and cursor, encoded, in a fixed order, as a read", async () => {
+    const { calls, fetch } = fakeFetch(200, JSON.stringify({ users: [], nextCursor: null }));
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    await client.listUsers('ten_a');
+    await client.listUsers('ten_a/b', { cursor: 'usr_c', value: 'A+b@example.test', field: 'email' });
+    await client.listUsers('ten_a', { field: 'status', value: '', cursor: undefined });
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a/users');
+    assert.equal(calls[0].init.method, 'GET');
+    assert.equal(calls[1].input, '/api/v1/tenants/ten_a%2Fb/users?field=email&value=A%2Bb%40example.test&cursor=usr_c');
+    assert.equal(calls[2].input, '/api/v1/tenants/ten_a/users?field=status');
+    // A read carries neither the CSRF token nor the page Tenant.
+    assert.equal(CSRF_HEADER in calls[1].init.headers, false);
+    assert.equal(TENANT_HEADER in calls[1].init.headers, false);
+  });
+
   it("opens one Tenant Log event as a read, both IDs encoded", async () => {
     const event = { id: 'evt_a', occurredAt: '2026-11-14T09:30:00.000Z', type: 'a.b.c', outcome: 'success', summary: 'S', actor: { kind: 'system', id: null }, target: null, raw: null };
     const { calls, fetch } = fakeFetch(200, JSON.stringify(event));

@@ -54,6 +54,12 @@ export type Jwk = components['schemas']['JwkResponse'];
 export type RevokeSigningKeyRequest = components['schemas']['RevokeSigningKeyRequest'];
 export type ApplicationResponse = components['schemas']['ApplicationResponse'];
 export type ApplicationListResponse = components['schemas']['ApplicationListResponse'];
+/** One User as the Users list shows it (Story 5.1): never a credential, Session or internal ID. */
+export type UserResponse = components['schemas']['UserResponse'];
+/** A page of the Tenant's Users (Story 5.1), newest first. */
+export type UserListResponse = components['schemas']['UserListResponse'];
+/** A Users search (Story 5.1): one field and its value, both or neither, and the next page's cursor. */
+export type UsersQuery = NonNullable<operations['ListUsers']['parameters']['query']>;
 export type CreateApplicationRequest = components['schemas']['CreateApplicationRequest'];
 /** An Application's type (Story 3.1): single-page, regular web, native or machine-to-machine. */
 export type ApplicationType = ApplicationResponse['type'];
@@ -195,6 +201,8 @@ const STATE_CHANGING: ReadonlySet<string> = new Set(['post', 'put', 'patch', 'de
 
 /** A Log search's parameters, in the order the query string carries them. */
 const LOG_QUERY = ['type', 'user', 'application', 'outcome', 'from', 'to', 'cursor'] as const satisfies readonly (keyof TenantLogsQuery)[];
+/** A Users search's parameters (Story 5.1), in the order the query string carries them. */
+const USERS_QUERY = ['field', 'value', 'cursor'] as const satisfies readonly (keyof UsersQuery)[];
 const DEPLOYMENT_LOG_QUERY = ['type', 'admin', 'tenant', 'outcome', 'from', 'to', 'cursor'] as const satisfies readonly (keyof DeploymentLogsQuery)[];
 
 /**
@@ -451,6 +459,23 @@ export function createApiClient(options: ApiClientOptions = {}) {
         }` as '/api/v1/tenants/{tenantId}/applications',
         'get',
       ),
+    /**
+     * One page of the Tenant's Users (Story 5.1), newest first, 50 a page, with any Tenant Role. `field` and `value`, when
+     * both are set, and the previous page's `nextCursor` as `cursor`, go into the query string encoded, in a fixed order;
+     * the Tenant's ID goes into the path encoded.
+     */
+    listUsers: (tenantId: string, query: UsersQuery = {}) => {
+      const search = new URLSearchParams();
+      for (const name of USERS_QUERY) {
+        const value = query[name];
+        if (typeof value === 'string' && value !== '') search.set(name, value);
+      }
+      const text = search.toString();
+      return request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users${text === '' ? '' : `?${text}`}` as '/api/v1/tenants/{tenantId}/users',
+        'get',
+      );
+    },
     /** One of the Tenant's Applications by its `app_` ID, which goes into the path encoded. Any other is a 404 `not_found`. */
     getApplication: (tenantId: string, applicationId: string) =>
       request(
