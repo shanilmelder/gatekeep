@@ -2,7 +2,7 @@
 // beside the suite's own runner (run-test-plan.py). It is the User at the browser, as a person running the plans by hand
 // would be, through the suite's API at release-v5.3.5 (the calls conformance.py and the suite's static pages make):
 //
-//   - It polls GET api/runner/running. For each test module that is WAITING, it reads GET api/runner/browser/{id} and
+//   - It polls GET api/runner/running. For each test module whose GET api/info/{id} status is WAITING, it reads GET api/runner/browser/{id} and
 //     visits every URL it hasn't yet, in Chromium, marking it visited (POST api/runner/browser/{id}/visit), in a page of
 //     its own in the one browser context the whole run shares, as one person's browser would be.
 //   - On Hosted Login it types the seeded User's email, then the password, and on "Log out of conformance?" it confirms.
@@ -158,8 +158,13 @@ async function serve(browser, user) {
     }
     module.busy = true;
     try {
-      const status = await api(`api/runner/${encodeURIComponent(id)}`);
-      if (status?.status !== 'WAITING') return;
+      // The module's state is in its persisted info (as conformance.py reads it): api/runner/{id} carries no status.
+      const info = await api(`api/info/${encodeURIComponent(id)}`);
+      if (info?.status && info.status !== module.status) {
+        module.status = info.status;
+        say(`${id}: ${info.status}.`);
+      }
+      if (info?.status !== 'WAITING') return;
       module.page ??= await context.newPage();
 
       const browserStatus = await api(`api/runner/browser/${encodeURIComponent(id)}`);

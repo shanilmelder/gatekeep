@@ -54,7 +54,7 @@ public sealed class ConformanceTenantTests(PostgresFixture postgres, OpenBaoFixt
         using var authorize = await CodeFlow.AuthorizeAsync(host, HostA, flow.ClientA.ClientId, Callback, pkce: null, flow.UserA, state: "state-c");
         Assert.Equal(HttpStatusCode.Found, authorize.StatusCode);
         var query = QueryHelpers.ParseQuery(authorize.Headers.Location!.Query);
-        Assert.False(query.ContainsKey("error"), $"The authorization request failed: {query["error"]}.");
+        Assert.False(query.TryGetValue("error", out var error), $"The authorization request failed: {error}.");
         Assert.Equal(flow.A.Issuer, query["iss"].ToString());
 
         // The first request and the resumed one were each served without PKCE.

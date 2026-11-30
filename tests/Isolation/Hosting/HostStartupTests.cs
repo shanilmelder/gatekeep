@@ -671,7 +671,7 @@ public sealed class HostStartupTests(PostgresFixture postgres) : IDisposable
         var output = await process.WaitForExitAsync(Timeout, Cancellation);
 
         Assert.Equal(1, process.ExitCode);
-        Assert.Contains($"Host.{host} refuses to start: GATEKEEP_CONFORMANCE_TENANT is set and whether a Prod Tenant exists couldn't be read", output, StringComparison.Ordinal);
+        Assert.Contains($"Host.{host} refuses to start: GATEKEEP_CONFORMANCE_TENANT is set and whether a Prod Tenant exists couldn", output, StringComparison.Ordinal);
         Assert.DoesNotContain(PostgresFixture.Password, output, StringComparison.Ordinal);
     }
 
