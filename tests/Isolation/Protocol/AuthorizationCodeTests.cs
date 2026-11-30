@@ -263,10 +263,16 @@ public sealed class AuthorizationCodeTests(PostgresFixture postgres, OpenBaoFixt
         (string Name, string Value)[] request = [("request", "eyJhbGciOiJub25lIn0.eyJzdGF0ZSI6Im90aGVyIn0.")];
 
         var unknown = PublicId.Format(PublicIdType.Application, Guid.CreateVersion7());
+        string? today;
+        using (var withoutRequest = await CodeFlow.AuthorizeAsync(host, HostA, unknown, Callback, Pkce.New(), user: null, state: "echo-me-not"))
+        {
+            today = (await StepPage.AssertGenericErrorAsync(withoutRequest, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString();
+        }
         using (var response = await CodeFlow.AuthorizeAsync(host, HostA, unknown, Callback, Pkce.New(), user: null, state: "echo-me-not", extra: request))
         {
             await AssertStaticPageAsync(response, "echo-me-not", unknown);
-            Assert.Equal("invalid_client", (await StepPage.AssertGenericErrorAsync(response, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString());
+            // The same code an unknown client gets without a request object.
+            Assert.Equal(today, (await StepPage.AssertGenericErrorAsync(response, ProtocolDatabase.TestTenantName)).GetProperty("code").GetString());
         }
 
         var unregistered = OtherCallback + "-unregistered";

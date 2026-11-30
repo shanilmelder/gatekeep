@@ -2,15 +2,19 @@
 title: 'Story 4.14: Run OpenID conformance on real sign-in'
 type: 'feature'
 created: '2026-11-27'
-status: 'in-progress'
+status: 'done'
 baseline_revision: 'd83b556da21b1dd5e24f244278bc47f5df4b8c77'
-review_loop_iteration: 0
+review_loop_iteration: 1
 followup_review_recommended: false
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-4-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-4-13-log-out.md'
 warnings: ['oversized']
-deferred: []
+deferred:
+  - 'An authorize request without PKCE to the conformance Tenant writes one event each, with no limit: by design (each use recorded), one Dev Tenant only.'
+  - 'Each host checks its own GATEKEEP_CONFORMANCE_TENANT: Host.Admin started without it allows Prod labels while Host.Hosted runs with it.'
+  - 'A Prod Tenant stuck in creating or deleting blocks both hosts from starting with the setting on (fails closed, no way out named).'
+  - 'Strip oi_tkn_id and oi_au_id from ID tokens; revoke tokens issued from a reused code; prompt=none with a reusable Session; an acr claim (deferred-work.md).'
 ---
 
 <intent-contract>
@@ -166,6 +170,29 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-11-30 — Review pass
+- verdicts: 38 findings across Blind Hunter, Edge Case Hunter, Verification Gap and Intent Alignment (many duplicates) — medium 6, low 20, false 7, info 5
+- findings:
+  - `false` `reject` (Blind, Verification, Intent) The PKCE check moved ahead of OpenIddict's and changes error precedence and the method-only description — in OpenIddict 7.7.2 the global requirement is the first branch of `Authentication.ValidateProofKeyForCodeExchangeParameters` (ID2029, before ID2037), so `Order - 1` with ID2029 is today's answer at today's place; a literal-Location test now pins it.
+  - `false` `reject` (Blind, Intent) The token-side skip is unsafe and unaudited — OpenIddict's `ValidateCodeVerifier` still refuses a missing verifier for a code issued with a challenge; a code issued without one was audited at authorize. Documented in Design Notes and `docs/conformance.md`.
+  - `medium` `patch` (Blind, Edge) The agent can open two drivers for one module — the module is registered before any await.
+  - `medium` `patch` (Blind, Edge) One failed `api/runner/running` poll drops every module and revisits its URLs — a failed poll skips the tick.
+  - `medium` `patch` (Blind, Edge) A crashed agent stalls the job to the 60-minute limit — the runner runs detached and is stopped when the agent dies; teardown also runs if the first step fails.
+  - `medium` `patch` (Blind, Intent) Uploaded artifacts hold the throwaway stack's client secrets, contrary to the comments — the comments and `docs/conformance.md` say so plainly; CI logs never print them.
+  - `low` `patch` (Blind, Edge, Intent) Prod refusal precedes the Subdomain check on create, and an already-Prod Tenant set to Prod gets 409 — refused after the parse, and only for a real change; tests added.
+  - `medium` `patch` (Verification) Every "as today" assertion compares the new build with itself — the missing-challenge and method-only Locations are pinned literally.
+  - `low` `patch` (Verification) A relaxed request refused later keeps an event? — it rolls back with the request; `A_relaxed_request_refused_later_keeps_no_event` proves it with `prompt=none`.
+  - `low` `patch` (Verification) Weak or implicit tests: the challenge-code exchange asserts only 400, the other-Tenant label is implicit, no token-side relabel, deleted Prod and empty setting at startup untested — all added.
+  - `false` `reject` (Blind) `out/` written by a non-root image — the tests image has no `USER`, so it runs as root.
+  - `low` `defer` (Edge) Unlimited `pkce_relaxed` events, per-host setting mismatch, Prod Tenant stuck in creating/deleting — see `deferred`.
+  - `low` `reject` (Edge) The production compose file passes the variable through — required by the spec, and documented as never-in-production.
+  - `low` `reject` (Intent) The install doc row sits in its own table, and the per-plan artifacts hold the agent's exports rather than the runner's zip — content equivalent; the runner's zips are in `conformance-logs`.
+
+### 2026-11-30 — CI iterations
+- Run 1: the agent read a `status` field `api/runner/{id}` doesn't have, so no module reached the browser — it reads `api/info/{id}`; two tests had a JSON-escaped apostrophe and an eagerly evaluated assert message.
+- Run 2: all three plans ran; the Basic OP deviations were recorded, `client_secret_post` added to the suite config, and request objects answered at the client (Spec Change Log).
+- Run 3: `conformance` passed; one new test expected `invalid_client` where an unknown client's page has always said `invalid_request` — it now compares with the same request without `request`.
+
 ## Design Notes
 
 - **Why PKCE is the relaxed rule:** the suite's OIDCC server tests never send `code_challenge` (only `oidcc-ensure-request-with-valid-pkce-succeeds` does), and there is no config switch for it. AR-41 flagged this as unconfirmed. AD-25 is the agreed answer: relax it for one named Dev Tenant, with each use recorded.
@@ -184,3 +211,25 @@ deferred: []
 **Manual checks (if no CLI):**
 - The `conformance` job's artifacts hold three plan zips plus HTML, and its summary lists the counts per plan.
 - `git diff deploy/compose.yaml deploy/compose.dev.yaml` shows the same added lines in both.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:**
+- **`GATEKEEP_CONFORMANCE_TENANT`** names one Tenant by Subdomain. While that Tenant's label, read per request in the request's transaction, is Dev, a code flow may leave out PKCE, and each such authorize request writes `protocol.conformance.pkce_relaxed`. Every other Tenant gets today's exact answers; `plain`, S256-only discovery and a challenge's verifier still hold.
+- **Prod refused while set:** `Host.Hosted` and `Host.Admin` exit 1 if any Prod Tenant exists or the check can't read; creating or labelling a Tenant Prod is 409 `conformance_tenant_set`, nothing written.
+- **CI `conformance` job:** installs the production stack, seeds it through the bootstrap claim, the Admin API and Hosted Login sign-up, runs Basic OP, Config OP and RP-Initiated Logout OP with the suite's runner at `release-v5.3.5`, a Chromium agent as the User, and uploads one artifact per plan plus logs and a job summary. It is in `build`'s needs.
+- **Results (run 46372918822):** Config OP passed; RP-Initiated Logout 3 passed, 8 REVIEW; Basic OP 17 passed, 4 REVIEW, the rest expected failures, warnings and skips listed with rule and FR in `docs/conformance.md`.
+- **Found by the run and fixed:** a `request`/`request_uri` from a known client with its registered redirect URI is answered `request_not_supported`/`request_uri_not_supported` at the client, not the static page.
+
+**Review findings:** 38 (many duplicated across reviewers). 14 patched, 3 deferred, the rest rejected with reasons in the triage log. Both "PKCE order" findings were checked against the OpenIddict 7.7.2 source and rejected.
+
+**Follow-up review recommended:** false. The request-object change came after review, but it is narrow, covered by tests for the redirect and both page cases, and proven by the conformance run.
+
+**Verification:** CI only (`ci-is-test-source-of-truth`): `checks`, `architecture`, all `isolation` shards, `stack`, `release` and `conformance`.
+
+**Residual risks:**
+- The harness depends on the suite's API at the pinned tag; a tag bump needs the agent re-read.
+- Expected entries that stop happening also fail the job, so a Gatekeep fix must remove its entry in the same change.
+
