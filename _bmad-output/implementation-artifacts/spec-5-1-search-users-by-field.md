@@ -133,6 +133,35 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-11-30 — Review pass
+- verdicts: 25 findings — high 0, medium 0, low 24, false 1, maybe-false 0
+- findings:
+  - `low` `patch` (Blind) An email value with a NUL or control character reaches PostgreSQL and answers 503 — TryParse validates the email as TenantLogsApi's `IsEmail` does and answers 400; cases added.
+  - `low` `patch` (Blind) An over-length email silently answers an empty 200 and the server doesn't trim — same root cause and fix as the row above.
+  - `low` `patch` (Blind) The 403's documented audit isn't asserted on this route — the request checks audit it (`admin.access.denied`), as for Applications; the test now asserts the row.
+  - `low` `patch` (Blind) No server test pages a filtered search — 51 matching Users plus a non-match, 50 then 1 with the filter kept.
+  - `low` `patch` (Blind) A row's Connection comes from `ORDER BY connection_id LIMIT 1` while the search uses `EXISTS`, so they can disagree — the subquery prefers the database Connection.
+  - `low` `reject` (Blind) An email-less User shows only "—" and is always `unverified` — every v1 User is created by sign-up with an email; showing the ID adds a branch for a state nothing produces.
+  - `low` `patch` (Blind) Any status but `active` renders Unverified, so Story 5.4's `blocked` would be mislabelled — exhaustive switch for label and tone.
+  - `low` `patch` (Blind) Connection and Status values are exact-case, so `Active` or `Database` is a 400 — `queryOf` lower-cases every field but email; the Connection helper copy is a full sentence.
+  - `low` `reject` (Blind) The Status filter has no index — the keyset scan stops at 51 matches; only a Tenant with very few matching Users among many walks far, and an index pair is more than a direct fix. Revisit with Story 5.4's `blocked`.
+  - `low` `patch` (Blind) TB-6 still says `gk_admin` holds nothing on any Identity table — qualified to name the Story 5.1 column grants.
+  - `false` `reject` (Blind) The spec's frontmatter wasn't finished — the workflow sets status and the loop counter, and it was `in-review` at review time.
+  - `low` `patch` (Verification) `connection=database` in a Tenant with no database Connection is untested — a fact added: 200 and an empty list.
+  - `low` `patch` (Verification) Re-submitting the unchanged search is meant to read again and is untested — a browser test added.
+  - `low` `patch` (Verification) The client test pins `field` without `value`, which the server refuses — `listUsers` sends both or neither; the test asserts neither for an empty value.
+  - `low` `patch` (Edge) A User with several credentials matches `connection=database` but shows no Connection — grouped with the Blind row: the subquery prefers the database Connection.
+  - `low` `patch` (Edge) An unknown status is labelled Unverified — grouped with the Blind row: exhaustive switch.
+  - `low` `patch` (Edge) `Active`, `Database` or `USR_…` typed in the value answers 400 — grouped with the Blind row: `queryOf` lower-cases.
+  - `low` `patch` (Edge) A 400 on Load more offers Retry, which fails the same way forever — no Retry for a 400.
+  - `low` `reject` (Intent) MFA, Logins and Last login columns are dropped — no data exists for MFA (Epic 6) or a login count, and last login is FR-30's profile view (Story 5.2).
+  - `low` `reject` (Intent) No header total and "Showing x of N" Prev/Next pager — the AC is cursor paging at 50; a total needs a count query the cursor design avoids, and Load more is the Dashboard's pattern (Logs).
+  - `low` `reject` (Intent) Rows open nothing — the detail page is Story 5.2.
+  - `low` `reject` (Intent) A Created column the screen doesn't draw — it stands in for the dropped Last login as the row's recency; harmless.
+  - `low` `reject` (Intent) "Status" means verified or unverified, not account state — `blocked_at` is Story 5.4, which adds the value.
+  - `low` `reject` (Intent) Connection accepts only `database` — v1 has one Connection kind; social Connections (Epic 14) extend it.
+  - `low` `reject` (Intent) The UI is tested only against a stubbed API — the project's pattern (server over HTTP in Isolation, client against the stub); the contract is pinned by the generated client.
+
 ## Design Notes
 
 - **Why a `gk_admin` grant:** the architecture already plans Admin writes to `user.blocked_at` (Story 5.4), and Users can't be listed without reading `user`. Column-level SELECT on five `user` columns and three `password_credential` columns keeps the hash and status unreadable by Host.Admin, and the isolation test names the exact exemption.

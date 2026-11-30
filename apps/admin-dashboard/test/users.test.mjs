@@ -14,6 +14,7 @@ import {
   paramsOf,
   queryOf,
   searchOf,
+  statusLabel,
   statusTone,
   usersPath,
 } from '../src/shell/users.ts';
@@ -59,6 +60,10 @@ describe('Users field search', () => {
     assert.deepEqual(queryOf({ field: 'status', value: '' }), {});
     // The server decides what a value means: the page sends a status or ID it doesn't know as it is.
     assert.deepEqual(queryOf({ field: 'status', value: 'blocked' }), { field: 'status', value: 'blocked' });
+    // The closed sets are lower case on the server; an email is matched ignoring case there, so it goes as typed.
+    assert.deepEqual(queryOf({ field: 'status', value: 'Active' }), { field: 'status', value: 'active' });
+    assert.deepEqual(queryOf({ field: 'connection', value: 'Database' }), { field: 'connection', value: 'database' });
+    assert.deepEqual(queryOf({ field: 'user', value: 'USR_ABC' }), { field: 'user', value: 'usr_abc' });
   });
 
   it('refuses an empty value before any request, and tells a filter from none', () => {
@@ -72,6 +77,8 @@ describe('Users field search', () => {
   it('tones Active on ok and Unverified on warn', () => {
     assert.equal(statusTone('active'), 'active');
     assert.equal(statusTone('unverified'), 'pending');
+    assert.equal(statusLabel('active'), 'usersStatusActive');
+    assert.equal(statusLabel('unverified'), 'usersStatusUnverified');
   });
 
   it("builds a Tenant's Users path with the ID encoded", () => {

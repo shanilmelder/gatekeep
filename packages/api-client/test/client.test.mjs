@@ -423,11 +423,14 @@ describe('api-client', () => {
     await client.listUsers('ten_a');
     await client.listUsers('ten_a/b', { cursor: 'usr_c', value: 'A+b@example.test', field: 'email' });
     await client.listUsers('ten_a', { field: 'status', value: '', cursor: undefined });
+    await client.listUsers('ten_a', { value: 'active', cursor: 'usr_c' });
 
     assert.equal(calls[0].input, '/api/v1/tenants/ten_a/users');
     assert.equal(calls[0].init.method, 'GET');
     assert.equal(calls[1].input, '/api/v1/tenants/ten_a%2Fb/users?field=email&value=A%2Bb%40example.test&cursor=usr_c');
-    assert.equal(calls[2].input, '/api/v1/tenants/ten_a/users?field=status');
+    // A field without a value, or a value without a field, sends neither: the server would refuse it.
+    assert.equal(calls[2].input, '/api/v1/tenants/ten_a/users');
+    assert.equal(calls[3].input, '/api/v1/tenants/ten_a/users?cursor=usr_c');
     // A read carries neither the CSRF token nor the page Tenant.
     assert.equal(CSRF_HEADER in calls[1].init.headers, false);
     assert.equal(TENANT_HEADER in calls[1].init.headers, false);

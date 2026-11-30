@@ -460,14 +460,17 @@ export function createApiClient(options: ApiClientOptions = {}) {
         'get',
       ),
     /**
-     * One page of the Tenant's Users (Story 5.1), newest first, 50 a page, with any Tenant Role. `field` and `value`, when
-     * both are set, and the previous page's `nextCursor` as `cursor`, go into the query string encoded, in a fixed order;
-     * the Tenant's ID goes into the path encoded.
+     * One page of the Tenant's Users (Story 5.1), newest first, 50 a page, with any Tenant Role. `field` and `value` go
+     * into the query string only together, both set, else neither; the previous page's `nextCursor` as `cursor` when set.
+     * All encoded, in a fixed order; the Tenant's ID goes into the path encoded.
      */
     listUsers: (tenantId: string, query: UsersQuery = {}) => {
       const search = new URLSearchParams();
+      // The server answers one without the other 400 invalid_request.
+      const paired = typeof query.field === 'string' && query.field !== '' && typeof query.value === 'string' && query.value !== '';
       for (const name of USERS_QUERY) {
         const value = query[name];
+        if (name !== 'cursor' && !paired) continue;
         if (typeof value === 'string' && value !== '') search.set(name, value);
       }
       const text = search.toString();

@@ -22,7 +22,7 @@ import { useCapabilities } from './capabilities';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UsersPage.module.css';
-import { CLEARED, USER_FIELDS, canSearch, isField, isFiltered, paramsOf, queryOf, searchOf, statusTone, type UserField, type UserSearch } from './users';
+import { CLEARED, USER_FIELDS, canSearch, isField, isFiltered, paramsOf, queryOf, searchOf, statusLabel, statusTone, type UserField, type UserSearch } from './users';
 
 type Messages = ReturnType<typeof useMessages>;
 
@@ -195,7 +195,7 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
       header: messages.usersColumnStatus,
       cell: (row) => (
         <StatusBadge status={statusTone(row.status)} data-testid="user-status">
-          {row.status === 'active' ? messages.usersStatusActive : messages.usersStatusUnverified}
+          {messages[statusLabel(row.status)]}
         </StatusBadge>
       ),
     },
@@ -239,7 +239,12 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
           }
         />
         {more.kind === 'failed' && (
-          <Banner tone="bad" action={{ label: messages.retry, onClick: () => void loadMore() }} data-testid="users-more-failed">
+          // A 400 would fail the same way again: no Retry for it.
+          <Banner
+            tone="bad"
+            action={more.failure.status === 400 ? undefined : { label: messages.retry, onClick: () => void loadMore() }}
+            data-testid="users-more-failed"
+          >
             <p>{messages.loadFailed}</p>
             <ErrorReference code={more.failure.code || 'unavailable'} traceId={more.failure.traceId} />
           </Banner>

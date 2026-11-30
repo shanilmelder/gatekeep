@@ -46,7 +46,7 @@ internal sealed class UserManagement(IAuditAppender appender) : IUserManagement
             search.UserId,
             search.DatabaseConnection ? database : null,
             search.Verified);
-        var page = await IdentityContract.ListUsersAsync(tenantContext, filter, after, limit, cancellationToken);
+        var page = await IdentityContract.ListUsersAsync(tenantContext, filter, database, after, limit, cancellationToken);
         return new UserPageResult(
             UserListStatus.Done,
             [.. page.Users.Select(u => new ManagedUser(

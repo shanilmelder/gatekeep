@@ -58,13 +58,41 @@ export function canSearch(draft: UserSearch): boolean {
   return draft.value.trim() !== '';
 }
 
-/** The API query a search stands for: its field and value together, or neither for no filter. */
+/**
+ * The API query a search stands for: its field and value together, or neither for no filter. Every field's values but
+ * an email's are a closed, lower-case set the server matches exactly, so those are lower-cased; an email is matched
+ * ignoring case already, and is sent as typed.
+ */
 export function queryOf(search: UserSearch): UsersQuery {
   const { field, value } = searchOf(search);
-  return value === '' ? {} : { field, value };
+  if (value === '') return {};
+  return { field, value: field === 'email' ? value : value.toLowerCase() };
 }
 
-/** A User's status as its badge tones it: Active on ok, Unverified on warn. */
+/** A User's status as its badge tones it: Active on ok, Unverified on warn. A new status fails to compile until it has one. */
 export function statusTone(status: UserResponse['status']): 'active' | 'pending' {
-  return status === 'active' ? 'active' : 'pending';
+  switch (status) {
+    case 'active':
+      return 'active';
+    case 'unverified':
+      return 'pending';
+    default:
+      return unknownStatus(status);
+  }
+}
+
+/** The label key of a User's status. A new status fails to compile until it has one. */
+export function statusLabel(status: UserResponse['status']): 'usersStatusActive' | 'usersStatusUnverified' {
+  switch (status) {
+    case 'active':
+      return 'usersStatusActive';
+    case 'unverified':
+      return 'usersStatusUnverified';
+    default:
+      return unknownStatus(status);
+  }
+}
+
+function unknownStatus(status: never): never {
+  throw new Error(`A User status with no badge: ${String(status)}`);
 }

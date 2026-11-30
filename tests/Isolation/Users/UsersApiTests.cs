@@ -100,6 +100,7 @@ public sealed class UsersApiTests(PostgresFixture postgres)
         var bare = Guid.CreateVersion7(start.AddMilliseconds(2));
         var elsewhere = Guid.CreateVersion7(start.AddMilliseconds(3));
         var theirs = Guid.CreateVersion7(start.AddMilliseconds(4));
+        var both = Guid.CreateVersion7(start.AddMilliseconds(5));
         const string Hash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$cnryhashcnryhashcnryhash";
         await PostgresFixture.ExecuteAsync(
             host.Superuser,
@@ -109,12 +110,15 @@ public sealed class UsersApiTests(PostgresFixture postgres)
               ('{a}', '{pending}', 'pending@b.test', NULL, now()),
               ('{a}', '{bare}', 'bare@b.test', NULL, now()),
               ('{a}', '{elsewhere}', 'elsewhere@b.test', now(), now()),
-              ('{b}', '{theirs}', 'a@b.test', now(), now());
+              ('{b}', '{theirs}', 'a@b.test', now(), now()),
+              ('{a}', '{both}', 'both@b.test', now(), now());
             INSERT INTO password_credential (tenant_id, id, user_id, connection_id, password_hash, status) VALUES
               ('{a}', gen_random_uuid(), '{verified}', '{databaseA}', '{Hash}', 'active'),
               ('{a}', gen_random_uuid(), '{pending}', '{databaseA}', '{Hash}', 'pending'),
               ('{a}', gen_random_uuid(), '{elsewhere}', gen_random_uuid(), '{Hash}', 'active'),
-              ('{b}', gen_random_uuid(), '{theirs}', '{databaseB}', '{Hash}', 'active');
+              ('{b}', gen_random_uuid(), '{theirs}', '{databaseB}', '{Hash}', 'active'),
+              ('{a}', gen_random_uuid(), '{both}', '00000000-0000-0000-0000-000000000001', '{Hash}', 'pending'),
+              ('{a}', gen_random_uuid(), '{both}', '{databaseA}', '{Hash}', 'active');
             """);
         var (cookie, _, _) = await RoleSessionAsync(host, a, "viewer");
 
@@ -136,20 +140,65 @@ public sealed class UsersApiTests(PostgresFixture postgres)
         Assert.Equal([Public(pending)], Ids(await SearchAsync(host, cookie, a, $"field=user&value={Public(pending)}")));
 
         Assert.Equal([Public(bare), Public(pending)], Ids(await SearchAsync(host, cookie, a, "field=status&value=unverified")));
-        Assert.Equal([Public(elsewhere), Public(verified)], Ids(await SearchAsync(host, cookie, a, "field=status&value=active")));
+        Assert.Equal([Public(both), Public(elsewhere), Public(verified)], Ids(await SearchAsync(host, cookie, a, "field=status&value=active")));
 
-        // The database Connection: a password made under it, pending or active; one under another Connection isn't it.
+        // The database Connection: a password made under it, pending or active; one under another Connection isn't it. A
+        // User holding both shows the database one, though the other's ID sorts first.
         var byConnection = await SearchAsync(host, cookie, a, "field=connection&value=database");
-        Assert.Equal([Public(pending), Public(verified)], Ids(byConnection));
+        Assert.Equal([Public(both), Public(pending), Public(verified)], Ids(byConnection));
         Assert.All(byConnection, u => Assert.Equal("database", u.GetProperty("connection").GetString()));
 
         var all = await SearchAsync(host, cookie, a, string.Empty);
-        Assert.Equal([Public(elsewhere), Public(bare), Public(pending), Public(verified)], Ids(all));
-        Assert.Equal(JsonValueKind.Null, all[0].GetProperty("connection").ValueKind);
+        Assert.Equal([Public(both), Public(elsewhere), Public(bare), Public(pending), Public(verified)], Ids(all));
+        Assert.Equal("database", all[0].GetProperty("connection").GetString());
         Assert.Equal(JsonValueKind.Null, all[1].GetProperty("connection").ValueKind);
-        Assert.Equal("unverified", all[2].GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, all[2].GetProperty("connection").ValueKind);
+        Assert.Equal("unverified", all[3].GetProperty("status").GetString());
 
         Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{a}'"));
+    }
+
+    [Fact]
+    public async Task A_filtered_search_pages_fifty_then_the_rest_keeping_its_filter()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+
+        // 51 unverified Users, oldest first, and a newer verified one the filter leaves out.
+        var start = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var ids = Enumerable.Range(0, 51).Select(i => Guid.CreateVersion7(start.AddMilliseconds(i))).ToList();
+        var active = Guid.CreateVersion7(start.AddMilliseconds(100));
+        await PostgresFixture.ExecuteAsync(
+            host.Superuser,
+            "INSERT INTO \"user\" (tenant_id, id, email, email_verified_at, created_at) VALUES "
+            + string.Join(", ", ids.Select((id, i) => $"('{tenant}', '{id}', 'user{i}@example.test', NULL, now())"))
+            + $", ('{tenant}', '{active}', 'active@example.test', now(), now())");
+        var (cookie, _, _) = await RoleSessionAsync(host, tenant, "viewer");
+        const string Filter = "field=status&value=unverified";
+
+        using var first = await host.SendAsync(HttpMethod.Get, $"{UsersPath(tenant)}?{Filter}", cookie);
+        var (page, next) = await ListAsync(first);
+        Assert.Equal(ids.Skip(1).Reverse().Select(Public), Ids(page));
+        Assert.Equal(Public(ids[1]), next);
+
+        using var second = await host.SendAsync(HttpMethod.Get, $"{UsersPath(tenant)}?{Filter}&cursor={next}", cookie);
+        var (last, end) = await ListAsync(second);
+        Assert.Equal([Public(ids[0])], Ids(last));
+        Assert.Null(end);
+    }
+
+    [Fact]
+    public async Task The_Connection_search_in_a_Tenant_with_no_database_Connection_is_an_empty_list()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        await PostgresFixture.ExecuteAsync(
+            host.Superuser,
+            $"INSERT INTO \"user\" (tenant_id, id, email, created_at) VALUES ('{tenant}', '{Guid.CreateVersion7()}', 'one@b.test', now()), ('{tenant}', '{Guid.CreateVersion7()}', 'two@b.test', now())");
+        var (cookie, _, _) = await RoleSessionAsync(host, tenant, "viewer");
+
+        Assert.Empty(await SearchAsync(host, cookie, tenant, "field=connection&value=database"));
+        Assert.Equal(2, (await SearchAsync(host, cookie, tenant, string.Empty)).Count);
     }
 
     [Fact]
@@ -184,24 +233,37 @@ public sealed class UsersApiTests(PostgresFixture postgres)
         }
     }
 
+    /// <summary>Every malformed search: a NUL, a control character, a space or an over-length address among them.</summary>
+    public static TheoryData<string> Malformed => new()
+    {
+        "field=name&value=x",
+        "value=a%40b.test",
+        "field=email",
+        "field=&value=",
+        "field=email&value=",
+        "field=status&value=blocked",
+        "field=status&value=Active",
+        "field=user&value=abc",
+        "field=user&value=app_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "field=connection&value=google",
+        "field=connection&value=Username-Password",
+        "field=email&field=email&value=a%40b.test",
+        "field=email&value=a%40b.test&value=c%40d.test",
+        "cursor=abc",
+        "cursor=",
+        "cursor=app_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cursor=usr_aaaaaaaaaaaaaaaaaaaaaaaaaa&cursor=usr_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "field=email&value=a%00%40b.test",
+        "field=email&value=a%07%40b.test",
+        "field=email&value=%20a%40b.test",
+        "field=email&value=a%40b.test%0A",
+        "field=email&value=a",
+        // One character over the longest address stored: 248 and "@b.test" make 255.
+        "field=email&value=" + new string('a', 248) + "%40b.test",
+    };
+
     [Theory]
-    [InlineData("field=name&value=x")]
-    [InlineData("value=a%40b.test")]
-    [InlineData("field=email")]
-    [InlineData("field=&value=")]
-    [InlineData("field=email&value=")]
-    [InlineData("field=status&value=blocked")]
-    [InlineData("field=status&value=Active")]
-    [InlineData("field=user&value=abc")]
-    [InlineData("field=user&value=app_aaaaaaaaaaaaaaaaaaaaaaaaaa")]
-    [InlineData("field=connection&value=google")]
-    [InlineData("field=connection&value=Username-Password")]
-    [InlineData("field=email&field=email&value=a%40b.test")]
-    [InlineData("field=email&value=a%40b.test&value=c%40d.test")]
-    [InlineData("cursor=abc")]
-    [InlineData("cursor=")]
-    [InlineData("cursor=app_aaaaaaaaaaaaaaaaaaaaaaaaaa")]
-    [InlineData("cursor=usr_aaaaaaaaaaaaaaaaaaaaaaaaaa&cursor=usr_aaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    [MemberData(nameof(Malformed))]
     public async Task A_malformed_search_is_400_invalid_request(string query)
     {
         await using var host = await AdminHost.StartAsync(postgres);
@@ -230,6 +292,9 @@ public sealed class UsersApiTests(PostgresFixture postgres)
             Assert.Equal("access_denied", await CodeAsync(response));
             Assert.DoesNotContain("hidden", await response.Content.ReadAsStringAsync(Cancellation), StringComparison.Ordinal);
         }
+
+        // Each refusal is audited as every Tenant capability refusal is.
+        Assert.Equal(2L, await host.ScalarAsync<long>($"SELECT count(*) FROM deployment_audit_event WHERE type_code = 'admin.access.denied' AND target_id = '{a}'"));
     }
 
     [Fact]

@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Text.RegularExpressions;
+using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Identifiers;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Modules.Management.Contracts;
@@ -38,7 +40,7 @@ public sealed class UserListResponse
 /// read only, in the path Tenant's own scope. The request checks have decided the capability, and Management decides it
 /// again from the same grant.
 /// </summary>
-internal static class UsersApi
+internal static partial class UsersApi
 {
     /// <summary>The field a search filters by: <c>email</c>, <c>user</c>, <c>connection</c> or <c>status</c>.</summary>
     public const string FieldQuery = "field";
@@ -124,7 +126,8 @@ internal static class UsersApi
 
         UserSearch? parsed = field switch
         {
-            "email" => new UserSearch(Email: value),
+            // An address as one is stored: no space or control character, and no longer than any stored one.
+            "email" => value.Length <= SecurityLimits.MaxEmailLength && Email().IsMatch(value) ? new UserSearch(Email: value) : null,
             "user" => PublicId.TryParse(PublicIdType.User, value, out var userId) ? new UserSearch(UserId: userId) : null,
             "connection" => string.Equals(value, ManagementContract.DatabaseConnectionId, StringComparison.Ordinal)
                 ? new UserSearch(DatabaseConnection: true)
@@ -155,6 +158,9 @@ internal static class UsersApi
         Status = user.Status,
         CreatedAt = ApplicationsApi.Timestamp(user.CreatedAt),
     };
+
+    [GeneratedRegex(@"\A[^@\s\p{C}]+@[^@\s\p{C}]+\z")]
+    private static partial Regex Email();
 
     /// <summary>A refusal, logged under its fixed code only: never a filter value, an email or an ID.</summary>
     private static Task RefuseAsync(HttpContext context, int status, string problem)

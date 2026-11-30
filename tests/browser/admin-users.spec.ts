@@ -235,6 +235,19 @@ test.describe('Users', () => {
     await expect(rows(page)).toHaveCount(4);
   });
 
+  test('Search on the unchanged current search reads again, with the same query', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page, `${USERS}?field=status&value=active`);
+    await expect(rows(page)).toHaveCount(8);
+    const reads = api.reads.length;
+
+    await searchButton(page).click();
+    await expect.poll(() => api.reads.length).toBe(reads + 1);
+    expect(api.reads.at(-1)!.toString()).toBe('field=status&value=active');
+    await expect(page).toHaveURL(new RegExp(`${USERS}\\?field=status&value=active$`));
+    await expect(rows(page)).toHaveCount(8);
+  });
+
   test('Search with an empty value shows the inline error and sends nothing', async ({ page }) => {
     const api = await answerApi(page);
     await openUsers(page);
