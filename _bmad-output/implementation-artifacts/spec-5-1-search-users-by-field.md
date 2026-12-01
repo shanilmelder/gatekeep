@@ -3,8 +3,8 @@ title: 'Story 5.1: Search Users by field'
 type: 'feature'
 created: '2026-11-30'
 baseline_revision: '44c829c86f8d66b0021a8a2694efcfe4924fe8a0'
-status: 'in-review'
-review_loop_iteration: 0
+status: 'done'
+review_loop_iteration: 1
 followup_review_recommended: false
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-5-context.md'
@@ -176,3 +176,15 @@ deferred: []
 
 **Manual checks (if no CLI):**
 - `git diff docs/api/openapi-v1.json` shows only `/api/v1/tenants/{tenantId}/users` and its schemas.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:**
+- **Admin API:** `GET /api/v1/tenants/{tenantId}/users` (capability `tenant.users.read`) lists a Tenant's Users 50 at a time with a keyset cursor, filtered by one `field` (`email` exact and case-insensitive, `user` ID, `connection=database`, `status=unverified|active`). Malformed, repeated or half-sent filters are 400 `invalid_request`.
+- **Rows** carry only `id`, `email`, `connection`, `status` and `createdAt`; never a credential, hash, Session, token or internal UUID.
+- **Data access:** migration `20261202000000UserSearch` grants `gk_admin` column-level SELECT on five `user` columns and three `password_credential` columns; the hash and status stay unreadable, and the isolation test names the exemption.
+- **Dashboard:** a Users page under the `users` nav group, with the field picker, search kept in the URL, "No users yet", "No results" with Clear filters, and Load more.
+
+**Review findings:** 25 (some duplicated across reviewers). 15 patched, 10 rejected with reasons in the triage log, none deferred.
