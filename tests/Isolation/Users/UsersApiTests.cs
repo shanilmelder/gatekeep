@@ -131,7 +131,7 @@ public sealed class UsersApiTests(PostgresFixture postgres)
         Assert.Equal("active", only.GetProperty("status").GetString());
 
         // No pattern: a wildcard is the character it is, and matches no address.
-        Assert.Empty(await SearchAsync(host, cookie, a, "field=email&value=a%25"));
+        Assert.Empty(await SearchAsync(host, cookie, a, "field=email&value=a%25%40b.test"));
         Assert.Empty(await SearchAsync(host, cookie, a, "field=email&value=_%40b.test"));
 
         // Another Tenant's User ID is an empty list, as an unknown one is.
