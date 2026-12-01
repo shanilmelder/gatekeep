@@ -1,0 +1,173 @@
+using System.Data.Common;
+using System.Text.RegularExpressions;
+using Gatekeep.Kernel.Limits;
+using Gatekeep.Kernel.Identifiers;
+using Gatekeep.Kernel.Persistence;
+using Gatekeep.Modules.Management.Contracts;
+
+namespace Gatekeep.Host.Admin;
+
+/// <summary>One User as the Users list shows it (Story 5.1). It never carries a credential, hash, Session, token or internal UUID.</summary>
+public sealed class UserResponse
+{
+    /// <summary>Its public ID, <c>usr_</c> and 26 base32 characters.</summary>
+    public required string Id { get; init; }
+
+    /// <summary>Its email address as it signed up with it, or null when it has none.</summary>
+    public required string? Email { get; init; }
+
+    /// <summary><c>database</c> when it holds a password on the Tenant's database Connection, else null.</summary>
+    public required string? Connection { get; init; }
+
+    /// <summary><c>unverified</c> (its email isn't verified) or <c>active</c>.</summary>
+    public required string Status { get; init; }
+
+    /// <summary>When it was created, ISO 8601 in UTC.</summary>
+    public required string CreatedAt { get; init; }
+}
+
+/// <summary>A page of the Tenant's Users, newest first.</summary>
+public sealed class UserListResponse
+{
+    public required IReadOnlyList<UserResponse> Users { get; init; }
+
+    /// <summary>The last User's ID when an older page follows, else null: pass it back as <c>cursor</c>.</summary>
+    public required string? NextCursor { get; init; }
+}
+
+/// <summary>
+/// A Tenant's Users (Story 5.1, FR-30): listed and searched by one field with <c>tenant.users.read</c>, any Tenant Role,
+/// read only, in the path Tenant's own scope. The request checks have decided the capability, and Management decides it
+/// again from the same grant.
+/// </summary>
+internal static partial class UsersApi
+{
+    /// <summary>The field a search filters by: <c>email</c>, <c>user</c>, <c>connection</c> or <c>status</c>.</summary>
+    public const string FieldQuery = "field";
+
+    /// <summary>The value the field must have.</summary>
+    public const string ValueQuery = "value";
+
+    /// <summary>The previous page's <c>nextCursor</c>.</summary>
+    public const string CursorQuery = "cursor";
+
+    /// <summary>Users per page (Conventions).</summary>
+    public const int PageSize = 50;
+
+    public static async Task ListAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        if (!TryParse(context.Request.Query, out var search, out var after))
+        {
+            await RefuseAsync(context, StatusCodes.Status400BadRequest, AdminResponses.InvalidRequest);
+            return;
+        }
+
+        UserPageResult read;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            read = await services.Users.ListAsync(
+                scope.CreateCommandContext(), AdminRequestChecks.Principal(context), path.Grant, path.TenantId, search, after, PageSize, cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        if (read.Status != UserListStatus.Done)
+        {
+            await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+            return;
+        }
+
+        await AdminResponses.JsonAsync(context, new UserListResponse
+        {
+            Users = [.. read.Users.Select(Response)],
+            NextCursor = read.NextAfter is { } next ? PublicId.Format(PublicIdType.User, next) : null,
+        });
+    }
+
+    /// <summary>
+    /// The search a query string names: <c>field</c> and <c>value</c> both or neither, each at most once and non-empty, and
+    /// a <c>usr_</c> cursor at most once. False when any of it is malformed.
+    /// </summary>
+    internal static bool TryParse(IQueryCollection parameters, out UserSearch search, out Guid? after)
+    {
+        search = UserSearch.All;
+        after = null;
+        if (!TenantLogsApi.Single(parameters, FieldQuery, out var field)
+            || !TenantLogsApi.Single(parameters, ValueQuery, out var value)
+            || !TenantLogsApi.Single(parameters, CursorQuery, out var cursor))
+        {
+            return false;
+        }
+
+        if (cursor is not null)
+        {
+            if (!PublicId.TryParse(PublicIdType.User, cursor, out var last))
+            {
+                return false;
+            }
+
+            after = last;
+        }
+
+        if (field is null || value is null)
+        {
+            // Both absent lists every User; one without the other names no search.
+            return field is null && value is null;
+        }
+
+        UserSearch? parsed = field switch
+        {
+            // An address as one is stored: no space or control character, and no longer than any stored one.
+            "email" => value.Length <= SecurityLimits.MaxEmailLength && Email().IsMatch(value) ? new UserSearch(Email: value) : null,
+            "user" => PublicId.TryParse(PublicIdType.User, value, out var userId) ? new UserSearch(UserId: userId) : null,
+            "connection" => string.Equals(value, ManagementContract.DatabaseConnectionId, StringComparison.Ordinal)
+                ? new UserSearch(DatabaseConnection: true)
+                : null,
+            "status" => value switch
+            {
+                ManagementContract.UserStatusUnverified => new UserSearch(Verified: false),
+                ManagementContract.UserStatusActive => new UserSearch(Verified: true),
+                _ => null,
+            },
+            _ => null,
+        };
+
+        if (parsed is null)
+        {
+            return false;
+        }
+
+        search = parsed;
+        return true;
+    }
+
+    private static UserResponse Response(ManagedUser user) => new()
+    {
+        Id = PublicId.Format(PublicIdType.User, user.Id),
+        Email = user.Email,
+        Connection = user.Connection,
+        Status = user.Status,
+        CreatedAt = ApplicationsApi.Timestamp(user.CreatedAt),
+    };
+
+    [GeneratedRegex(@"\A[^@\s\p{C}]+@[^@\s\p{C}]+\z")]
+    private static partial Regex Email();
+
+    /// <summary>A refusal, logged under its fixed code only: never a filter value, an email or an ID.</summary>
+    private static Task RefuseAsync(HttpContext context, int status, string problem)
+    {
+        context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("Gatekeep.Host.Admin")
+            .LogInformation("A Users request was refused with {Problem}, trace {TraceId}.", problem, AdminResponses.TraceId(context));
+        return AdminResponses.ProblemAsync(context, status, problem);
+    }
+}

@@ -989,6 +989,35 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        app.MapGet("/api/v1/tenants/{tenantId}/users", static (HttpContext context, AdminApiServices services) => UsersApi.ListAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersRead),
+                new QueryParameter(UsersApi.FieldQuery, "The one field to search by: email, user, connection or status. Sent with value, or neither is sent."),
+                new QueryParameter(
+                    UsersApi.ValueQuery,
+                    "What the field must be: for email an address, matched exactly ignoring case; for user a usr_ ID; for connection database; for status unverified or active."),
+                new QueryParameter(UsersApi.CursorQuery, "The previous page's nextCursor: a usr_ public ID."))
+            .WithName("ListUsers")
+            .WithTags(TenantTag)
+            .WithSummary("The path Tenant's Users, optionally searched by one field: newest first, 50 a page.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope: no other Tenant's User is ever listed, and " +
+                "the read isn't audited. Each User's usr_ ID, email, its Connection (database when it holds a password on the " +
+                "Tenant's database Connection, else null), its status (unverified until its email is verified, then active) and when " +
+                "it was created; never a credential, hash, Session, token or internal reference. field and value are sent together " +
+                "or not at all; with neither, every User is listed. An email matches exactly, ignoring case, with no pattern or query " +
+                "syntax. nextCursor is the last User's ID when an older page follows, else null; pass it back as cursor with the same " +
+                "search. A parameter sent twice or empty, field without value or value without field, an unknown field, a user that " +
+                "isn't a usr_ ID, a connection other than database, a status other than unverified or active, or a cursor that isn't a " +
+                "usr_ ID is 400 invalid_request. A search that matches nothing, another Tenant's User ID included, is an empty list. " +
+                "A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces<UserListResponse>(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/api/v1/tenants/{tenantId}/applications/{applicationId}", static (HttpContext context, AdminApiServices services) => ApplicationsApi.GetAsync(context, services))
             .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
             .WithName("GetApplication")

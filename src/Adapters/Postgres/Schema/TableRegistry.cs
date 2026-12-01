@@ -313,6 +313,7 @@ public static class TableRegistry
         // link sets when its email was verified.
         // Story 4.8: a sign-up records the terms URL its User accepted and when, on the new User or on an unverified one's
         // re-sign-up.
+        // Story 5.1: the Users list, as gk_admin, reads only the ID, email, verification and creation time: no terms field.
         new("user", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select],
@@ -326,6 +327,7 @@ public static class TableRegistry
             ],
             // Story 4.7: the expired-state purge also finds an abandoned, unverified sign-up's User.
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at"])],
+            [Admin] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_at"])],
         }, RowGuard),
         // Story 4.6: a User's earlier password hashes, created empty. Host.Hosted keeps and reads them (Stories 4.7 and
         // 4.11); a Tenant's deletion purges them before the Users they reference, reading only the tenant_id its WHERE
@@ -348,6 +350,8 @@ public static class TableRegistry
         {
             [Hosted] = [new ColumnGrant(Update, ["status", "password_hash", "updated_at"])],
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "user_id", "status"])],
+            // Story 5.1: the Users list reads which Connection a User's password was made under, never its hash or status.
+            [Admin] = [new ColumnGrant(Select, ["tenant_id", "user_id", "connection_id"])],
         }, RowGuard),
         // Story 4.7: an email verification link's SHA-256, used once. Host.Hosted issues and redeems it, setting only when it
         // was used; Host.Worker purges it with its Tenant and an hour after its expiry, never reading its hash.

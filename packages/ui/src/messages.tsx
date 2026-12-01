@@ -1046,6 +1046,33 @@ export interface Messages {
   tenantSignupSave: string;
   tenantSignupSaved: string;
   tenantSignupSaveFailed: string;
+  /** Story 5.1: the Users page and its field search. */
+  usersTitle: string;
+  usersDescription: string;
+  usersField: string;
+  usersValue: string;
+  usersFieldEmail: string;
+  usersFieldUser: string;
+  usersFieldConnection: string;
+  usersFieldStatus: string;
+  usersEmailHelper: string;
+  usersUserHelper: string;
+  usersConnectionHelper: string;
+  usersStatusHelper: string;
+  usersValueRequired: string;
+  usersSearch: string;
+  usersInvalid: string;
+  usersColumnUser: string;
+  usersColumnConnection: string;
+  usersColumnStatus: string;
+  usersColumnCreated: string;
+  usersConnectionDatabase: string;
+  usersStatusActive: string;
+  usersStatusUnverified: string;
+  usersEmpty: string;
+  usersNoResults: string;
+  usersClearFilters: string;
+  usersLoadMore: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -1761,6 +1788,32 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   tenantSignupSave: 'Save',
   tenantSignupSaved: 'Changes saved',
   tenantSignupSaveFailed: "Couldn't save the sign-up settings. Nothing was changed.",
+  usersTitle: 'Users',
+  usersDescription: 'Everyone who can sign in to this tenant, across every connection.',
+  usersField: 'Search by',
+  usersValue: 'Value',
+  usersFieldEmail: 'Email',
+  usersFieldUser: 'User ID',
+  usersFieldConnection: 'Connection',
+  usersFieldStatus: 'Status',
+  usersEmailHelper: 'The whole address, in any case.',
+  usersUserHelper: 'A usr_ ID.',
+  usersConnectionHelper: 'Enter database for the Username-Password connection.',
+  usersStatusHelper: 'Enter active or unverified.',
+  usersValueRequired: 'Enter a value to search for.',
+  usersSearch: 'Search',
+  usersInvalid: "That search isn't valid. Check the value and try again.",
+  usersColumnUser: 'User',
+  usersColumnConnection: 'Connection',
+  usersColumnStatus: 'Status',
+  usersColumnCreated: 'Created',
+  usersConnectionDatabase: 'Username-Password',
+  usersStatusActive: 'Active',
+  usersStatusUnverified: 'Unverified',
+  usersEmpty: 'No users yet',
+  usersNoResults: 'No results',
+  usersClearFilters: 'Clear filters',
+  usersLoadMore: 'Load more',
 });
 
 /**

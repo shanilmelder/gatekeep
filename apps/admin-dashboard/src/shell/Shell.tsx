@@ -45,6 +45,7 @@ import { signInAgain } from './signInAgain';
 import { NEW_TENANT_PATH, TENANTS_PATH } from './tenants';
 import { SigningKeysPage } from './SigningKeysPage';
 import { TenantSettingsPage } from './TenantSettingsPage';
+import { UsersPage } from './UsersPage';
 import { TenantsPage } from './TenantsPage';
 import { TenantSwitcher } from './TenantSwitcher';
 import { useScheme } from './theme';
@@ -175,7 +176,7 @@ interface Mismatch {
  * Signing keys (Story 9.1), its Applications and one Application (Story 3.1), its APIs and one API (Story 3.6), or its
  * Email provider (Story 4.4), or its Database Connection (Story 4.6).
  */
-const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
+const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
 
 /** The Deployment Log page's scope. LogsPage keys its reads on the scope's plain values, so any equal scope would do. */
 const DEPLOYMENT_SCOPE = { kind: 'deployment' } as const;
@@ -554,6 +555,13 @@ function ShellFrame({ adminId }: { adminId: string }) {
     else if (answered.path.endsWith('/logs'))
       page = capabilities.has('tenant.logs.read') ? (
         <LogsPage key={tenantId} request={shellRequest} scope={{ kind: 'tenant', tenantId }} />
+      ) : (
+        <ForbiddenPage code="access_denied" traceId="" />
+      );
+    // Users (Story 5.1): with tenant.users.read only, which the path Tenant's read has answered.
+    else if (answered.path.endsWith('/users'))
+      page = capabilities.has('tenant.users.read') ? (
+        <UsersPage key={tenantId} request={shellRequest} tenantId={tenantId} />
       ) : (
         <ForbiddenPage code="access_denied" traceId="" />
       );

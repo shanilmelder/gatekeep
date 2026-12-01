@@ -276,6 +276,10 @@ internal static class CanaryFlows
             ],
             TenantLogsAsync),
         new(
+            "admin.tenant-users",
+            [new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users")],
+            TenantUsersAsync),
+        new(
             "admin.deployment-logs",
             [
                 new(SurfaceKind.Route, "/api/v1/deployment/logs"),
@@ -1570,6 +1574,89 @@ internal static class CanaryFlows
             using var detail = await host.SendAsync(HttpMethod.Get, eventPath, editorCookie);
             run.Capture("event detail response", await ResponseTextAsync(detail));
             Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        }
+
+        await host.StopAsync();
+        run.Capture("Admin output", host.Output);
+        Assert.Matches(@"""LogLevel"":""(?:Trace|Debug)""", host.Output);
+    }
+
+    /// <summary>
+    /// Story 5.1: a User signs up through Hosted Login with a canary password, then a Viewer's Session lists the Tenant's
+    /// Users and searches them by every field. The password, the verification link, the Admin Session and every response
+    /// are scanned: no response holds the password, its stored hash, the link or the User's internal UUID. Failing,
+    /// malformed searches and another Tenant's path (the audited 403) are sent first.
+    /// </summary>
+    private static async Task TenantUsersAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const string hostA = "canary-a.users.test";
+        const string hostB = "canary-b.users.test";
+        const string email = "canary.users@example.test";
+
+        var flow = await Identity.SignUpFlow.CreateAsync(context.Postgres, context.Bao, hostA, hostB);
+        run.Database = flow.Database.Name;
+        run.Plant("role-password", PostgresFixture.Password);
+        var password = run.Plant("signup-password");
+
+        var captured = new CapturedConsole();
+        await using (var hosted = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, logging: logging =>
+        {
+            logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
+            logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
+            logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
+        }))
+        {
+            var browser = await flow.BeginAsync(hosted, hostA);
+            using var signup = await browser.OpenAsync(email);
+            using var verify = await browser.CreateAsync(signup, email, password.Value);
+            Assert.Equal("verify_email", verify.RootElement.GetProperty("step").GetString());
+            var link = hosted.Jobs.LastLink();
+            run.Plant("verification-link", link);
+            run.Plant("verification-link-random", link[(link.IndexOf('.', StringComparison.Ordinal) + 1)..]);
+        }
+
+        run.Capture("Hosted log", captured.Text);
+        var userId = await flow.Database.ScalarAsync<Guid>($"SELECT id FROM \"user\" WHERE tenant_id = '{flow.TenantA}' AND email = '{email}'");
+        var hash = await flow.Database.ScalarAsync<string>($"SELECT password_hash FROM password_credential WHERE tenant_id = '{flow.TenantA}' AND user_id = '{userId}'");
+
+        await using var host = await Admins.AdminHost.StartAsync(context.Postgres, flow.Database.Name, DebugArguments);
+        var (cookie, csrf, _) = await Tenancy.TenantRequests.RoleSessionAsync(host, flow.TenantA, "viewer");
+        run.Plant("admin-session-id", cookie);
+        run.Plant("admin-csrf-token", csrf);
+        var path = $"/api/v1/tenants/{Tenancy.TenantRequests.Id(flow.TenantA)}/users";
+
+        if (failing)
+        {
+            foreach (var query in new[] { "?field=name&value=x", "?value=x", "?field=status&value=blocked", "?field=user&value=abc", "?field=connection&value=google", "?cursor=abc" })
+            {
+                using var malformed = await host.SendAsync(HttpMethod.Get, path + query, cookie);
+                run.Capture($"malformed users response {query}", await ResponseTextAsync(malformed));
+                Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+            }
+
+            // Another Tenant's path, where the Admin holds no role: the audited 403, which reads nothing.
+            using var refused = await host.SendAsync(HttpMethod.Get, $"/api/v1/tenants/{Tenancy.TenantRequests.Id(flow.Flow.B.TenantId)}/users", cookie);
+            run.Capture("cross-Tenant users response", await ResponseTextAsync(refused));
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        var publicId = PublicId.Format(PublicIdType.User, userId);
+        foreach (var query in new[]
+        {
+            string.Empty,
+            "?field=email&value=CANARY.USERS%40example.test",
+            $"?field=user&value={publicId}",
+            "?field=connection&value=database",
+            "?field=status&value=unverified",
+        })
+        {
+            using var read = await host.SendAsync(HttpMethod.Get, path + query, cookie);
+            var text = await ResponseTextAsync(read);
+            run.Capture($"users response {query}", text);
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            Assert.Contains(publicId, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(hash, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(userId.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
         }
 
         await host.StopAsync();

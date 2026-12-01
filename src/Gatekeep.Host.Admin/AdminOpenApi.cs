@@ -336,6 +336,17 @@ internal static class AdminOpenApi
                 {
                     Bound(schema, "nextCursor", ApplicationIdPattern, maxLength: null);
                 }
+                else if (type == typeof(UserResponse))
+                {
+                    // Story 5.1: a User's public ID, its v1 Connection and its status; never a credential.
+                    Bound(schema, "id", UserIdPattern, maxLength: null);
+                    Enumerate(schema, "connection", ManagementContract.UserConnections);
+                    Enumerate(schema, "status", ManagementContract.UserStatuses);
+                }
+                else if (type == typeof(UserListResponse))
+                {
+                    Bound(schema, "nextCursor", UserIdPattern, maxLength: null);
+                }
                 else if (type == typeof(ApiProblem))
                 {
                     Enumerate(schema, "code", AdminResponses.ProblemCodes);
@@ -633,6 +644,8 @@ internal static class AdminOpenApi
     private const string ApplicationIdPattern = "^app_[a-z2-7]{25}[aeimquy4]$";
 
     private const string ClientSecretIdPattern = "^sec_[a-z2-7]{25}[aeimquy4]$";
+
+    private const string UserIdPattern = "^usr_[a-z2-7]{25}[aeimquy4]$";
 
     private const string ApiIdPattern = "^api_[a-z2-7]{25}[aeimquy4]$";
 

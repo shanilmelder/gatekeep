@@ -1,0 +1,423 @@
+// Story 5.1: a Tenant's Users in the built Admin Dashboard served by the built Host.Admin (admin-host.mjs) under its
+// real CSP, from localhost. The Admin API is answered by route interception: the field search and its URL, the inline
+// empty-value error, Load more, "No users yet", "No results" with Clear filters, refused reads, the view-only banner
+// and the sidebar item, with axe in light and dark. The URL-to-query mapping is
+// apps/admin-dashboard/test/users.test.mjs's; the server's search, row shape and Tenant isolation are
+// tests/Isolation/Users/UsersApiTests.cs's.
+
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { watchCsp } from './csp-watch';
+
+const SESSION = '/api/v1/deployment/session';
+const CAPABILITIES = '/api/v1/deployment/capabilities';
+const MY_TENANTS = '/api/v1/deployment/my-tenants';
+const CSRF = 'W'.repeat(43);
+const ADMIN_ID = '01900000-0000-7000-8000-000000000501';
+const ZONE = 'gatekeep.test';
+
+const TENANT = `ten_${'a'.repeat(25)}a`;
+const USERS = `/tenants/${TENANT}/users`;
+const USERS_API = `/api/v1/tenants/${TENANT}/users`;
+const VIEWER = ['tenant.configuration.read', 'tenant.users.read', 'tenant.logs.read'];
+const EDITOR = [...VIEWER, 'tenant.applications.manage', 'tenant.apis.manage', 'tenant.connections.toggle', 'tenant.settings.manage'];
+const TRACE = 'c'.repeat(32);
+const VIEW_ONLY = 'You have view-only access to this Tenant.';
+
+interface User {
+  id: string;
+  email: string | null;
+  connection: 'database' | null;
+  status: 'unverified' | 'active';
+  createdAt: string;
+}
+
+/** A distinct, well-formed usr_ ID for each `n`: its base-26 digits as letters. */
+function usr(n: number): string {
+  let digits = '';
+  let rest = n;
+  do {
+    digits = String.fromCharCode(97 + (rest % 26)) + digits;
+    rest = Math.floor(rest / 26);
+  } while (rest > 0);
+  return `usr_${digits.padStart(25, 'a')}a`;
+}
+
+/** `count` Users, newest first: every third unverified, and the last one with no password credential. */
+function users(count: number): User[] {
+  return Array.from({ length: count }, (_, i) => {
+    const n = count - i;
+    return {
+      id: usr(n),
+      email: `user${n}@example.test`,
+      connection: n === 1 ? null : 'database',
+      status: n % 3 === 0 ? 'unverified' : 'active',
+      createdAt: new Date(Date.UTC(2026, 10, 1, 9, 0, n)).toISOString(),
+    };
+  });
+}
+
+const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const problem = (route: Route, status: number, code: string) =>
+  route.fulfill({ status, contentType: 'application/problem+json', body: JSON.stringify({ code, traceId: TRACE }) });
+
+interface State {
+  tenantCapabilities: string[];
+  users: User[];
+  /** Answers a Users read before the default, such as a 400. */
+  usersAnswer: ((route: Route, query: URLSearchParams) => Promise<void>) | null;
+}
+
+interface Api {
+  /** Each Users read's query string, as sent. */
+  reads: URLSearchParams[];
+  state: State;
+}
+
+/** The Admin API for an Admin of TENANT: the Tenant holds `state.users`, 50 a page, filtered as the server filters. */
+async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api> {
+  const reads: URLSearchParams[] = [];
+  const state: State = { tenantCapabilities: VIEWER, users: users(12), usersAnswer: null, ...initial };
+
+  await page.route(
+    (url) => url.pathname.startsWith('/api/'),
+    async (route) => {
+      const url = new URL(route.request().url());
+      const { pathname } = url;
+      if (pathname === SESSION) {
+        return json(route, 200, {
+          adminId: ADMIN_ID,
+          kind: 'full',
+          deploymentOwner: false,
+          setupComplete: true,
+          credentials: 2,
+          recoveryCodeAllowed: false,
+          csrfToken: CSRF,
+        });
+      }
+      if (pathname === CAPABILITIES) return json(route, 200, { capabilities: [] });
+      if (pathname === MY_TENANTS) return json(route, 200, { tenants: [{ id: TENANT, name: 'Alpha', host: `alpha.${ZONE}`, label: 'dev' }] });
+      if (pathname === `/api/v1/tenants/${TENANT}/capabilities`) return json(route, 200, { capabilities: state.tenantCapabilities });
+      if (pathname === `/api/v1/tenants/${TENANT}/label`) return json(route, 200, { label: 'dev', status: 'active' });
+      if (pathname === USERS_API) {
+        const query = url.searchParams;
+        reads.push(query);
+        if (state.usersAnswer) return state.usersAnswer(route, query);
+        const field = query.get('field');
+        const value = query.get('value');
+        if ((field === null) !== (value === null)) return problem(route, 400, 'invalid_request');
+        let list = state.users;
+        if (field === 'email') list = list.filter((u) => u.email?.toLowerCase() === value!.toLowerCase());
+        else if (field === 'user') list = list.filter((u) => u.id === value);
+        else if (field === 'connection') {
+          if (value !== 'database') return problem(route, 400, 'invalid_request');
+          list = list.filter((u) => u.connection === 'database');
+        } else if (field === 'status') {
+          if (value !== 'active' && value !== 'unverified') return problem(route, 400, 'invalid_request');
+          list = list.filter((u) => u.status === value);
+        } else if (field !== null) return problem(route, 400, 'invalid_request');
+        const cursor = query.get('cursor');
+        const start = cursor ? list.findIndex((u) => u.id === cursor) + 1 : 0;
+        const slice = list.slice(start, start + 50);
+        const next = start + 50 < list.length ? slice[slice.length - 1]!.id : null;
+        return json(route, 200, { users: slice, nextCursor: next });
+      }
+      return route.fulfill({ status: 404 });
+    },
+  );
+
+  return { reads, state };
+}
+
+/** Axe on the page, with DESIGN.md's one contrast exception, table heads, as admin-tenants.spec.ts runs it. */
+async function axe(page: Page) {
+  const everything = await new AxeBuilder({ page }).disableRules(['color-contrast']).analyze();
+  const contrast = await new AxeBuilder({ page }).withRules(['color-contrast']).exclude('thead th').analyze();
+  return [...everything.violations, ...contrast.violations].map((violation) => ({
+    id: violation.id,
+    targets: violation.nodes.map((node) => node.target.join(' ')),
+  }));
+}
+
+const heading = (page: Page) => page.getByRole('heading', { level: 1 });
+const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
+const table = (page: Page) => page.getByTestId('users').getByRole('table');
+const rows = (page: Page) => table(page).locator('tbody tr');
+const field = (page: Page) => page.getByLabel('Search by');
+const value = (page: Page) => page.getByTestId('users-value');
+const searchButton = (page: Page) => page.getByRole('button', { name: 'Search' });
+
+async function openUsers(page: Page, path = USERS) {
+  await page.goto(path);
+  await expect(heading(page)).toHaveText('Users');
+}
+
+test.use({ viewport: { width: 1280, height: 900 } });
+watchCsp(test);
+
+test.describe('Users', () => {
+  test('lists Users newest first with four columns, then an Email search in any case keeps field and value in the URL', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page);
+
+    await expect(page.getByText('Everyone who can sign in to this tenant, across every connection.')).toBeVisible();
+    await expect(table(page).getByRole('columnheader')).toHaveText(['User', 'Connection', 'Status', 'Created']);
+    await expect(rows(page)).toHaveCount(12);
+    const first = rows(page).first();
+    await expect(first).toContainText('user12@example.test');
+    await expect(first).toContainText('Username-Password');
+    await expect(first.locator('[data-badge="status"]')).toHaveText('Unverified');
+    await expect(first.locator('[data-badge="status"]')).toHaveAttribute('data-status', 'pending');
+    await expect(rows(page).nth(1).locator('[data-badge="status"]')).toHaveText('Active');
+    await expect(rows(page).nth(1).locator('[data-badge="status"]')).toHaveAttribute('data-status', 'active');
+    // The User with no password credential names no Connection.
+    await expect(rows(page).last().locator('td').first()).toHaveText('—');
+    expect(api.reads[0]!.toString()).toBe('');
+
+    // The Design Delta: no Import, Export, bulk bar, checkbox, Organization filter, query bar, count or Create user.
+    await expect(page.getByRole('button', { name: /import|export|create user|filter/i })).toHaveCount(0);
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(page.getByText(/lucene|organization/i)).toHaveCount(0);
+    await expect(heading(page)).toHaveText('Users');
+    // No row opens anything yet (Story 5.2).
+    await expect(table(page).getByRole('link')).toHaveCount(0);
+    await expect(table(page).getByRole('button')).toHaveCount(0);
+
+    await expect(field(page)).toHaveValue('email');
+    await expect(field(page).locator('option')).toHaveText(['Email', 'User ID', 'Connection', 'Status']);
+    await value(page).fill('USER7@Example.TEST');
+    await searchButton(page).click();
+
+    await expect(page).toHaveURL(new RegExp(`${USERS}\\?field=email&value=USER7%40Example\\.TEST$`));
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).first()).toContainText('user7@example.test');
+    expect(api.reads.at(-1)!.get('field')).toBe('email');
+    expect(api.reads.at(-1)!.get('value')).toBe('USER7@Example.TEST');
+
+    // A reload repeats the search the URL holds.
+    await page.reload();
+    await expect(heading(page)).toHaveText('Users');
+    await expect(field(page)).toHaveValue('email');
+    await expect(value(page)).toHaveValue('USER7@Example.TEST');
+    await expect(rows(page)).toHaveCount(1);
+    expect(api.reads.at(-1)!.get('value')).toBe('USER7@Example.TEST');
+
+    expect(await axe(page)).toEqual([]);
+  });
+
+  test('a Status search and Back restore the search the URL holds', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page, `${USERS}?field=status&value=unverified`);
+
+    await expect(field(page)).toHaveValue('status');
+    await expect(value(page)).toHaveValue('unverified');
+    await expect(rows(page)).toHaveCount(4);
+    expect(api.reads.at(-1)!.toString()).toBe('field=status&value=unverified');
+
+    await field(page).selectOption('user');
+    await expect(value(page)).toHaveValue('');
+    await value(page).fill(usr(5));
+    await searchButton(page).click();
+    await expect(page).toHaveURL(new RegExp(`\\?field=user&value=${usr(5)}$`));
+    await expect(rows(page)).toHaveCount(1);
+
+    await field(page).selectOption('connection');
+    await value(page).fill('database');
+    await searchButton(page).click();
+    await expect(page).toHaveURL(/\?field=connection&value=database$/);
+    await expect(rows(page)).toHaveCount(11);
+
+    await page.goBack();
+    await page.goBack();
+    await expect(page).toHaveURL(/\?field=status&value=unverified$/);
+    await expect(field(page)).toHaveValue('status');
+    await expect(value(page)).toHaveValue('unverified');
+    await expect(rows(page)).toHaveCount(4);
+  });
+
+  test('Search on the unchanged current search reads again, with the same query', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page, `${USERS}?field=status&value=active`);
+    await expect(rows(page)).toHaveCount(8);
+    const reads = api.reads.length;
+
+    await searchButton(page).click();
+    await expect.poll(() => api.reads.length).toBe(reads + 1);
+    expect(api.reads.at(-1)!.toString()).toBe('field=status&value=active');
+    await expect(page).toHaveURL(new RegExp(`${USERS}\\?field=status&value=active$`));
+    await expect(rows(page)).toHaveCount(8);
+  });
+
+  test('Search with an empty value shows the inline error and sends nothing', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page);
+    await expect(rows(page)).toHaveCount(12);
+    const reads = api.reads.length;
+
+    await value(page).fill('   ');
+    await searchButton(page).click();
+    await expect(page.getByText('Enter a value to search for.')).toBeVisible();
+    await expect(value(page)).toHaveAttribute('aria-invalid', 'true');
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+    expect(api.reads.length).toBe(reads);
+
+    // Typing clears it.
+    await value(page).fill('a');
+    await expect(page.getByText('Enter a value to search for.')).toHaveCount(0);
+  });
+
+  test('a search with no matches is No results, and Clear filters empties the URL and lists every User', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page, `${USERS}?field=email&value=nobody%40example.test`);
+
+    const empty = page.getByTestId('users');
+    await expect(empty).toContainText('No results');
+    const clear = empty.getByRole('button', { name: 'Clear filters' });
+    await expect(clear).toBeVisible();
+    expect(await axe(page)).toEqual([]);
+
+    await clear.click();
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+    await expect(rows(page)).toHaveCount(12);
+    await expect(field(page)).toHaveValue('email');
+    await expect(value(page)).toHaveValue('');
+    expect(api.reads.at(-1)!.toString()).toBe('');
+  });
+
+  test('a Tenant with no Users is No users yet, with no button', async ({ page }) => {
+    await answerApi(page, { users: [] });
+    await openUsers(page);
+
+    const empty = page.getByTestId('users');
+    await expect(empty).toContainText('No users yet');
+    await expect(empty.getByRole('button')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /create user/i })).toHaveCount(0);
+  });
+
+  test('51 Users show 50, and Load more reads the 51st with the cursor', async ({ page }) => {
+    const api = await answerApi(page, { users: users(51) });
+    await openUsers(page);
+
+    await expect(rows(page)).toHaveCount(50);
+    const more = page.getByTestId('users-load-more');
+    await expect(more).toHaveText('Load more');
+    await more.click();
+
+    await expect(rows(page)).toHaveCount(51);
+    await expect(more).toHaveCount(0);
+    expect(api.reads.at(-1)!.get('cursor')).toBe(usr(2));
+    await expect(rows(page).last()).toContainText('user1@example.test');
+  });
+
+  test('Load more keeps the search, and a failed one keeps the rows and offers Retry', async ({ page }) => {
+    const many = users(60).map((u) => ({ ...u, status: 'active' as const }));
+    const api = await answerApi(page, { users: many });
+    await openUsers(page, `${USERS}?field=status&value=active`);
+    await expect(rows(page)).toHaveCount(50);
+
+    api.state.usersAnswer = (route) => route.fulfill({ status: 503 });
+    await page.getByTestId('users-load-more').click();
+    const failed = page.getByTestId('users-more-failed');
+    await expect(failed).toBeVisible();
+    await expect(rows(page)).toHaveCount(50);
+
+    api.state.usersAnswer = null;
+    await failed.getByRole('button', { name: 'Retry' }).click();
+    await expect(rows(page)).toHaveCount(60);
+    expect(api.reads.at(-1)!.toString()).toBe(`field=status&value=active&cursor=${usr(11)}`);
+  });
+
+  test('a refused search shows its reference with no Retry, and a failed read offers Retry', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page, `${USERS}?field=status&value=blocked`);
+
+    const invalid = page.getByTestId('users-invalid');
+    await expect(invalid).toContainText("That search isn't valid.");
+    await expect(invalid).toContainText('invalid_request');
+    await expect(invalid.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+
+    api.state.usersAnswer = (route) => route.fulfill({ status: 503 });
+    await page.goto(USERS);
+    const failed = page.getByTestId('users-load-failed');
+    await expect(failed).toBeVisible();
+
+    api.state.usersAnswer = null;
+    await failed.getByRole('button', { name: 'Retry' }).click();
+    await expect(rows(page)).toHaveCount(12);
+  });
+
+  test("a 403 on the list is the forbidden page, with the server's reference", async ({ page }) => {
+    const api = await answerApi(page);
+    api.state.usersAnswer = (route) => problem(route, 403, 'access_denied');
+    await page.goto(USERS);
+    await expect(page.getByTestId('forbidden')).toBeVisible();
+    await expect(page.getByTestId('forbidden-reference')).toContainText(TRACE);
+  });
+
+  test('a Viewer sees the view-only banner and no action buttons; an Editor sees no banner', async ({ page }) => {
+    const api = await answerApi(page);
+    await openUsers(page);
+    await expect(rows(page)).toHaveCount(12);
+    await expect(page.getByTestId('tenant-view-only')).toHaveText(VIEW_ONLY);
+    // Search is the page's only button: nothing to create, block or delete.
+    await expect(page.getByTestId('users-page').getByRole('button')).toHaveText(['Search']);
+
+    api.state.tenantCapabilities = EDITOR;
+    await page.reload();
+    await expect(rows(page)).toHaveCount(12);
+    await expect(page.getByTestId('tenant-view-only')).toHaveCount(0);
+  });
+
+  test('the sidebar lists User management, Users only with tenant.users.read', async ({ page }) => {
+    const api = await answerApi(page);
+    await page.goto(`/tenants/${TENANT}/settings`);
+    await expect(heading(page)).toHaveText('Tenant settings');
+    await nav(page).getByRole('button', { name: 'User management' }).click();
+    const link = nav(page).getByRole('link', { name: 'Users' });
+    await expect(link).toHaveAttribute('href', USERS);
+    await link.click();
+    await expect(heading(page)).toHaveText('Users');
+    await expect(nav(page).getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page');
+
+    api.state.tenantCapabilities = ['tenant.configuration.read'];
+    await page.goto(`/tenants/${TENANT}/settings`);
+    await expect(heading(page)).toHaveText('Tenant settings');
+    await expect(nav(page).getByRole('button', { name: 'User management' })).toHaveCount(0);
+    await expect(nav(page).getByRole('link', { name: 'Users' })).toHaveCount(0);
+
+    // Typed in, the page is forbidden and reads nothing.
+    const reads = api.reads.length;
+    await page.goto(USERS);
+    await expect(page.getByTestId('forbidden')).toBeVisible();
+    expect(api.reads.length).toBe(reads);
+  });
+});
+
+for (const scheme of ['light', 'dark'] as const) {
+  for (const width of [1100, 768]) {
+    test(`axe finds no violations at ${width}px, ${scheme}: the list, the inline error, No results and No users yet`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      const api = await answerApi(page);
+
+      await openUsers(page);
+      await expect(rows(page)).toHaveCount(12);
+      expect(await axe(page), 'list').toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+      await searchButton(page).click();
+      await expect(page.getByText('Enter a value to search for.')).toBeVisible();
+      expect(await axe(page), 'inline error').toEqual([]);
+
+      await value(page).fill('nobody@example.test');
+      await searchButton(page).click();
+      await expect(page.getByTestId('users')).toContainText('No results');
+      expect(await axe(page), 'no results').toEqual([]);
+
+      api.state.users = [];
+      await page.goto(USERS);
+      await expect(page.getByTestId('users')).toContainText('No users yet');
+      expect(await axe(page), 'no users').toEqual([]);
+    });
+  }
+}
