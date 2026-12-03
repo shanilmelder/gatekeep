@@ -4524,6 +4524,8 @@ export interface operations {
             path: {
                 /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
                 tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
             };
             cookie?: never;
         };

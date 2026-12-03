@@ -3,7 +3,7 @@ title: "Story 5.2: View a User's profile and Sessions"
 type: 'feature'
 created: '2026-12-03'
 baseline_revision: '8449081098f15a8617b5a9bf2de5a7d05df2ffe7'
-status: 'in-review'
+status: 'done'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -138,6 +138,41 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-03 — Review pass
+- verdicts: 31 findings — high 0, medium 0, low 22, false 5, maybe-false 4
+- findings:
+  - `low` `reject` (Intent) Another Tenant's *path* (`/tenants/B/users/…`) shows the forbidden page, not "This no longer exists." — the AC's case is another Tenant's User ID; an unheld Tenant path is Story 1.28's 403 for every page, and changing it would leak which Tenants exist.
+  - `low` `reject` (Intent) No test joins the real page to the real endpoint — the project's pattern: server over HTTP in Isolation, page against a stub, contract pinned by the generated client.
+  - `maybe-false` `reject` (Intent) The leak scan runs at the API, not "through the Dashboard" — the Admin API is the Dashboard's only data source, so the scan covers every byte the Dashboard receives; it would only be `low`.
+  - `low` `reject` (Intent) Narrow scope: no identities, Factors, history, device or IP — FR-30's other parts are Stories 6.10 and 7.6; no device or IP data exists in v1.
+  - `false` `reject` (Intent) The Session cookie is planted but not in the explicit `DoesNotContain` list — `run.Plant` registers a canary that the run scans against every captured output (`CanaryFlows.cs:65-73`).
+  - `false` `reject` (Verification) The absolute-before-idle expiry pick is untested — `user_session` has `CHECK (idle_expires_at <= absolute_expires_at)` (`Migration20261102090000CreateSessionTables.cs:49`), so no row can have absolute first; the pick stays as a harmless guard, and a test comment records why.
+  - `false` `reject` (Verification) `absolute_expires_at > @now` is never tested alone — the same CHECK makes a past absolute imply a past idle, so no valid row can tell it apart.
+  - `low` `patch` (Verification) Nothing asserts the view-only banner is absent for an editing Admin — a browser test with Editor capabilities.
+  - `low` `patch` (Edge) `/users/logs` or `/users/apis` renders Logs or APIs — the User branch moves ahead of them, as Applications' does.
+  - `low` `patch` (Edge) Clock skew shows "in 3 minutes" as the last login — `ago()` clamps future times to now; unit case added.
+  - `low` `patch` (Edge) 360-364 days shows "12 months ago" — 12 months or more fall through to years; unit case added.
+  - `maybe-false` `reject` (Edge) An unknown status or a session without `methods` crashes the render — the server's schema fixes both; guarding a body the contract rules out adds branches for an unreachable state; it would only be `low`.
+  - `low` `reject` (Edge) An empty-string email blanks the title — sign-up requires an email, so no v1 User has an empty one.
+  - `maybe-false` `reject` (Edge) More than 50 Sessions tied on `created_at` and `auth_time` reorder between reloads — microsecond ties across 50+ live Sessions are unlikely, and a total order needs a granted unique column the spec withholds (`id`); it would only be `low`.
+  - `low` `patch` (Edge) The canary's unverified-status search became `active` — the unverified search now runs before the link is opened, the active one after.
+  - `low` `reject` (Edge) The spec's "expiry pick" unit test isn't in `users.test.mjs` — the pick is server-side, and the Verification patch above tests it there.
+  - `low` `patch` (Blind) The OpenAPI omits the `userId` path parameter — `PathParameter` added as the Log event routes do; contract regenerated.
+  - `low` `reject` (Blind) Last login is lost once old Sessions are purged — accepted in Design Notes; a durable column is a later choice.
+  - `low` `patch` (Blind) `startedAt` and `authenticatedAt` are indistinguishable in tests — a re-authenticated Session asserts both.
+  - `false` `reject` (Blind) The absolute-before-idle branch is untested — unreachable under the CHECK, as the Verification row above.
+  - `maybe-false` `reject` (Blind) The two Session reads can disagree, and the order has no unique tie-breaker — a sign-in between two reads in one request only makes last login a moment stale; the order is the Edge row above; it would only be `low`.
+  - `low` `patch` (Blind) The `/users/` NotFoundPage branch is unreachable — deleted with the Shell reorder.
+  - `low` `reject` (Blind) The breadcrumb drops the Users search — browser Back keeps it; carrying the search across pages adds state for a minor convenience.
+  - `low` `reject` (Blind) An email-less row's link reads "—" — no v1 User lacks an email (as 5.1 found).
+  - `low` `reject` (Blind) Methods mix raw RFC 8176 codes with the Password label — v1 issues only `pwd`; Epic 6 adds labels with its Factors.
+  - `low` `reject` (Blind) Verification is stated in the badge, subtitle and Profile, and the note carries a ✓ glyph — the spec draws each; cosmetic.
+  - `low` `reject` (Blind) "Signed in" and "Started" read alike — the spec names the columns; cosmetic.
+  - `low` `patch` (Blind) The canary lost its unverified search — grouped with the Edge row above.
+  - `low` `patch` (Blind) `ago()` renders future times — grouped with the Edge row above.
+  - `low` `reject` (Blind) Non-ready states show "Users" as the title — cosmetic; the breadcrumb context is right.
+  - `false` `reject` (Blind) The spec artifact barely changed — the workflow finalizes it after review; it was `in-review` at review time.
+
 ## Design Notes
 
 - **Last login from `auth_time`:** v1 stores no login counter or `last_login_at`. `max(auth_time)` across the User's Session rows, ended ones included, is the last real authentication, because rotation and re-auth update it. The Session purge eventually deletes old ended rows, so a long-idle User can show "—". Reading the Log for it is Story 7.6's User history, not this view. A dedicated column is a later choice if it's needed.
@@ -151,3 +186,56 @@ deferred: []
 
 **Manual checks (if no CLI):**
 - `git diff docs/api/openapi-v1.json` shows only `/api/v1/tenants/{tenantId}/users/{userId}` and its schemas.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:**
+- **Admin API:** `GET /api/v1/tenants/{tenantId}/users/{userId}` (capability `tenant.users.read`) returns a User's credential-free profile, a last login (`max(auth_time)` over its Session rows) and up to 50 live Sessions with `moreSessions`.
+  - An unknown ID, another Tenant's ID or a malformed ID all give the same 404.
+- **Session rows:** each carries start, sign-in time, methods, Connection and expiry only. Never a `ses_` ID, session UUID, `id_hash`, cookie or end reason.
+- **Data access:** migration `20261203000000UserSessionView` widens `gk_admin`'s SELECT on `user_session` to nine metadata columns. `AdminCredentialIsolationTests` names the exact list.
+- **Dashboard:** a User detail page with a breadcrumb, status, the Last login / Signed up strip, and URL-addressable Details and Sessions & devices tabs.
+  - It handles "No active sessions", the 50-Session note, "This no longer exists.", 403, Retry and the Viewer banner.
+  - Users list rows open it.
+
+**Files changed:**
+- **Database:** `Migration20261203000000UserSessionView.cs` and `TableRegistry.cs` hold the grant.
+- **Modules:**
+  - Identity: `UserDirectoryReader`/`IdentityContract` gain `GetUserAsync`.
+  - Sessions: new `SessionDirectoryReader`, `SessionDirectory.cs` and `SessionsContract.ListUserSessionsAsync`.
+  - Management: `IUserManagement`/`UserManagement.GetAsync` checks the capability.
+- **Host and contract:**
+  - `UsersApi.cs`, `AdminApi.cs` and `AdminOpenApi.cs` hold the route and OpenAPI metadata.
+  - `openapi-v1.json`, `schema.generated.ts` and `client.ts`/`index.ts` hold the contract and the `getUser` client method.
+- **Dashboard:** `UserDetailPage.tsx`/`.module.css` are the page. `users.ts`, `UsersPage.tsx`, `Shell.tsx` and `messages.tsx` hold the helpers, the row link, routing and strings.
+- **Tests:**
+  - `UserDetailApiTests.cs` is new.
+  - Registries: `CanaryFlows.cs`, `RouteRegistry.cs`, `CapabilityRuleTests.cs` and `MigrateCommandTests.cs` (48 to 49).
+  - Browser: `admin-user-detail.spec.ts`, `admin-users.spec.ts` and `playwright.config.ts`.
+  - Unit: `users.test.mjs` and `client.test.mjs`.
+  - Docs: `docs/threat-model.md`.
+
+**Review findings:** 31 in all.
+- **Patched (9 rows, 7 fixes, all `low`):**
+  - the Shell route order, with the dead branch removed;
+  - the `ago()` future clamp and the 12-month rollover;
+  - the `userId` OpenAPI parameter;
+  - the canary's unverified search restored;
+  - a re-authenticated Session test;
+  - an Editor no-banner test.
+- **Rejected (22):** each has its reason in the triage log, including 5 `false` and 4 `maybe-false` that would only be `low`.
+- **Deferred:** none.
+
+**Follow-up review recommended:** false. 0 high and 0 medium patched.
+
+**Verification:**
+- In Docker, `dotnet build Gatekeep.slnx` and `pnpm -r build` ran clean.
+- The contract was regenerated, and the diff covers only the new route and its parameter.
+- `users.test.mjs` passes 13/13 (pure Node).
+- Isolation, browser and canary suites run in CI, the project's only test run.
+
+**Residual risks:**
+- Last login is lost once the purge deletes a User's old ended Sessions. It then shows "—" (Design Notes).
+- Session order has no unique tie-breaker past microsecond ties.

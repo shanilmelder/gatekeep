@@ -75,6 +75,29 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task A_re_authenticated_Session_shows_its_start_and_its_sign_in_apart()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var user = await InsertUserAsync(host, tenant, "again@b.test", verified: true, connection: null);
+        // Started two hours ago and re-authenticated five minutes ago. (user_session CHECKs idle <= absolute, so a live
+        // Session's expiry is always its idle one; no row can have the absolute first.)
+        var started = DateTimeOffset.UtcNow.AddHours(-2);
+        var authTime = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var session = await InsertSessionAsync(host, tenant, user, authTime, idle: TimeSpan.FromHours(4), absolute: TimeSpan.FromDays(1), createdAt: started);
+        var (cookie, _, _) = await RoleSessionAsync(host, tenant, "viewer");
+
+        using var response = await host.SendAsync(HttpMethod.Get, UserPath(tenant, Public(user)), cookie);
+        var detail = Detail(response, await response.Content.ReadAsStringAsync(Cancellation));
+
+        var only = Assert.Single(detail.GetProperty("sessions").EnumerateArray());
+        Assert.Equal(Iso(started), only.GetProperty("startedAt").GetString());
+        Assert.Equal(Iso(authTime), only.GetProperty("authenticatedAt").GetString());
+        Assert.Equal(Iso(session.IdleExpiresAt), only.GetProperty("expiresAt").GetString());
+        Assert.Equal(Iso(authTime), detail.GetProperty("lastLoginAt").GetString());
+    }
+
+    [Fact]
     public async Task A_User_that_never_signed_in_has_no_last_login_and_no_Sessions()
     {
         await using var host = await AdminHost.StartAsync(postgres);

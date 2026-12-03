@@ -551,6 +551,13 @@ function ShellFrame({ adminId }: { adminId: string }) {
         />
       );
     else if (/^\/tenants\/[^/]+\/applications\//.test(answered.path)) page = <NotFoundPage />;
+    // One User (Story 5.2), before any page a User ID such as "logs" could also name: with tenant.users.read only.
+    else if (userId !== null)
+      page = capabilities.has('tenant.users.read') ? (
+        <UserDetailPage key={`${tenantId} ${userId}`} request={shellRequest} tenantId={tenantId} userId={userId} />
+      ) : (
+        <ForbiddenPage code="access_denied" traceId="" />
+      );
     // One API's page (Story 3.6), then the APIs list: any Tenant Role reads them.
     else if (apiId !== null) page = <ApiDetailPage key={`${tenantId} ${apiId}`} request={shellRequest} tenantId={tenantId} apiId={apiId} />;
     else if (answered.path.endsWith('/apis')) page = <ApisPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
@@ -561,14 +568,7 @@ function ShellFrame({ adminId }: { adminId: string }) {
       ) : (
         <ForbiddenPage code="access_denied" traceId="" />
       );
-    // One User (Story 5.2), then Users (Story 5.1): with tenant.users.read only, which the path Tenant's read has answered.
-    else if (userId !== null)
-      page = capabilities.has('tenant.users.read') ? (
-        <UserDetailPage key={`${tenantId} ${userId}`} request={shellRequest} tenantId={tenantId} userId={userId} />
-      ) : (
-        <ForbiddenPage code="access_denied" traceId="" />
-      );
-    else if (/^\/tenants\/[^/]+\/users\//.test(answered.path)) page = <NotFoundPage />;
+    // Users (Story 5.1): with tenant.users.read only, which the path Tenant's read has answered.
     else if (answered.path.endsWith('/users'))
       page = capabilities.has('tenant.users.read') ? (
         <UsersPage key={tenantId} request={shellRequest} tenantId={tenantId} />

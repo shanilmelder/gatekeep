@@ -21,6 +21,7 @@ const TENANT = `ten_${'a'.repeat(25)}a`;
 const USERS = `/tenants/${TENANT}/users`;
 const USERS_API = `/api/v1/tenants/${TENANT}/users`;
 const VIEWER = ['tenant.configuration.read', 'tenant.users.read', 'tenant.logs.read'];
+const EDITOR = [...VIEWER, 'tenant.applications.manage', 'tenant.apis.manage', 'tenant.connections.toggle', 'tenant.settings.manage'];
 const TRACE = 'd'.repeat(32);
 const VIEW_ONLY = 'You have view-only access to this Tenant.';
 
@@ -309,6 +310,13 @@ test.describe('User detail', () => {
     api.state.userAnswer = null;
     await failed.getByRole('button', { name: 'Retry' }).click();
     await expect(title(page)).toHaveText('maya@example.test');
+  });
+
+  test('an Admin who can edit sees no view-only banner', async ({ page }) => {
+    await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    await expect(page.getByTestId('tenant-view-only')).toHaveCount(0);
   });
 
   test('without tenant.users.read the page is forbidden and reads nothing', async ({ page }) => {

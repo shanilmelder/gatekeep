@@ -3707,6 +3707,15 @@
               "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
               "type": "string"
             }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

@@ -1019,7 +1019,10 @@ internal static class AdminApi
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
         app.MapGet("/api/v1/tenants/{tenantId}/users/{userId}", static (HttpContext context, AdminApiServices services) => UsersApi.GetAsync(context, services))
-            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantUsersRead))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersRead),
+                new PathParameter(UsersApi.UserRouteValue, "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters."))
             .WithName("GetUser")
             .WithTags(TenantTag)
             .WithSummary("One of the path Tenant's Users, with its last login and live Sessions.")

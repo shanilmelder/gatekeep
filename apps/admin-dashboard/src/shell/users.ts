@@ -66,15 +66,19 @@ const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
 
 /**
  * How long ago `iso` was from `now`, in the largest whole unit, such as "2 minutes ago", in `locale` (the browser's when
- * left out). A time that isn't one is shown as written.
+ * left out). A time ahead of `now`, from a clock slightly ahead of the browser's, is now; twelve months or more are
+ * years. A time that isn't one is shown as written.
  */
 export function ago(iso: string, now: number = Date.now(), locale?: string): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return iso;
-  const seconds = Math.round((then - now) / 1000);
+  const seconds = Math.min(0, Math.round((then - now) / 1000));
   const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size || unit === 'second') return format.format(Math.trunc(seconds / size), unit);
+    const count = Math.trunc(seconds / size);
+    // 360 to 364 days are 12 months by this count: a year, not "12 months ago".
+    if (unit === 'month' && Math.abs(count) >= 12) return format.format(-1, 'year');
+    if (Math.abs(seconds) >= size || unit === 'second') return format.format(count, unit);
   }
   return iso;
 }

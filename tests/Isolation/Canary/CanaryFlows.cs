@@ -1605,27 +1605,24 @@ internal static class CanaryFlows
         var password = run.Plant("signup-password");
 
         var captured = new CapturedConsole();
-        await using (var hosted = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, logging: logging =>
+        // Hosted stays up until the User, still unverified, has been searched by status: then its link signs it in.
+        await using var hosted = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, logging: logging =>
         {
             logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
             logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
             logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
-        }))
+        });
+        var browser = await flow.BeginAsync(hosted, hostA);
+        using (var signup = await browser.OpenAsync(email))
+        using (var verify = await browser.CreateAsync(signup, email, password.Value))
         {
-            var browser = await flow.BeginAsync(hosted, hostA);
-            using var signup = await browser.OpenAsync(email);
-            using var verify = await browser.CreateAsync(signup, email, password.Value);
             Assert.Equal("verify_email", verify.RootElement.GetProperty("step").GetString());
-            var link = hosted.Jobs.LastLink();
-            run.Plant("verification-link", link);
-            run.Plant("verification-link-random", link[(link.IndexOf('.', StringComparison.Ordinal) + 1)..]);
-
-            // The link in the browser that signed up verifies the User and starts its Session (Story 4.7).
-            using var verified = await browser.OpenLinkAsync(link);
-            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
         }
 
-        run.Capture("Hosted log", captured.Text);
+        var link = hosted.Jobs.LastLink();
+        run.Plant("verification-link", link);
+        run.Plant("verification-link-random", link[(link.IndexOf('.', StringComparison.Ordinal) + 1)..]);
+
         var userId = await flow.Database.ScalarAsync<Guid>($"SELECT id FROM \"user\" WHERE tenant_id = '{flow.TenantA}' AND email = '{email}'");
         var hash = await flow.Database.ScalarAsync<string>($"SELECT password_hash FROM password_credential WHERE tenant_id = '{flow.TenantA}' AND user_id = '{userId}'");
 
@@ -1651,6 +1648,24 @@ internal static class CanaryFlows
         }
 
         var publicId = PublicId.Format(PublicIdType.User, userId);
+
+        // Story 5.1's status search, while the User is still unverified.
+        using (var unverified = await host.SendAsync(HttpMethod.Get, path + "?field=status&value=unverified", cookie))
+        {
+            var text = await ResponseTextAsync(unverified);
+            run.Capture("users response ?field=status&value=unverified", text);
+            Assert.Equal(HttpStatusCode.OK, unverified.StatusCode);
+            Assert.Contains(publicId, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(hash, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(userId.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Story 5.2: the link in the browser that signed up verifies the User and starts its Session (Story 4.7).
+        using (var verified = await browser.OpenLinkAsync(link))
+        {
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
+        }
+
         foreach (var query in new[]
         {
             string.Empty,
@@ -1711,6 +1726,8 @@ internal static class CanaryFlows
             }
         }
 
+        // Everything Hosted logged, the sign-up and the link's sign-in both.
+        run.Capture("Hosted log", captured.Text);
         await host.StopAsync();
         run.Capture("Admin output", host.Output);
         Assert.Matches(@"""LogLevel"":""(?:Trace|Debug)""", host.Output);
