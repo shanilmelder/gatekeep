@@ -366,7 +366,8 @@ public static class TableRegistry
         }, RowGuard),
         // Story 9.3: a Signing Key revocation, as gk_admin, may also end every Session of its Tenant by the
         // one revocation path, reading only the columns its WHERE names and setting only the end. Story 4.3:
-        // the expired-state purge, as gk_worker, reads only whether a Session is over.
+        // the expired-state purge, as gk_worker, reads only whether a Session is over. Story 5.2: the User detail, as
+        // gk_admin, reads a User's Sessions' metadata, never the row ID, the identifier's hash or the end reason.
         new("user_session", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Update],
@@ -376,7 +377,7 @@ public static class TableRegistry
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "ended_at", "idle_expires_at", "absolute_expires_at"])],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "ended_at"]),
+                new ColumnGrant(Select, ["tenant_id", "user_id", "amr", "auth_time", "connection_id", "idle_expires_at", "absolute_expires_at", "created_at", "ended_at"]),
                 new ColumnGrant(Update, ["ended_at", "end_reason"]),
             ],
         }, RowGuard),

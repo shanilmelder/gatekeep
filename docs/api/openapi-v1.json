@@ -3689,6 +3689,80 @@
         "x-gatekeep-recovery-allowed": false
       }
     },
+    "/api/v1/tenants/{tenantId}/users/{userId}": {
+      "get": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "One of the path Tenant's Users, with its last login and live Sessions.",
+        "description": "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope, and the read isn't audited. The list's fields, whether its email is verified, its last login (the latest authentication time of any Session row still kept, ended ones included, else null) and up to 50 of its live Sessions, newest first, with moreSessions true when it has more. Each Session's start, authentication time, authentication methods as stored, Connection and expiry (the earlier of its idle and absolute expiry); never a Session identifier, credential, hash, token or internal reference. A userId that isn't a usr_ ID, names no User of this Tenant or names another Tenant's is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.",
+        "operationId": "GetUser",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "description": "The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "adminSession": [ ]
+          }
+        ],
+        "x-gatekeep-setup-allowed": false,
+        "x-gatekeep-access": {
+          "kind": "capability",
+          "capability": "tenant.users.read",
+          "scope": "tenant",
+          "machineAllowed": true,
+          "freshAssertion": "never"
+        },
+        "x-gatekeep-recovery-allowed": false
+      }
+    },
     "/api/v1/tenants/{tenantId}/applications/{applicationId}": {
       "get": {
         "tags": [
@@ -7969,6 +8043,70 @@
           }
         }
       },
+      "UserDetailResponse": {
+        "required": [
+          "id",
+          "email",
+          "emailVerified",
+          "connection",
+          "status",
+          "createdAt",
+          "lastLoginAt",
+          "sessions",
+          "moreSessions"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^usr_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "emailVerified": {
+            "type": "boolean"
+          },
+          "connection": {
+            "enum": [
+              "database"
+            ],
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "enum": [
+              "unverified",
+              "active"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "lastLoginAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sessions": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSessionResponse"
+            }
+          },
+          "moreSessions": {
+            "type": "boolean"
+          }
+        }
+      },
       "UserListResponse": {
         "required": [
           "users",
@@ -8028,6 +8166,42 @@
             "type": "string"
           },
           "createdAt": {
+            "type": "string"
+          }
+        }
+      },
+      "UserSessionResponse": {
+        "required": [
+          "startedAt",
+          "authenticatedAt",
+          "methods",
+          "connection",
+          "expiresAt"
+        ],
+        "type": "object",
+        "properties": {
+          "startedAt": {
+            "type": "string"
+          },
+          "authenticatedAt": {
+            "type": "string"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "connection": {
+            "enum": [
+              "database"
+            ],
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "expiresAt": {
             "type": "string"
           }
         }

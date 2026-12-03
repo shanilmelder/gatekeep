@@ -54,6 +54,17 @@ public static class SessionsContract
     }
 
     /// <summary>
+    /// The User detail's Sessions (Story 5.2, FR-30): <paramref name="userId"/>'s live Sessions in the context Tenant (not
+    /// ended, and within both expiries at <paramref name="now"/>), at most <paramref name="limit"/>, newest first, whether
+    /// more exist, and its last login, the latest <c>auth_time</c> of any of its Session rows, ended ones included. It reads
+    /// only the columns <c>gk_admin</c> is granted, never a Session's ID or identifier hash, and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task<UserSessionDirectory> ListUserSessionsAsync(
+        CommandContext context, Guid userId, DateTimeOffset now, int limit, CancellationToken cancellationToken) =>
+        SessionDirectoryReader.ReadAsync(context, userId, now, limit, cancellationToken);
+
+    /// <summary>
     /// Sessions' Tenant purge (Story 1.29, AD-30): deletes the context Tenant's <c>token</c>, then
     /// <c>authorization</c>, then <c>user_session</c> rows.
     /// </summary>

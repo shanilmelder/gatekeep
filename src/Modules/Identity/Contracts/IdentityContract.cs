@@ -35,6 +35,16 @@ public static class IdentityContract
         UserDirectoryReader.ListAsync(context, filter, preferredConnectionId, after, limit, cancellationToken);
 
     /// <summary>
+    /// One of the context Tenant's Users by ID (Story 5.2, FR-30), as the Users list shows it, with its Connection chosen
+    /// as there, or null when the Tenant has no User by that ID: another Tenant's included. It reads only the
+    /// credential-free columns <c>gk_admin</c> is granted and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't a Tenant's.</exception>
+    public static Task<UserDirectoryEntry?> GetUserAsync(
+        CommandContext context, Guid userId, Guid? preferredConnectionId, CancellationToken cancellationToken) =>
+        UserDirectoryReader.GetAsync(context, userId, preferredConnectionId, cancellationToken);
+
+    /// <summary>
     /// Users, their password credentials and their verification links (Story 4.7), with every event through
     /// <paramref name="audit"/> and every time from <paramref name="time"/>.
     /// </summary>

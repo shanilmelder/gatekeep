@@ -36,6 +36,62 @@ public sealed class UserListResponse
 }
 
 /// <summary>
+/// One of a User's live Sessions as the User detail shows it (Story 5.2). Never its <c>ses_</c> ID, row ID, identifier,
+/// hash or end reason.
+/// </summary>
+public sealed class UserSessionResponse
+{
+    /// <summary>When the Session started, ISO 8601 in UTC.</summary>
+    public required string StartedAt { get; init; }
+
+    /// <summary>When the User last authenticated in it, ISO 8601 in UTC: a re-authentication moves it.</summary>
+    public required string AuthenticatedAt { get; init; }
+
+    /// <summary>How the User authenticated, as stored (RFC 8176 values, such as <c>pwd</c>).</summary>
+    public required IReadOnlyList<string> Methods { get; init; }
+
+    /// <summary><c>database</c> when it was started through the Tenant's database Connection, else null.</summary>
+    public required string? Connection { get; init; }
+
+    /// <summary>When it expires unless used again, the earlier of its idle and absolute expiry, ISO 8601 in UTC.</summary>
+    public required string ExpiresAt { get; init; }
+}
+
+/// <summary>
+/// One User as the User detail shows it (Story 5.2): the list's fields, whether its email is verified, its last login and
+/// its live Sessions. It never carries a credential, hash, Session identifier, token, terms field or internal UUID.
+/// </summary>
+public sealed class UserDetailResponse
+{
+    /// <summary>Its public ID, <c>usr_</c> and 26 base32 characters.</summary>
+    public required string Id { get; init; }
+
+    /// <summary>Its email address as it signed up with it, or null when it has none.</summary>
+    public required string? Email { get; init; }
+
+    /// <summary>Whether its email address is verified.</summary>
+    public required bool EmailVerified { get; init; }
+
+    /// <summary><c>database</c> when it holds a password on the Tenant's database Connection, else null.</summary>
+    public required string? Connection { get; init; }
+
+    /// <summary><c>unverified</c> (its email isn't verified) or <c>active</c>.</summary>
+    public required string Status { get; init; }
+
+    /// <summary>When it was created, ISO 8601 in UTC.</summary>
+    public required string CreatedAt { get; init; }
+
+    /// <summary>When it last authenticated, ISO 8601 in UTC, or null when no Session of it is kept.</summary>
+    public required string? LastLoginAt { get; init; }
+
+    /// <summary>Its live Sessions, newest first, at most 50.</summary>
+    public required IReadOnlyList<UserSessionResponse> Sessions { get; init; }
+
+    /// <summary>Whether it has more live Sessions than are listed.</summary>
+    public required bool MoreSessions { get; init; }
+}
+
+/// <summary>
 /// A Tenant's Users (Story 5.1, FR-30): listed and searched by one field with <c>tenant.users.read</c>, any Tenant Role,
 /// read only, in the path Tenant's own scope. The request checks have decided the capability, and Management decides it
 /// again from the same grant.
@@ -53,6 +109,12 @@ internal static partial class UsersApi
 
     /// <summary>Users per page (Conventions).</summary>
     public const int PageSize = 50;
+
+    /// <summary>The route value naming one User: its <c>usr_</c> ID.</summary>
+    public const string UserRouteValue = "userId";
+
+    /// <summary>The most live Sessions a User detail lists (Story 5.2).</summary>
+    public const int SessionLimit = 50;
 
     public static async Task ListAsync(HttpContext context, AdminApiServices services)
     {
@@ -91,6 +153,53 @@ internal static partial class UsersApi
             Users = [.. read.Users.Select(Response)],
             NextCursor = read.NextAfter is { } next ? PublicId.Format(PublicIdType.User, next) : null,
         });
+    }
+
+    /// <summary>
+    /// One User with its live Sessions and last login (Story 5.2, FR-30), read only, in the path Tenant's own scope. A
+    /// malformed ID is the same 404 as an unknown one, or another Tenant's, and reads nothing.
+    /// </summary>
+    public static async Task GetAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        // A malformed ID names no User: the same 404 as an unknown one, after the capability, before the database.
+        if (!PublicId.TryParse(PublicIdType.User, context.GetRouteValue(UserRouteValue) as string, out var userId))
+        {
+            await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+            return;
+        }
+
+        UserDetailResult read;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            read = await services.Users.GetAsync(
+                scope.CreateCommandContext(), AdminRequestChecks.Principal(context), path.Grant, path.TenantId, userId, SessionLimit, cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        switch (read.Status)
+        {
+            case UserDetailStatus.Done:
+                await AdminResponses.JsonAsync(context, Detail(read.Detail!));
+                return;
+
+            case UserDetailStatus.NotFound:
+                await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+                return;
+
+            default:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+        }
     }
 
     /// <summary>
@@ -157,6 +266,26 @@ internal static partial class UsersApi
         Connection = user.Connection,
         Status = user.Status,
         CreatedAt = ApplicationsApi.Timestamp(user.CreatedAt),
+    };
+
+    private static UserDetailResponse Detail(ManagedUserDetail detail) => new()
+    {
+        Id = PublicId.Format(PublicIdType.User, detail.User.Id),
+        Email = detail.User.Email,
+        EmailVerified = detail.EmailVerified,
+        Connection = detail.User.Connection,
+        Status = detail.User.Status,
+        CreatedAt = ApplicationsApi.Timestamp(detail.User.CreatedAt),
+        LastLoginAt = detail.LastLoginAt is { } last ? ApplicationsApi.Timestamp(last) : null,
+        Sessions = [.. detail.Sessions.Select(s => new UserSessionResponse
+        {
+            StartedAt = ApplicationsApi.Timestamp(s.StartedAt),
+            AuthenticatedAt = ApplicationsApi.Timestamp(s.AuthenticatedAt),
+            Methods = s.Methods,
+            Connection = s.Connection,
+            ExpiresAt = ApplicationsApi.Timestamp(s.ExpiresAt),
+        })],
+        MoreSessions = detail.MoreSessions,
     };
 
     [GeneratedRegex(@"\A[^@\s\p{C}]+@[^@\s\p{C}]+\z")]

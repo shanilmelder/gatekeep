@@ -334,7 +334,8 @@ public class CapabilityRuleTests
                     .Order(StringComparer.Ordinal));
         }
 
-        // Story 5.1: the Users list is tenant.users.read, any Tenant Role and machine principals, with no fresh assertion.
+        // Stories 5.1 and 5.2: the Users list and a User's detail are tenant.users.read, any Tenant Role and machine principals,
+        // with no fresh assertion.
         // These are the only routes that declare it.
         foreach (var (route, capability, machine) in UserRoutes)
         {
@@ -358,6 +359,8 @@ public class CapabilityRuleTests
     [
         // Story 5.1: list and search a Tenant's Users.
         ("get /api/v1/tenants/{tenantId}/users", "tenant.users.read", true),
+        // Story 5.2: one User's profile, last login and live Sessions.
+        ("get /api/v1/tenants/{tenantId}/users/{userId}", "tenant.users.read", true),
     ];
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] ConnectionRoutes =

@@ -1073,6 +1073,35 @@ export interface Messages {
   usersNoResults: string;
   usersClearFilters: string;
   usersLoadMore: string;
+  /** Story 5.2: one User's detail page, its Details and Sessions & devices tabs. */
+  userBreadcrumb: string;
+  userVerified: string;
+  userUnverified: string;
+  userStats: string;
+  userLastLogin: string;
+  userSignedUp: string;
+  userTabsLabel: string;
+  userTabDetails: string;
+  userTabSessions: string;
+  userProfile: string;
+  userEmail: string;
+  userEmailVerified: string;
+  userYes: string;
+  userNo: string;
+  userStatus: string;
+  userConnection: string;
+  userId: string;
+  userIdWhat: string;
+  userSessionsCaption: string;
+  userSessionSignedIn: string;
+  userSessionStarted: string;
+  userSessionMethod: string;
+  userSessionConnection: string;
+  userSessionExpires: string;
+  userSessionMethodPassword: string;
+  userSessionsEmpty: string;
+  userSessionsMore: string;
+  userBackToUsers: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -1814,6 +1843,34 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   usersNoResults: 'No results',
   usersClearFilters: 'Clear filters',
   usersLoadMore: 'Load more',
+  userBreadcrumb: 'Breadcrumb',
+  userVerified: '✓ verified',
+  userUnverified: 'Unverified',
+  userStats: 'Activity',
+  userLastLogin: 'Last login',
+  userSignedUp: 'Signed up',
+  userTabsLabel: 'User',
+  userTabDetails: 'Details',
+  userTabSessions: 'Sessions & devices',
+  userProfile: 'Profile',
+  userEmail: 'Email',
+  userEmailVerified: 'Email verified',
+  userYes: 'Yes',
+  userNo: 'No',
+  userStatus: 'Status',
+  userConnection: 'Connection',
+  userId: 'User ID',
+  userIdWhat: 'user ID',
+  userSessionsCaption: 'Live sessions',
+  userSessionSignedIn: 'Signed in',
+  userSessionStarted: 'Started',
+  userSessionMethod: 'Method',
+  userSessionConnection: 'Connection',
+  userSessionExpires: 'Expires',
+  userSessionMethodPassword: 'Password',
+  userSessionsEmpty: 'No active sessions',
+  userSessionsMore: 'Showing the 50 most recent sessions.',
+  userBackToUsers: 'Back to Users',
 });
 
 /**

@@ -277,7 +277,10 @@ internal static class CanaryFlows
             TenantLogsAsync),
         new(
             "admin.tenant-users",
-            [new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users")],
+            [
+                new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users"),
+                new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}"),
+            ],
             TenantUsersAsync),
         new(
             "admin.deployment-logs",
@@ -1585,7 +1588,10 @@ internal static class CanaryFlows
     /// Story 5.1: a User signs up through Hosted Login with a canary password, then a Viewer's Session lists the Tenant's
     /// Users and searches them by every field. The password, the verification link, the Admin Session and every response
     /// are scanned: no response holds the password, its stored hash, the link or the User's internal UUID. Failing,
-    /// malformed searches and another Tenant's path (the audited 403) are sent first.
+    /// malformed searches and another Tenant's path (the audited 403) are sent first. Story 5.2: the link, opened in the
+    /// browser that signed up, verifies the User and signs it in, so it has a live Session; the Viewer then opens the
+    /// User's detail, which must hold none of the above, nor the Session cookie, its <c>ses_</c> ID, its row UUID or its
+    /// identifier hash in hex or base64. Failing, a malformed and an unknown User ID (404) and another Tenant's path (403).
     /// </summary>
     private static async Task TenantUsersAsync(CanaryFlowContext context, FlowRun run, bool failing)
     {
@@ -1613,6 +1619,10 @@ internal static class CanaryFlows
             var link = hosted.Jobs.LastLink();
             run.Plant("verification-link", link);
             run.Plant("verification-link-random", link[(link.IndexOf('.', StringComparison.Ordinal) + 1)..]);
+
+            // The link in the browser that signed up verifies the User and starts its Session (Story 4.7).
+            using var verified = await browser.OpenLinkAsync(link);
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
         }
 
         run.Capture("Hosted log", captured.Text);
@@ -1647,7 +1657,7 @@ internal static class CanaryFlows
             "?field=email&value=CANARY.USERS%40example.test",
             $"?field=user&value={publicId}",
             "?field=connection&value=database",
-            "?field=status&value=unverified",
+            "?field=status&value=active",
         })
         {
             using var read = await host.SendAsync(HttpMethod.Get, path + query, cookie);
@@ -1657,6 +1667,48 @@ internal static class CanaryFlows
             Assert.Contains(publicId, text, StringComparison.Ordinal);
             Assert.DoesNotContain(hash, text, StringComparison.Ordinal);
             Assert.DoesNotContain(userId.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Story 5.2: the signed-in User's detail.
+        var sessionId = await flow.Database.ScalarAsync<Guid>($"SELECT id FROM user_session WHERE tenant_id = '{flow.TenantA}' AND user_id = '{userId}'");
+        var idHash = await flow.Database.ScalarAsync<byte[]>($"SELECT id_hash FROM user_session WHERE tenant_id = '{flow.TenantA}' AND id = '{sessionId}'");
+        if (failing)
+        {
+            foreach (var id in new[] { "abc", PublicId.Format(PublicIdType.User, Guid.CreateVersion7()), PublicId.Format(PublicIdType.Session, sessionId) })
+            {
+                using var missing = await host.SendAsync(HttpMethod.Get, $"{path}/{id}", cookie);
+                run.Capture($"unknown user response {id}", await ResponseTextAsync(missing));
+                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            }
+
+            using var refused = await host.SendAsync(
+                HttpMethod.Get, $"/api/v1/tenants/{Tenancy.TenantRequests.Id(flow.Flow.B.TenantId)}/users/{publicId}", cookie);
+            run.Capture("cross-Tenant user response", await ResponseTextAsync(refused));
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        using (var detail = await host.SendAsync(HttpMethod.Get, $"{path}/{publicId}", cookie))
+        {
+            var text = await ResponseTextAsync(detail);
+            run.Capture("user detail response", text);
+            Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+            Assert.Contains(publicId, text, StringComparison.Ordinal);
+            // The live Session is listed, by its times and method only.
+            Assert.Contains("\"methods\":[\"pwd\"]", text, StringComparison.Ordinal);
+            foreach (var hidden in new[]
+            {
+                hash,
+                userId.ToString("D"),
+                sessionId.ToString("D"),
+                sessionId.ToString("N"),
+                PublicId.Format(PublicIdType.Session, sessionId),
+                Convert.ToHexString(idHash),
+                Convert.ToBase64String(idHash),
+                Convert.ToBase64String(idHash).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+            })
+            {
+                Assert.DoesNotContain(hidden, text, StringComparison.OrdinalIgnoreCase);
+            }
         }
 
         await host.StopAsync();

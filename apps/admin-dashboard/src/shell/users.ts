@@ -3,6 +3,8 @@
 // Design Delta removes them. The server validates every value again and answers anything malformed with 400
 // invalid_request.
 //
+// Story 5.2 adds the User detail's path, its Sessions' method labels and the last login's relative time.
+//
 // This module is plain TypeScript with type-only imports, so Node runs its tests directly (test/users.test.mjs).
 
 import type { UserResponse, UsersQuery } from '@gatekeep/api-client';
@@ -24,6 +26,57 @@ export interface UserSearch {
 /** The Users page of a Tenant. */
 export function usersPath(tenantId: string): string {
   return `/tenants/${encodeURIComponent(tenantId)}/users`;
+}
+
+/** One User's detail page (Story 5.2). */
+export function userPath(tenantId: string, userId: string): string {
+  return `${usersPath(tenantId)}/${encodeURIComponent(userId)}`;
+}
+
+const DETAIL_PATH = /^\/tenants\/[^/]+\/users\/([^/]+)$/;
+
+/**
+ * The User a detail path names, decoded once, or as written when its escapes don't decode, so the server answers it as
+ * the unknown User it is; null on any other path.
+ */
+export function userOfPath(path: string): string | null {
+  const match = DETAIL_PATH.exec(path);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return match[1]!;
+  }
+}
+
+/** The label key of a Session's authentication method (RFC 8176), or null for one shown as stored. */
+export function methodLabel(method: string): 'userSessionMethodPassword' | null {
+  return method === 'pwd' ? 'userSessionMethodPassword' : null;
+}
+
+const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 365 * 24 * 3600],
+  ['month', 30 * 24 * 3600],
+  ['week', 7 * 24 * 3600],
+  ['day', 24 * 3600],
+  ['hour', 3600],
+  ['minute', 60],
+  ['second', 1],
+];
+
+/**
+ * How long ago `iso` was from `now`, in the largest whole unit, such as "2 minutes ago", in `locale` (the browser's when
+ * left out). A time that isn't one is shown as written.
+ */
+export function ago(iso: string, now: number = Date.now(), locale?: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return iso;
+  const seconds = Math.round((then - now) / 1000);
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+  for (const [unit, size] of UNITS) {
+    if (Math.abs(seconds) >= size || unit === 'second') return format.format(Math.trunc(seconds / size), unit);
+  }
+  return iso;
 }
 
 /** Whether `value` is one of the fields. */

@@ -2,7 +2,8 @@
 title: "Story 5.2: View a User's profile and Sessions"
 type: 'feature'
 created: '2026-12-03'
-status: 'ready-for-dev'
+baseline_revision: '8449081098f15a8617b5a9bf2de5a7d05df2ffe7'
+status: 'in-review'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

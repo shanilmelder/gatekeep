@@ -347,6 +347,21 @@ internal static class AdminOpenApi
                 {
                     Bound(schema, "nextCursor", UserIdPattern, maxLength: null);
                 }
+                else if (type == typeof(UserDetailResponse))
+                {
+                    // Story 5.2: the list's bounds, and at most 50 live Sessions.
+                    Bound(schema, "id", UserIdPattern, maxLength: null);
+                    Enumerate(schema, "connection", ManagementContract.UserConnections);
+                    Enumerate(schema, "status", ManagementContract.UserStatuses);
+                    if (schema.Properties?.TryGetValue("sessions", out var sessions) == true && sessions is OpenApiSchema array)
+                    {
+                        array.MaxItems = UsersApi.SessionLimit;
+                    }
+                }
+                else if (type == typeof(UserSessionResponse))
+                {
+                    Enumerate(schema, "connection", ManagementContract.UserConnections);
+                }
                 else if (type == typeof(ApiProblem))
                 {
                     Enumerate(schema, "code", AdminResponses.ProblemCodes);
