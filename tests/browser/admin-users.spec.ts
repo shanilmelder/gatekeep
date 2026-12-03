@@ -179,9 +179,9 @@ test.describe('Users', () => {
     await expect(page.getByRole('checkbox')).toHaveCount(0);
     await expect(page.getByText(/lucene|organization/i)).toHaveCount(0);
     await expect(heading(page)).toHaveText('Users');
-    // No row opens anything yet (Story 5.2).
-    await expect(table(page).getByRole('link')).toHaveCount(0);
-    await expect(table(page).getByRole('button')).toHaveCount(0);
+    // Each row's email is its one control, which opens the User (Story 5.2, admin-user-detail.spec.ts).
+    await expect(table(page).getByRole('button')).toHaveCount(12);
+    await expect(table(page).getByRole('button').first()).toHaveText('user12@example.test');
 
     await expect(field(page)).toHaveValue('email');
     await expect(field(page).locator('option')).toHaveText(['Email', 'User ID', 'Connection', 'Status']);
@@ -359,8 +359,10 @@ test.describe('Users', () => {
     await openUsers(page);
     await expect(rows(page)).toHaveCount(12);
     await expect(page.getByTestId('tenant-view-only')).toHaveText(VIEW_ONLY);
-    // Search is the page's only button: nothing to create, block or delete.
-    await expect(page.getByTestId('users-page').getByRole('button')).toHaveText(['Search']);
+    // Search is the page's only action, beside each row's email that opens it: nothing to create, block or delete.
+    await expect(page.getByTestId('users-search').getByRole('button')).toHaveText(['Search']);
+    await expect(table(page).getByRole('button')).toHaveText(users(12).map((u) => u.email!));
+    await expect(page.getByRole('button', { name: /create|block|delete|revoke/i })).toHaveCount(0);
 
     api.state.tenantCapabilities = EDITOR;
     await page.reload();

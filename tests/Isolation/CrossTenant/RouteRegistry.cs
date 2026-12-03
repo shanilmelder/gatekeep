@@ -111,6 +111,7 @@ public static class RouteRegistry
         new("PUT", "/api/v1/tenants/{tenantId}/settings", CaseKind.TenantPath, Body: """{"termsUrl":"https://cross-tenant.example/terms","emailVerificationOff":false,"defaultAudience":null}"""),
         new("GET", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users", CaseKind.TenantPath),
+        new("GET", "/api/v1/tenants/{tenantId}/users/{userId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("GET", "/api/v1/tenants/{tenantId}/applications/{applicationId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["applicationId"] = "app_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("PUT", "/api/v1/tenants/{tenantId}/label", CaseKind.TenantPath, Body: """{"label":"staging"}"""),
         new("POST", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath, Body: """{"name":"Cross-Tenant","type":"spa"}"""),

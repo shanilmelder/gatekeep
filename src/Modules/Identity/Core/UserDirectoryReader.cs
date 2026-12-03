@@ -117,6 +117,17 @@ internal static class UserDirectoryReader
         return new UserDirectoryPage(page, page[^1].Id);
     }
 
+    /// <summary>
+    /// One User of the context Tenant by ID (Story 5.2), with the list's projection and Connection preference, or null when
+    /// the Tenant has none by that ID.
+    /// </summary>
+    public static async Task<UserDirectoryEntry?> GetAsync(
+        CommandContext context, Guid userId, Guid? preferredConnectionId, CancellationToken cancellationToken)
+    {
+        var page = await ListAsync(context, new UserDirectoryFilter(UserId: userId), preferredConnectionId, null, 1, cancellationToken);
+        return page.Users.Count == 0 ? null : page.Users[0];
+    }
+
     private static void Add(DbCommand command, string name, object value)
     {
         var parameter = command.CreateParameter();

@@ -45,6 +45,8 @@ import { signInAgain } from './signInAgain';
 import { NEW_TENANT_PATH, TENANTS_PATH } from './tenants';
 import { SigningKeysPage } from './SigningKeysPage';
 import { TenantSettingsPage } from './TenantSettingsPage';
+import { UserDetailPage } from './UserDetailPage';
+import { userOfPath } from './users';
 import { UsersPage } from './UsersPage';
 import { TenantsPage } from './TenantsPage';
 import { TenantSwitcher } from './TenantSwitcher';
@@ -173,10 +175,10 @@ interface Mismatch {
 
 /**
  * A Tenant path's page (Story 1.28): the Tenant's landing, its settings, its Logs (Story 7.4), its
- * Signing keys (Story 9.1), its Applications and one Application (Story 3.1), its APIs and one API (Story 3.6), or its
+ * Signing keys (Story 9.1), its Users (Story 5.1) and one User (Story 5.2), its Applications and one Application (Story 3.1), its APIs and one API (Story 3.6), or its
  * Email provider (Story 4.4), or its Database Connection (Story 4.6).
  */
-const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
+const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
 
 /** The Deployment Log page's scope. LogsPage keys its reads on the scope's plain values, so any equal scope would do. */
 const DEPLOYMENT_SCOPE = { kind: 'deployment' } as const;
@@ -535,6 +537,7 @@ function ShellFrame({ adminId }: { adminId: string }) {
     // One Application's page first (Story 3.1), so an Application ID such as "logs" names no other page.
     const applicationId = applicationOfPath(answered.path);
     const apiId = apiOfPath(answered.path);
+    const userId = userOfPath(answered.path);
     if (tenantId === null) page = <NotFoundPage />;
     else if (applicationId !== null)
       page = (
@@ -548,6 +551,13 @@ function ShellFrame({ adminId }: { adminId: string }) {
         />
       );
     else if (/^\/tenants\/[^/]+\/applications\//.test(answered.path)) page = <NotFoundPage />;
+    // One User (Story 5.2), before any page a User ID such as "logs" could also name: with tenant.users.read only.
+    else if (userId !== null)
+      page = capabilities.has('tenant.users.read') ? (
+        <UserDetailPage key={`${tenantId} ${userId}`} request={shellRequest} tenantId={tenantId} userId={userId} />
+      ) : (
+        <ForbiddenPage code="access_denied" traceId="" />
+      );
     // One API's page (Story 3.6), then the APIs list: any Tenant Role reads them.
     else if (apiId !== null) page = <ApiDetailPage key={`${tenantId} ${apiId}`} request={shellRequest} tenantId={tenantId} apiId={apiId} />;
     else if (answered.path.endsWith('/apis')) page = <ApisPage key={tenantId} request={shellRequest} tenantId={tenantId} />;

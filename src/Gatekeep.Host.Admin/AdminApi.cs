@@ -1018,6 +1018,29 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        app.MapGet("/api/v1/tenants/{tenantId}/users/{userId}", static (HttpContext context, AdminApiServices services) => UsersApi.GetAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersRead),
+                new PathParameter(UsersApi.UserRouteValue, "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters."))
+            .WithName("GetUser")
+            .WithTags(TenantTag)
+            .WithSummary("One of the path Tenant's Users, with its last login and live Sessions.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope, and the read isn't audited. The list's " +
+                "fields, whether its email is verified, its last login (the latest authentication time of any Session row still " +
+                "kept, ended ones included, else null) and up to 50 of its live Sessions, newest first, with moreSessions true when " +
+                "it has more. Each Session's start, authentication time, authentication methods as stored, Connection and expiry " +
+                "(the earlier of its idle and absolute expiry); never a Session identifier, credential, hash, token or internal " +
+                "reference. A userId that isn't a usr_ ID, names no User of this Tenant or names another Tenant's is the same 404 " +
+                "not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability " +
+                "refusal is.")
+            .Produces<UserDetailResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/api/v1/tenants/{tenantId}/applications/{applicationId}", static (HttpContext context, AdminApiServices services) => ApplicationsApi.GetAsync(context, services))
             .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
             .WithName("GetApplication")

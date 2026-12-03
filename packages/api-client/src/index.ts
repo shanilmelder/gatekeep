@@ -90,8 +90,10 @@ export {
   type TenantLogsResponse,
   type TenantListResponse,
   type TenantResponse,
+  type UserDetailResponse,
   type UserListResponse,
   type UserResponse,
+  type UserSessionResponse,
   type UsersQuery,
 } from './client';
 export type { components, paths } from './schema.generated';

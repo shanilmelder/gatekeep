@@ -816,6 +816,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenantId}/users/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the path Tenant's Users, with its last login and live Sessions.
+         * @description Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope, and the read isn't audited. The list's fields, whether its email is verified, its last login (the latest authentication time of any Session row still kept, ended ones included, else null) and up to 50 of its live Sessions, newest first, with moreSessions true when it has more. Each Session's start, authentication time, authentication methods as stored, Connection and expiry (the earlier of its idle and absolute expiry); never a Session identifier, credential, hash, token or internal reference. A userId that isn't a usr_ ID, names no User of this Tenant or names another Tenant's is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        get: operations["GetUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{tenantId}/applications/{applicationId}": {
         parameters: {
             query?: never;
@@ -1686,6 +1706,19 @@ export interface components {
             emailVerificationOffAvailable: boolean;
             defaultAudience: null | string;
         };
+        UserDetailResponse: {
+            id: string;
+            email: null | string;
+            emailVerified: boolean;
+            /** @enum {null|string} */
+            connection: "database" | null;
+            /** @enum {string} */
+            status: "unverified" | "active";
+            createdAt: string;
+            lastLoginAt: null | string;
+            sessions: components["schemas"]["UserSessionResponse"][];
+            moreSessions: boolean;
+        };
         UserListResponse: {
             users: components["schemas"]["UserResponse"][];
             nextCursor: null | string;
@@ -1698,6 +1731,14 @@ export interface components {
             /** @enum {string} */
             status: "unverified" | "active";
             createdAt: string;
+        };
+        UserSessionResponse: {
+            startedAt: string;
+            authenticatedAt: string;
+            methods: string[];
+            /** @enum {null|string} */
+            connection: "database" | null;
+            expiresAt: string;
         };
     };
     responses: never;
@@ -4460,6 +4501,63 @@ export interface operations {
             };
             /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDetailResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

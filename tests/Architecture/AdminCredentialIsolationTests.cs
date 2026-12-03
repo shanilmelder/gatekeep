@@ -8,8 +8,9 @@ namespace Gatekeep.Tests.Architecture;
 /// Story 1.23, FR-46: a Tenant User's credential can't authenticate an Admin, because no table or
 /// flow is shared. <c>gk_admin</c>, the role Admin sign-in runs as, holds no grant on any table
 /// Identity, Authentication or Sessions owns, but Story 3.5's revocation columns on <c>token</c> and
-/// <c>"authorization"</c> and Story 9.3's on <c>user_session</c>, and Story 5.1's credential-free read of <c>"user"</c> and
-/// <c>password_credential</c>, which hold no credential; and neither Admins nor the Fido2 adapter reaches
+/// <c>"authorization"</c> and Story 9.3's on <c>user_session</c>, Story 5.1's credential-free read of <c>"user"</c> and
+/// <c>password_credential</c>, and Story 5.2's read of <c>user_session</c>'s metadata (never its <c>id</c>, <c>id_hash</c> or
+/// <c>end_reason</c>), which hold no credential; and neither Admins nor the Fido2 adapter reaches
 /// those modules, directly or through another module, in the edge list the build enforces.
 /// </summary>
 public class AdminCredentialIsolationTests
@@ -38,7 +39,9 @@ public class AdminCredentialIsolationTests
             // Tenant the same way. Those are the only column grants gk_admin holds here: it reads the references the
             // revocation's WHERE names and sets a row's status or end, never a credential, subject or payload.
             // Story 5.1: the Users list reads a User's ID, email, verification and creation time, and which Connection its
-            // password was made under; never a hash, a credential's status or a terms field.
+            // password was made under; never a hash, a credential's status or a terms field. Story 5.2: the User detail reads
+            // a User's Sessions' user, methods, authentication time, Connection, expiries, start and end; never the row ID,
+            // the identifier's hash or the end reason.
             if (RevocationGrants.TryGetValue(name, out var grants) || UserSearchGrants.TryGetValue(name, out grants))
             {
                 Assert.Equal(grants, ColumnGrants(Get(table, "ColumnGrants"), "gk_admin"));
@@ -52,13 +55,17 @@ public class AdminCredentialIsolationTests
 
     /// <summary>
     /// gk_admin's column grants on each table the one revocation path writes as it (Stories 3.5 and 9.3), sorted:
-    /// the columns its statements read, and the ones they set.
+    /// the columns its statements read, and the ones they set. Story 5.2 widens <c>user_session</c>'s SELECT to the User
+    /// detail's Session metadata: still never <c>id</c>, <c>id_hash</c> or <c>end_reason</c>.
     /// </summary>
     private static readonly Dictionary<string, string[]> RevocationGrants = new(StringComparer.Ordinal)
     {
         ["authorization"] = ["SELECT application_id,id,status,tenant_id", "UPDATE concurrency_token,status"],
         ["token"] = ["SELECT application_id,authorization_id,status,tenant_id", "UPDATE concurrency_token,status"],
-        ["user_session"] = ["SELECT ended_at,tenant_id", "UPDATE end_reason,ended_at"],
+        ["user_session"] = [
+            "SELECT absolute_expires_at,amr,auth_time,connection_id,created_at,ended_at,idle_expires_at,tenant_id,user_id",
+            "UPDATE end_reason,ended_at",
+        ],
     };
 
     /// <summary>

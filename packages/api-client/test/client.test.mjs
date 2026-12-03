@@ -436,6 +436,21 @@ describe('api-client', () => {
     assert.equal(TENANT_HEADER in calls[1].init.headers, false);
   });
 
+  it("opens one of the Tenant's Users as a read, both IDs encoded", async () => {
+    const user = { id: 'usr_a', email: 'a@example.test', emailVerified: true, connection: 'database', status: 'active', createdAt: '2026-12-03T09:00:00.000Z', lastLoginAt: null, sessions: [], moreSessions: false };
+    const { calls, fetch } = fakeFetch(200, JSON.stringify(user));
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    const read = await client.getUser('ten_a/b', 'usr_c?d');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd');
+    assert.equal(calls[0].init.method, 'GET');
+    assert.equal(calls[0].init.body, undefined);
+    assert.equal(CSRF_HEADER in calls[0].init.headers, false);
+    assert.equal(TENANT_HEADER in calls[0].init.headers, false);
+    assert.deepEqual(read.data, user);
+  });
+
   it("opens one Tenant Log event as a read, both IDs encoded", async () => {
     const event = { id: 'evt_a', occurredAt: '2026-11-14T09:30:00.000Z', type: 'a.b.c', outcome: 'success', summary: 'S', actor: { kind: 'system', id: null }, target: null, raw: null };
     const { calls, fetch } = fakeFetch(200, JSON.stringify(event));

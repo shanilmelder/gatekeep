@@ -1,4 +1,5 @@
-// Story 5.1: the Users field search's URL-to-query mapping, on users.ts. Node runs the TypeScript source directly, its
+// Story 5.1: the Users field search's URL-to-query mapping, on users.ts. Story 5.2: the User detail's path, its
+// Sessions' method labels and the last login's relative time. Node runs the TypeScript source directly, its
 // types stripped. The browser tests (admin-users.spec.ts) drive the same module through the built dashboard; the
 // server's own checks are the Isolation tests'.
 
@@ -8,14 +9,18 @@ import {
   CLEARED,
   DEFAULT_FIELD,
   USER_FIELDS,
+  ago,
   canSearch,
   isField,
   isFiltered,
+  methodLabel,
   paramsOf,
   queryOf,
   searchOf,
   statusLabel,
   statusTone,
+  userOfPath,
+  userPath,
   usersPath,
 } from '../src/shell/users.ts';
 
@@ -84,5 +89,42 @@ describe('Users field search', () => {
   it("builds a Tenant's Users path with the ID encoded", () => {
     assert.equal(usersPath('ten_a'), '/tenants/ten_a/users');
     assert.equal(usersPath('ten_a/b'), '/tenants/ten_a%2Fb/users');
+  });
+});
+
+describe('User detail', () => {
+  it("builds one User's path with both IDs encoded, and reads it back", () => {
+    assert.equal(userPath('ten_a', 'usr_b'), '/tenants/ten_a/users/usr_b');
+    assert.equal(userPath('ten_a/b', 'usr_c/d'), '/tenants/ten_a%2Fb/users/usr_c%2Fd');
+    for (const id of ['usr_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'usr_c/d', 'a b?c', '%']) {
+      assert.equal(userOfPath(userPath('ten_a', id)), id);
+    }
+  });
+
+  it('names only a detail path, and keeps an undecodable ID as written', () => {
+    assert.equal(userOfPath('/tenants/ten_a/users'), null);
+    assert.equal(userOfPath('/tenants/ten_a/users/'), null);
+    assert.equal(userOfPath('/tenants/ten_a/users/a/b'), null);
+    assert.equal(userOfPath('/tenants/ten_a/applications/app_b'), null);
+    assert.equal(userOfPath('/tenants/ten_a/users/%E0%A4%A'), '%E0%A4%A');
+  });
+
+  it('labels a password sign-in Password and shows any other method as stored', () => {
+    assert.equal(methodLabel('pwd'), 'userSessionMethodPassword');
+    for (const method of ['otp', 'mfa', 'hwk', 'PWD', '']) assert.equal(methodLabel(method), null);
+  });
+
+  it('shows the last login in the largest whole unit ago', () => {
+    const now = Date.parse('2026-12-03T12:00:00.000Z');
+    assert.equal(ago('2026-12-03T11:58:00.000Z', now, 'en'), '2 minutes ago');
+    assert.equal(ago('2026-12-03T09:00:00.000Z', now, 'en'), '3 hours ago');
+    assert.equal(ago('2026-12-02T12:00:00.000Z', now, 'en'), 'yesterday');
+    assert.equal(ago('2026-12-03T12:00:00.000Z', now, 'en'), 'now');
+    assert.equal(ago('not a time', now, 'en'), 'not a time');
+    // A server clock slightly ahead of the browser's is now, never "in 3 minutes".
+    assert.equal(ago('2026-12-03T12:03:00.000Z', now, 'en'), 'now');
+    // 360 to 364 days are a year, not "12 months ago".
+    assert.equal(ago(new Date(now - 362 * 24 * 3600 * 1000).toISOString(), now, 'en'), 'last year');
+    assert.equal(ago(new Date(now - 200 * 24 * 3600 * 1000).toISOString(), now, 'en'), '6 months ago');
   });
 });

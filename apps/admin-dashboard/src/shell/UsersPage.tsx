@@ -16,13 +16,28 @@ import {
   type DataTableColumn,
 } from '@gatekeep/ui/admin';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { navigate } from '../navigation';
 import { api } from '../session';
 import { day, failureOf } from './ApplicationsPage';
 import { useCapabilities } from './capabilities';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UsersPage.module.css';
-import { CLEARED, USER_FIELDS, canSearch, isField, isFiltered, paramsOf, queryOf, searchOf, statusLabel, statusTone, type UserField, type UserSearch } from './users';
+import {
+  CLEARED,
+  USER_FIELDS,
+  canSearch,
+  isField,
+  isFiltered,
+  paramsOf,
+  queryOf,
+  searchOf,
+  statusLabel,
+  statusTone,
+  userPath,
+  type UserField,
+  type UserSearch,
+} from './users';
 
 type Messages = ReturnType<typeof useMessages>;
 
@@ -98,9 +113,9 @@ export interface UsersPageProps {
  * kept in the URL as `field` and `value`, so a reload, a shared link and Back repeat the search. Search with an
  * empty value is an inline error and sends nothing. Columns: User (the email), Connection, Status as a toned badge,
  * and Created. An unfiltered empty Tenant is "No users yet", with no action until Story 5.3; a search that matches
- * nothing is "No results" with Clear filters. Rows open nothing until Story 5.2. There is no Import, Export, bulk
- * bar, checkbox, Organization filter, query bar or total count. Viewers see the same page under the view-only
- * banner. The server decides every request.
+ * nothing is "No results" with Clear filters. A row's email, or a click anywhere on the row, opens the User (Story 5.2).
+ * There is no Import, Export, bulk bar, checkbox, Organization filter, query bar or total count. Viewers see the same
+ * page under the view-only banner. The server decides every request.
  */
 export function UsersPage({ request, tenantId }: UsersPageProps) {
   const messages = useMessages();
@@ -174,11 +189,14 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
     setValueError(false);
   }
 
+  const open = (user: UserResponse) => navigate(userPath(tenantId, user.id));
+
   const columns: DataTableColumn<UserResponse>[] = [
     {
       key: 'user',
       header: messages.usersColumnUser,
       rowHeader: true,
+      rowLink: true,
       cell: (row) => (
         <bdi className={styles.email} data-testid="user-email">
           {row.email ?? '—'}
@@ -228,6 +246,7 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
           columns={columns}
           rows={list.users}
           rowKey={(row) => row.id}
+          onRowActivate={open}
           // Every loaded row on one page: Load more reads the next 50.
           pageSize={Math.max(list.users.length, 1)}
           empty={

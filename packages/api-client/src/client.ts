@@ -58,6 +58,10 @@ export type ApplicationListResponse = components['schemas']['ApplicationListResp
 export type UserResponse = components['schemas']['UserResponse'];
 /** A page of the Tenant's Users (Story 5.1), newest first. */
 export type UserListResponse = components['schemas']['UserListResponse'];
+/** One User with its last login and live Sessions (Story 5.2): never a credential, Session identifier or internal ID. */
+export type UserDetailResponse = components['schemas']['UserDetailResponse'];
+/** One of a User's live Sessions (Story 5.2): its times, methods and Connection only. */
+export type UserSessionResponse = components['schemas']['UserSessionResponse'];
 /** A Users search (Story 5.1): one field and its value, both or neither, and the next page's cursor. */
 export type UsersQuery = NonNullable<operations['ListUsers']['parameters']['query']>;
 export type CreateApplicationRequest = components['schemas']['CreateApplicationRequest'];
@@ -479,6 +483,15 @@ export function createApiClient(options: ApiClientOptions = {}) {
         'get',
       );
     },
+    /**
+     * One of the Tenant's Users by its `usr_` ID (Story 5.2), with its last login and live Sessions; the ID goes into the
+     * path encoded. Any other is a 404 `not_found`.
+     */
+    getUser: (tenantId: string, userId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}` as '/api/v1/tenants/{tenantId}/users/{userId}',
+        'get',
+      ),
     /** One of the Tenant's Applications by its `app_` ID, which goes into the path encoded. Any other is a 404 `not_found`. */
     getApplication: (tenantId: string, applicationId: string) =>
       request(
