@@ -18,6 +18,14 @@ namespace Gatekeep.Modules.Operations.Core;
 /// Token Families and over, unanchored Sessions, then Authentication's transactions past their restart retention, then
 /// Identity's verification links an hour past their expiry (Story 4.7), all against one clock read once. A run that deleted anything writes one <see cref="SessionsEvents.ExpiredStatePurged"/>
 /// with actor System; one that deleted nothing writes nothing. A failure rolls the whole run back for a retry.
+/// <para>
+/// Story 5.5: the sweep also makes sure every deleted User is purged. For each active Tenant that still has a User whose
+/// <c>deleted_at</c> is set, it starts the Tenant's <c>identity.user.purge</c> Operation, in its own Deployment scope, when
+/// none is active, and retries the active one when it failed; a pending or running one is left, as it reads the marked set
+/// itself. So a deletion whose purge didn't start, one the running purge had already read past, or one whose purge failed
+/// <c>purge_conflict</c>, is purged within the hour without waiting for another deletion. It reads only whether such a User
+/// exists; the Operation deletes.
+/// </para>
 /// </summary>
 internal static class ExpiredStatePurgeJobs
 {
@@ -55,18 +63,28 @@ internal static class ExpiredStatePurgeJobs
             }
         }
 
+        var operations = new OperationService(ProductionOperations.Registry);
         foreach (var tenantId in tenants)
         {
-            await using var scope = await TenantScope.BeginAsync(run.Services.Source, tenantId, cancellationToken);
-            var context = scope.CreateCommandContext();
-
-            if (await HasActiveJobAsync(context, tenantId, cancellationToken))
+            bool deletedUsers;
+            await using (var scope = await TenantScope.BeginAsync(run.Services.Source, tenantId, cancellationToken))
             {
-                continue;
+                var context = scope.CreateCommandContext();
+                deletedUsers = await IdentityContract.HasDeletedUsersAsync(context, cancellationToken);
+
+                if (!await HasActiveJobAsync(context, tenantId, cancellationToken))
+                {
+                    await Enqueuer.EnqueueAsync(context, PurgeType, payload: null, runAfter: null, cancellationToken);
+                }
+
+                await scope.CommitAsync(cancellationToken);
             }
 
-            await Enqueuer.EnqueueAsync(context, PurgeType, payload: null, runAfter: null, cancellationToken);
-            await scope.CommitAsync(cancellationToken);
+            // Story 5.5: in the sweep's own Deployment scope, kept with its run.
+            if (deletedUsers)
+            {
+                await UserPurge.EnsureAsync(operations, run.Context, tenantId, cancellationToken);
+            }
         }
     }
 

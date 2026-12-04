@@ -230,6 +230,8 @@ internal sealed class SignUpService(
                 cancellationToken);
         }
 
+        // Story 5.5: an address a deleted User still holds names no User at all (Registration.Taken), so neither a job nor this
+        // transaction's signup_user_id names one its purge is to remove; the person is answered as for any other address.
         var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
         var stepVersion = await StepAsync(
             context,

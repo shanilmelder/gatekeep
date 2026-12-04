@@ -869,6 +869,58 @@ test.describe('User detail', () => {
     expect(api.deletes).toHaveLength(2);
   });
 
+  test('Delete user, like Block user, is in the destructive tone, the bad colour', async ({ page }) => {
+    await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await page.getByTestId('user-actions').getByRole('button', { name: 'Actions' }).click();
+    const bad = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--gk-color-bad)';
+      document.body.append(probe);
+      const colour = getComputedStyle(probe).color;
+      probe.remove();
+      return colour;
+    });
+    const colourOf = (name: string) => page.getByRole('menuitem', { name }).evaluate((item) => getComputedStyle(item).color);
+
+    expect(await colourOf('Delete user')).toBe(bad);
+    expect(await colourOf('Block user')).toBe(bad);
+  });
+
+  test("a 401 the renewal answered keeps Delete user's modal open and says nothing was changed, never resending", async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Delete user');
+    const modal = page.getByTestId('delete-user');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+
+    api.state.expired = true;
+    await modal.getByRole('button', { name: 'Delete user' }).click();
+    await expect.poll(() => api.completes()).toBe(1);
+    await expect(page.getByTestId('delete-user-failed')).toHaveText(SIGNED_IN_AGAIN);
+    await expect(modal).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}$`));
+    expect(api.deletes).toEqual([]);
+  });
+
+  test('a 409 tenant_mismatch on Delete user closes the modal with no failure banner and no toast, and the page stays', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    api.state.deleteAnswer = (route) => problem(route, 409, 'tenant_mismatch');
+
+    await pickAction(page, 'Delete user');
+    const modal = page.getByTestId('delete-user');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+    await modal.getByRole('button', { name: 'Delete user' }).click();
+
+    await expect.poll(() => api.deletes.length).toBe(1);
+    await expect(modal).toBeHidden();
+    await expect(page.getByTestId('delete-user-failed')).toHaveCount(0);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}$`));
+  });
+
   test('without tenant.users.read the page is forbidden and reads nothing', async ({ page }) => {
     const api = await answerApi(page, { tenantCapabilities: ['tenant.configuration.read'] });
     await page.goto(`${USERS}/${MAYA}`);

@@ -1228,8 +1228,9 @@ internal static class AdminApi
                 "that Operation, and Location naming it under /api/v1/tenants/{tenantId}/operations. When one is already " +
                 "running for the Tenant, it is that one; when one has failed, it is retried, rerunning only its failed steps. " +
                 "The deletion commits first and the purge's start after it; a failure before the deletion commits is 503 " +
-                "unavailable with nothing written, and one after it keeps the deletion, which the next deletion's Operation " +
-                "purges. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or one already deleted " +
+                "unavailable with nothing written, and a 503 after it, or a purge that couldn't start, keeps the deletion, " +
+                "which an hourly sweep's Operation purges; the sweep also retries a failed one. Until the purge removes it, " +
+                "a deleted User's address stays taken for Create user and sign-up. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or one already deleted " +
                 "is the same 404 not_found, with nothing written. A malformed, unknown or role-less Tenant, and a Viewer, is 403 " +
                 "access_denied, audited as every Tenant capability refusal is.")
             .Produces<OperationResponse>(StatusCodes.Status202Accepted)

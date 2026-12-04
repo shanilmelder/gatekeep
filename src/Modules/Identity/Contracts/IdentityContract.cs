@@ -53,18 +53,26 @@ public static class IdentityContract
         IdentityService.IsBlockedOrDeletedAsync(context, userId, cancellationToken);
 
     /// <summary>
-    /// The context Tenant's deleted Users' IDs (Story 5.5), whose rows the <c>identity.user.purge</c> Operation removes:
-    /// Sessions' and Authentication's purges take them, so neither reads Identity's tables. It only reads.
+    /// At most <paramref name="limit"/> of the context Tenant's deleted Users (Story 5.5), by ID order, with each one's email,
+    /// skipping <paramref name="skip"/>: the ones whose rows the <c>identity.user.purge</c> Operation removes next. Sessions'
+    /// and Authentication's purges take them, so neither reads Identity's tables. It only reads.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
-    public static Task<IReadOnlyList<Guid>> DeletedUserIdsAsync(CommandContext context, CancellationToken cancellationToken) =>
-        IdentityUserPurge.DeletedAsync(context, cancellationToken);
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> isn't positive.</exception>
+    public static Task<IReadOnlyList<DeletedUser>> DeletedUsersAsync(
+        CommandContext context, IReadOnlyCollection<Guid> skip, int limit, CancellationToken cancellationToken) =>
+        IdentityUserPurge.DeletedAsync(context, skip, limit, cancellationToken);
+
+    /// <summary>Whether the context Tenant has any deleted User its purge hasn't removed yet (Story 5.5). It only reads.</summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static async Task<bool> HasDeletedUsersAsync(CommandContext context, CancellationToken cancellationToken) =>
+        (await IdentityUserPurge.DeletedAsync(context, [], 1, cancellationToken)).Count > 0;
 
     /// <summary>
     /// Identity's purge of deleted Users (Story 5.5, AD-30): deletes the context Tenant's <c>one_time_token</c>,
     /// <c>password_credential</c> and <c>password_history</c> rows of <paramref name="userIds"/>, then those <c>"user"</c>
-    /// rows, and of those only the ones whose <c>deleted_at</c> is set: a live User is never deleted. Pass the list
-    /// <see cref="DeletedUserIdsAsync"/> read, after Sessions' and Authentication's purges of the same list: their rows
+    /// rows, and of those only the ones whose <c>deleted_at</c> is set: a live User is never deleted, nor any row of it. Pass
+    /// the Users <see cref="DeletedUsersAsync"/> read, after Sessions' and Authentication's purges of the same ones: their rows
     /// reference Users. An empty list deletes nothing. A second run deletes nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>

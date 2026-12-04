@@ -13,6 +13,7 @@ using Gatekeep.Tests.Isolation.Identity;
 using Gatekeep.Tests.Isolation.Jobs;
 using Gatekeep.Tests.Isolation.Protocol;
 using Npgsql;
+using SignInSteps = Gatekeep.Modules.Authentication.Contracts.SignInSteps;
 using Xunit;
 using static Gatekeep.Tests.Isolation.Tenancy.TenantRequests;
 
@@ -39,7 +40,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     private const string Purge = "identity.user.purge";
 
     /// <summary>The User's rows as <see cref="CountsAsync"/> counts them, once <see cref="SeedEverythingAsync"/> has run.</summary>
-    private const string Everything = "2/1/1/1/1/1/1/1";
+    private const string Everything = "2/1/1/3/1/1/1/1";
 
     private const string Nothing = "0/0/0/0/0/0/0/0";
 
@@ -338,6 +339,233 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
         Assert.Equal(Nothing, await CountsAsync(host, tenant, second));
     }
 
+    /// <summary>
+    /// One bad User doesn't hold up the rest: with one deleted User still referenced and one clean, the clean one is purged
+    /// whole, the referenced one keeps every row (its own savepoint undone), and the step fails <c>purge_conflict</c>. Once
+    /// the reference is gone, the hourly sweep retries that same Operation, which purges the rest.
+    /// </summary>
+    [Fact]
+    public async Task A_conflict_keeps_only_that_Users_rows_and_the_sweep_retries_the_rest()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var application = await InsertApplicationAsync(host, tenant);
+        var stuck = await InsertUserAsync(host, tenant, "stuck@x.test");
+        var clean = await InsertUserAsync(host, tenant, "clean@x.test");
+        await SeedEverythingAsync(host, tenant, stuck, application);
+        await SeedEverythingAsync(host, tenant, clean, application);
+        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, "editor");
+        await PostgresFixture.ExecuteAsync(host.Superuser, $"""
+            CREATE TABLE purge_conflict_ref (tenant_id uuid NOT NULL, user_id uuid NOT NULL,
+              FOREIGN KEY (tenant_id, user_id) REFERENCES "user" (tenant_id, id) ON DELETE RESTRICT);
+            INSERT INTO purge_conflict_ref VALUES ('{tenant}', '{stuck}');
+            """);
+
+        string operation = string.Empty;
+        foreach (var user in new[] { stuck, clean })
+        {
+            using var response = await DeleteAsync(host, cookie, csrf, tenant, Public(user));
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            operation = await OperationIdAsync(response);
+        }
+
+        await DrainAsync(host);
+
+        Assert.Equal("failed:purge_conflict", await StepsAsync(host, withCodes: true));
+        Assert.Equal(Everything, await CountsAsync(host, tenant, stuck));
+        Assert.Equal(Nothing, await CountsAsync(host, tenant, clean));
+
+        // While the reference stays, the sweep's retry fails the same way and purges nothing more.
+        await SweepAsync(host);
+        Assert.Equal("failed:purge_conflict", await StepsAsync(host, withCodes: true));
+        Assert.Equal(Everything, await CountsAsync(host, tenant, stuck));
+
+        await PostgresFixture.ExecuteAsync(host.Superuser, "DROP TABLE purge_conflict_ref");
+        await SweepAsync(host);
+
+        Assert.Equal(1L, await host.ScalarAsync<long>($"SELECT count(*) FROM operation WHERE type = '{Purge}'"));
+        Assert.Equal(operation, PublicId.Format(PublicIdType.Operation, await host.ScalarAsync<Guid>($"SELECT id FROM operation WHERE type = '{Purge}'")));
+        Assert.Equal("succeeded", await host.ScalarAsync<string>($"SELECT status FROM operation WHERE type = '{Purge}'"));
+        Assert.Equal(Nothing, await CountsAsync(host, tenant, stuck));
+    }
+
+    /// <summary>
+    /// A User the purge never saw is still purged: one marked deleted after the Tenant's purge Operation last read the marked
+    /// set (here once that Operation has succeeded, as a deletion that found it running past its last read leaves it) gets
+    /// no purge of its own, so the hourly sweep starts one, which removes it.
+    /// </summary>
+    [Fact]
+    public async Task A_User_the_purge_already_read_past_is_purged_by_the_sweep()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var application = await InsertApplicationAsync(host, tenant);
+        var first = await InsertUserAsync(host, tenant, "early@x.test");
+        var late = await InsertUserAsync(host, tenant, "late@x.test");
+        await SeedEverythingAsync(host, tenant, first, application);
+        await SeedEverythingAsync(host, tenant, late, application);
+        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, "editor");
+
+        using (var response = await DeleteAsync(host, cookie, csrf, tenant, Public(first)))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        }
+
+        await DrainAsync(host);
+        Assert.Equal(Nothing, await CountsAsync(host, tenant, first));
+
+        await PostgresFixture.ExecuteAsync(host.Superuser, $"UPDATE \"user\" SET deleted_at = now() WHERE id = '{late}'");
+        Assert.Equal(Everything, await CountsAsync(host, tenant, late));
+
+        await SweepAsync(host);
+
+        Assert.Equal(2L, await host.ScalarAsync<long>($"SELECT count(*) FROM operation WHERE type = '{Purge}' AND status = 'succeeded'"));
+        Assert.Equal(Nothing, await CountsAsync(host, tenant, late));
+
+        // With no deleted User left, the sweep starts nothing.
+        await SweepAsync(host);
+        Assert.Equal(2L, await host.ScalarAsync<long>($"SELECT count(*) FROM operation WHERE type = '{Purge}'"));
+    }
+
+    /// <summary>
+    /// The deletion commits first. When the purge then doesn't start, the answer is 503 and the User stays deleted, hidden
+    /// and revoked, with its event, and the hourly sweep purges it. Two ways: every start finds the Tenant's purge already
+    /// active yet no active one can be read (<c>PurgeNotStarted</c>), or the Deployment scope's own commit is refused after
+    /// the Tenant scope's.
+    /// </summary>
+    [Theory]
+    [InlineData("not-started")]
+    [InlineData("deployment-commit")]
+    public async Task A_purge_that_didnt_start_is_503_keeps_the_deletion_and_the_sweep_purges_it(string failure)
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var application = await InsertApplicationAsync(host, tenant);
+        var user = await InsertUserAsync(host, tenant, "half@x.test");
+        await SeedEverythingAsync(host, tenant, user, application);
+        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, "editor");
+        await PostgresFixture.ExecuteAsync(host.Superuser, failure == "not-started"
+            ? """
+              CREATE FUNCTION test_purge_wont_start() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN
+                RAISE EXCEPTION 'an active one appeared' USING ERRCODE = 'unique_violation', CONSTRAINT = 'operation_one_active';
+              END
+              $$;
+              CREATE TRIGGER test_purge_wont_start BEFORE INSERT ON operation FOR EACH ROW EXECUTE FUNCTION test_purge_wont_start();
+              """
+            : """
+              CREATE FUNCTION test_purge_wont_start() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN
+                RAISE EXCEPTION 'the database went away at the end';
+              END
+              $$;
+              CREATE CONSTRAINT TRIGGER test_purge_wont_start AFTER INSERT ON operation
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_purge_wont_start();
+              """);
+
+        using (var response = await DeleteAsync(host, cookie, csrf, tenant, Public(user)))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        }
+
+        Assert.Equal(1L, await host.ScalarAsync<long>($"SELECT count(*) FROM \"user\" WHERE id = '{user}' AND deleted_at IS NOT NULL"));
+        Assert.Equal(1L, await TenantEventsAsync(host, tenant, Deleted));
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM user_session WHERE user_id = '{user}' AND ended_at IS NULL"));
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM operation WHERE type = '{Purge}'"));
+        using (var detail = await host.SendAsync(HttpMethod.Get, UserPath(tenant, Public(user)), cookie))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, detail.StatusCode);
+        }
+
+        await PostgresFixture.ExecuteAsync(
+            host.Superuser, "DROP TRIGGER test_purge_wont_start ON operation; DROP FUNCTION test_purge_wont_start()");
+        await SweepAsync(host);
+
+        Assert.Equal("succeeded", await host.ScalarAsync<string>($"SELECT status FROM operation WHERE type = '{Purge}'"));
+        Assert.Equal(Nothing, await CountsAsync(host, tenant, user));
+    }
+
+    /// <summary>
+    /// A Token Family found only by its subject, anchored to another User's Session, is purged with its token, and that
+    /// other, live User's Session and own family stay. Identity's purge given a live User's ID deletes nothing of it.
+    /// </summary>
+    [Fact]
+    public async Task A_family_found_only_by_its_subject_is_purged_and_a_live_Users_rows_never_are()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var application = await InsertApplicationAsync(host, tenant);
+        var deleted = await InsertUserAsync(host, tenant, "subject@x.test");
+        var live = await InsertUserAsync(host, tenant, "live@x.test");
+        await SeedEverythingAsync(host, tenant, live, application);
+        var anchor = await InsertSessionAsync(host, tenant, live, application);
+        var family = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            host.Superuser,
+            $"""
+            INSERT INTO "authorization" (tenant_id, id, application_id, user_session_id, subject, status, type, concurrency_token)
+            VALUES ('{tenant}', '{family}', '{application}', '{anchor.Id}', '{Public(deleted)}', 'valid', 'ad-hoc', gen_random_uuid());
+            INSERT INTO token (tenant_id, id, application_id, authorization_id, type, status, concurrency_token)
+            VALUES ('{tenant}', gen_random_uuid(), '{application}', '{family}', 'refresh_token', 'valid', gen_random_uuid());
+            """);
+        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, "editor");
+
+        using (var response = await DeleteAsync(host, cookie, csrf, tenant, Public(deleted)))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        }
+
+        await DrainAsync(host);
+
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM \"authorization\" WHERE id = '{family}'"));
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM token WHERE authorization_id = '{family}'"));
+        await AssertLiveAsync(host, tenant, anchor);
+        Assert.Equal(Nothing, await CountsAsync(host, tenant, deleted));
+
+        // Identity's purge never trusts a list: a live User's ID deletes nothing of it.
+        var liveRows = await RowsAsync(host, tenant, live);
+        await using (var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Worker, host.Database)))
+        await using (var scope = await TenantScope.BeginAsync(source, tenant, Cancellation))
+        {
+            await (Task)IdentityContractType.GetMethod("PurgeDeletedUsersAsync")!.Invoke(null, [scope.CreateCommandContext(), new[] { live }, Cancellation])!;
+            await scope.CommitAsync(Cancellation);
+        }
+
+        Assert.Equal(liveRows, await RowsAsync(host, tenant, live));
+        Assert.Equal(1L, await host.ScalarAsync<long>($"SELECT count(*) FROM \"user\" WHERE id = '{live}'"));
+    }
+
+    /// <summary>
+    /// The documented behaviour: a deleted User's address stays taken until its purge removes it, so Create user with it, in
+    /// any case, is the existing 409 <c>user_email_taken</c>; once the purge has run, the same Create user succeeds.
+    /// </summary>
+    [Fact]
+    public async Task Create_user_with_a_deleted_unpurged_Users_email_is_409_until_the_purge_runs()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var user = await InsertUserAsync(host, tenant, "reused@x.test");
+        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, "editor");
+
+        using (var response = await DeleteAsync(host, cookie, csrf, tenant, Public(user)))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        }
+
+        using (var taken = await CreateAsync(host, cookie, csrf, tenant, "REUSED@x.test"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
+            Assert.Equal("user_email_taken", await CodeAsync(taken));
+        }
+
+        Assert.Equal(1L, await host.ScalarAsync<long>($"SELECT count(*) FROM \"user\" WHERE tenant_id = '{tenant}' AND lower(email) = 'reused@x.test'"));
+
+        await DrainAsync(host);
+
+        using var created = await CreateAsync(host, cookie, csrf, tenant, "reused@x.test");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+    }
+
     /// <summary>Management decides again (AD-5): a machine of another Tenant and an Admin with no grant are refused; one of the path Tenant deletes.</summary>
     [Fact]
     public async Task Management_refuses_a_principal_without_the_capability()
@@ -380,12 +608,13 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
 
     /// <summary>
     /// A row of the User in each of the purge's 8 tables: a Session with a Token Family holding a refresh token, an access
-    /// token with no family found only by its <c>usr_</c> subject, a sign-up transaction naming it, and a password, its
-    /// history and a link.
+    /// token with no family found only by its <c>usr_</c> subject, three sign-in transactions (one whose sign-up made it, one
+    /// that authenticated its Session, and one whose identifier is its email in upper case), and a password, its history and
+    /// a link. Each transaction carries the User's ID in its parameters, so it can be counted once the User is gone.
     /// </summary>
     private static async Task SeedEverythingAsync(AdminHost host, Guid tenant, Guid user, Guid application)
     {
-        await InsertSessionAsync(host, tenant, user, application);
+        var session = await InsertSessionAsync(host, tenant, user, application);
         var credential = Guid.CreateVersion7();
         await PostgresFixture.ExecuteAsync(
             host.Superuser,
@@ -393,8 +622,15 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
             INSERT INTO token (tenant_id, id, application_id, authorization_id, subject, type, status, concurrency_token)
             VALUES ('{tenant}', gen_random_uuid(), '{application}', NULL, '{Public(user)}', 'access_token', 'valid', gen_random_uuid());
             INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, signup_user_id)
-            VALUES ('{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object(), now(),
-                    now() + interval '10 minutes', '{user}');
+            VALUES ('{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object('seed', '{user}'),
+                    now(), now() + interval '10 minutes', '{user}');
+            INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, authenticated_session_id)
+            VALUES ('{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object('seed', '{user}'),
+                    now(), now() + interval '10 minutes', '{session.Id}');
+            INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, identifier)
+            SELECT '{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object('seed', '{user}'),
+                   now(), now() + interval '10 minutes', upper(email)
+            FROM "user" WHERE tenant_id = '{tenant}' AND id = '{user}';
             INSERT INTO connection (tenant_id, id, kind)
             SELECT '{tenant}', gen_random_uuid(), 'database'
             WHERE NOT EXISTS (SELECT 1 FROM connection WHERE tenant_id = '{tenant}' AND kind = 'database');
@@ -408,8 +644,8 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     }
 
     /// <summary>
-    /// The User's tokens (by family or subject), families, Sessions, sign-up transactions, links, passwords, password
-    /// history and its own row, counted, as <c>t/a/s/x/o/p/h/u</c>.
+    /// The User's tokens (by family or subject), families, Sessions, sign-in transactions (by their seed mark), links,
+    /// passwords, password history and its own row, counted, as <c>t/a/s/x/o/p/h/u</c>.
     /// </summary>
     private static Task<string> CountsAsync(AdminHost host, Guid tenant, Guid user) =>
         host.ScalarAsync<string>($"""
@@ -420,7 +656,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT count(*) FROM "authorization" a JOIN user_session s ON s.tenant_id = a.tenant_id AND s.id = a.user_session_id
                  WHERE s.tenant_id = '{tenant}' AND s.user_id = '{user}'),
               (SELECT count(*) FROM user_session WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
-              (SELECT count(*) FROM signin_transaction WHERE tenant_id = '{tenant}' AND signup_user_id = '{user}'),
+              (SELECT count(*) FROM signin_transaction WHERE tenant_id = '{tenant}' AND parameters ->> 'seed' = '{user}'),
               (SELECT count(*) FROM one_time_token WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM password_credential WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM password_history WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
@@ -436,12 +672,33 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT string_agg(to_jsonb(a)::text, ',' ORDER BY a.id) FROM "authorization" a JOIN user_session s ON s.id = a.user_session_id
                  WHERE a.tenant_id = '{tenant}' AND s.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(s)::text, ',' ORDER BY s.id) FROM user_session s WHERE s.tenant_id = '{tenant}' AND s.user_id = '{user}'),
-              (SELECT string_agg(to_jsonb(x)::text, ',' ORDER BY x.id) FROM signin_transaction x WHERE x.tenant_id = '{tenant}' AND x.signup_user_id = '{user}'),
+              (SELECT string_agg(to_jsonb(x)::text, ',' ORDER BY x.id) FROM signin_transaction x WHERE x.tenant_id = '{tenant}' AND x.parameters ->> 'seed' = '{user}'),
               (SELECT string_agg(to_jsonb(o)::text, ',' ORDER BY o.id) FROM one_time_token o WHERE o.tenant_id = '{tenant}' AND o.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(p)::text, ',' ORDER BY p.id) FROM password_credential p WHERE p.tenant_id = '{tenant}' AND p.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(h)::text, ',' ORDER BY h.id) FROM password_history h WHERE h.tenant_id = '{tenant}' AND h.user_id = '{user}'),
               (SELECT to_jsonb(u)::text FROM "user" u WHERE u.tenant_id = '{tenant}' AND u.id = '{user}'))
             """);
+
+    /// <summary>Identity's contract, by reflection: this project reaches Identity only through other modules.</summary>
+    private static Type IdentityContractType =>
+        Type.GetType("Gatekeep.Modules.Identity.Contracts.IdentityContract, Gatekeep.Modules.Identity", throwOnError: true)!;
+
+    /// <summary>The hourly expired-state sweep, enqueued as Host.Worker's schedule does, then every job it leads to.</summary>
+    private async Task SweepAsync(AdminHost host)
+    {
+        await using (var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Worker, host.Database)))
+        await using (var scope = await DeploymentScope.BeginAsync(source, Cancellation))
+        {
+            await OperationsContract.CreateEnqueuer(OperationsContract.ProductionRegistry, custody: null)
+                .EnqueueAsync(scope.CreateCommandContext(), OperationsContract.SweepExpiredState, operationId: null, runAfter: null, Cancellation);
+            await scope.CommitAsync(Cancellation);
+        }
+
+        await DrainAsync(host);
+    }
+
+    private static Task<HttpResponseMessage> CreateAsync(AdminHost host, string cookie, string csrf, Guid tenant, string email) =>
+        host.SendAsync(HttpMethod.Post, UsersPath(tenant), cookie, csrf, AdminHost.Origin, $$"""{"email":"{{email}}"}""", [(Header, Id(tenant))]);
 
     /// <summary>Runs every due job on the host's database, as Host.Worker would, until none is left.</summary>
     private async Task DrainAsync(AdminHost host)
@@ -545,7 +802,10 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
 /// <summary>
 /// Story 5.5's Hosted Login and refresh rows (FR-31, FR-48), through the real Hosted Login surface, PostgreSQL as
 /// <c>gk_hosted</c> and OpenBao: a deleted but not yet purged User's correct password is the same Incorrect as an unknown
-/// email's, with no Session or code; and a refresh token issued before the deletion is <c>invalid_grant</c>.
+/// email's, with no Session or code; a refresh token issued before the deletion is <c>invalid_grant</c>; a sign-up deleted
+/// while it waited at Email verification required gets no Session from Continue or its link, and never the blocked step;
+/// a new sign-up with the address writes nothing naming the User and sends nothing; and the User's verification and reset
+/// links are expired (its setup link is <c>AccountSetupTests</c>').
 /// </summary>
 [Collection(OpenBaoCollection.Name)]
 public sealed class UserDeleteSignInTests(PostgresFixture postgres, OpenBaoFixture bao)
@@ -583,6 +843,142 @@ public sealed class UserDeleteSignInTests(PostgresFixture postgres, OpenBaoFixtu
         Assert.Equal(0L, await flow.RowsAsync("authorization"));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "completed_at IS NOT NULL"));
         Assert.Equal(0L, await flow.RowsAsync("audit_event", $"type_code = 'authentication.signin.succeeded' AND target_id = '{user}'"));
+    }
+
+    /// <summary>T1: Continue after the User of a waiting sign-up is deleted, even verified meanwhile in another browser, starts no Session and isn't the blocked step.</summary>
+    [Fact]
+    public async Task Continue_after_a_deletion_starts_no_Session_and_isnt_the_blocked_step()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync(signUpLimits: SignUpFlow.Generous);
+        var (browser, verify) = await flow.SignUpAsync(host, HostA, Known);
+        using (verify)
+        {
+            Assert.Equal(StepNames.VerifyEmail, SignUpFlow.Name(verify));
+            var link = host.Jobs.LastLink();
+            var user = await flow.UserAsync(Known);
+
+            var other = new SignUpBrowser(new HostedBrowser(host, HostA), Pkce.New());
+            using (var verified = await other.OpenLinkAsync(link))
+            {
+                Assert.Equal(StepNames.EmailVerified, SignUpFlow.Name(verified));
+            }
+
+            await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE id = '{user}'");
+
+            using (var continued = await browser.ContinueAsync(verify))
+            {
+                Assert.NotEqual(StepNames.Blocked, SignUpFlow.Name(continued));
+                Assert.NotEqual(StepNames.Redirect, SignUpFlow.Name(continued));
+            }
+
+            Assert.Equal(0L, await flow.RowsAsync("user_session"));
+            Assert.Equal(0L, await flow.RowsAsync("authorization"));
+            Assert.Equal(0L, await flow.RowsAsync("signin_transaction", $"'{SignInSteps.Authenticated}' = ANY(completed_steps)"));
+        }
+    }
+
+    /// <summary>T1: the verification link of a sign-up whose User was deleted meanwhile, opened in the browser that signed up, is expired: no Session, never the blocked step.</summary>
+    [Fact]
+    public async Task The_verification_link_after_a_deletion_starts_no_Session_and_isnt_the_blocked_step()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync(signUpLimits: SignUpFlow.Generous);
+        var (browser, verify) = await flow.SignUpAsync(host, HostA, Known);
+        using (verify)
+        {
+            Assert.Equal(StepNames.VerifyEmail, SignUpFlow.Name(verify));
+            var link = host.Jobs.LastLink();
+            var user = await flow.UserAsync(Known);
+            await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE id = '{user}'");
+
+            using (var opened = await browser.OpenLinkAsync(link))
+            {
+                Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(opened));
+            }
+
+            Assert.Equal(0L, await flow.RowsAsync("user_session"));
+            Assert.Equal(0L, await flow.RowsAsync("authorization"));
+            Assert.Equal(1L, await flow.RowsAsync("user", $"id = '{user}' AND email_verified_at IS NULL"));
+        }
+    }
+
+    /// <summary>
+    /// T3: a sign-up with the address of a deleted, not yet purged User is answered as any sign-up is, and writes no User or
+    /// credential, no transaction naming that User, and no email job: nothing its purge could find in its way.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_up_with_a_deleted_Users_address_writes_nothing_naming_it_and_sends_nothing()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        var (user, _) = await flow.AddPasswordUserAsync(Known);
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE id = '{user}'");
+        await using var host = await flow.StartHostAsync(signUpLimits: SignUpFlow.Generous);
+        var jobs = host.Jobs.Jobs.Count;
+
+        var (_, step) = await flow.SignUpAsync(host, HostA, Known.ToUpperInvariant());
+        using (step)
+        {
+            Assert.Equal(StepNames.VerifyEmail, SignUpFlow.Name(step));
+        }
+
+        Assert.Equal(1L, await flow.RowsAsync("user"));
+        Assert.Equal(1L, await flow.RowsAsync("password_credential"));
+        Assert.Equal(0L, await flow.RowsAsync("one_time_token"));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", $"signup_user_id = '{user}'"));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "signup_credential_id IS NOT NULL"));
+        Assert.Equal(jobs, host.Jobs.Jobs.Count);
+        Assert.Equal(0L, await flow.EmailJobsAsync());
+    }
+
+    /// <summary>T4: a deleted User's verification and reset links are expired at the page and on submit, change no credential and start no Session.</summary>
+    [Theory]
+    [InlineData("verification")]
+    [InlineData("reset")]
+    public async Task A_deleted_Users_link_is_expired_and_changes_nothing(string kind)
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync(signUpLimits: SignUpFlow.Generous, resetLimits: SignUpFlow.GenerousReset);
+        Guid user;
+        if (kind == "verification")
+        {
+            var (_, verify) = await flow.SignUpAsync(host, HostA, Known);
+            verify.Dispose();
+            user = await flow.UserAsync(Known);
+        }
+        else
+        {
+            (user, _) = await flow.AddPasswordUserAsync(Known);
+            var (_, sent) = await flow.RequestResetAsync(host, HostA, Known);
+            sent.Dispose();
+        }
+
+        var link = host.Jobs.LastLink();
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE id = '{user}'");
+        var credentials = await flow.Database.ScalarAsync<string>(
+            $"SELECT coalesce(string_agg(to_jsonb(c)::text, ',' ORDER BY c.id), '') FROM password_credential c WHERE user_id = '{user}'");
+
+        var browser = new SignUpBrowser(new HostedBrowser(host, HostA), Pkce.New());
+        if (kind == "verification")
+        {
+            using var opened = await browser.OpenLinkAsync(link);
+            Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(opened));
+        }
+        else
+        {
+            using (var opened = await browser.OpenResetLinkAsync(link))
+            {
+                Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(opened));
+            }
+
+            using var completed = await browser.CompleteResetAsync(link, "Fresh-Lantern-4orbit");
+            Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(completed));
+        }
+
+        Assert.Equal(credentials, await flow.Database.ScalarAsync<string>(
+            $"SELECT coalesce(string_agg(to_jsonb(c)::text, ',' ORDER BY c.id), '') FROM password_credential c WHERE user_id = '{user}'"));
+        Assert.Equal(1L, await flow.RowsAsync("user", $"id = '{user}' AND email_verified_at IS {(kind == "verification" ? "NULL" : "NOT NULL")}"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using Gatekeep.Kernel.Persistence;
+using Gatekeep.Modules.Identity.Contracts;
 
 namespace Gatekeep.Modules.Identity.Core;
 
@@ -46,7 +47,14 @@ internal sealed class IdentityPurge : ITenantPurge
 /// </summary>
 internal static class IdentityUserPurge
 {
-    private const string Deleted = "SELECT id FROM \"user\" WHERE tenant_id = @tenant_id AND deleted_at IS NOT NULL ORDER BY id";
+    // At most @limit of them, skipping the ones a run already found conflicting, oldest IDs first.
+    private const string Deleted =
+        """
+        SELECT id, email FROM "user"
+        WHERE tenant_id = @tenant_id AND deleted_at IS NOT NULL AND NOT (id = ANY (@skip))
+        ORDER BY id
+        LIMIT @limit
+        """;
 
     // Only the rows of Users still marked deleted: a list read before is never trusted to name a live User.
     private const string MarkedUsers =
@@ -61,21 +69,26 @@ internal static class IdentityUserPurge
         "DELETE FROM \"user\" WHERE tenant_id = @tenant_id AND id = ANY (@user_ids) AND deleted_at IS NOT NULL",
     ];
 
-    public static async Task<IReadOnlyList<Guid>> DeletedAsync(CommandContext context, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<DeletedUser>> DeletedAsync(
+        CommandContext context, IReadOnlyCollection<Guid> skip, int limit, CancellationToken cancellationToken)
     {
         var tenantId = TenantOf(context);
+        ArgumentNullException.ThrowIfNull(skip);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
 
         await using var command = context.CreateCommand();
         command.CommandText = Deleted;
         Add(command, "tenant_id", tenantId);
+        Add(command, "skip", skip.ToArray());
+        Add(command, "limit", limit);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var ids = new List<Guid>();
+        var users = new List<DeletedUser>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            ids.Add(reader.GetGuid(0));
+            users.Add(new DeletedUser(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
         }
 
-        return ids;
+        return users;
     }
 
     public static async Task PurgeAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken)

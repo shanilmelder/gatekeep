@@ -357,9 +357,15 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
                 ?? throw new InvalidOperationException("The User a sign-up created can't be read back.");
         }
 
-        // A sign-up never changes an account someone already holds: the caller only notifies its owner. Story 5.5: nor one an
-        // Admin deleted, which holds its address until its purge; no notice reaches it, as its email reads as none.
-        if (user.Value.Verified || user.Value.HasActive || user.Value.Deleted)
+        // Story 5.5: an address a deleted User holds until its purge changes nothing, and is answered naming no one, so the
+        // caller writes no transaction or job that names a User the purge is to remove.
+        if (user.Value.Deleted)
+        {
+            return Registration.Taken;
+        }
+
+        // A sign-up never changes an account someone already holds: the caller only notifies its owner.
+        if (user.Value.Verified || user.Value.HasActive)
         {
             return Registration.Existing(user.Value.Id);
         }

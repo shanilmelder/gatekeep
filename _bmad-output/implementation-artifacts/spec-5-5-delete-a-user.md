@@ -3,9 +3,9 @@ title: 'Story 5.5: Delete a User'
 type: 'feature'
 created: '2026-12-04'
 baseline_revision: '738a94bb43bb920a93017d5b7d1db0648060f48a'
-status: 'in-review'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-5-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-5-4-block-unblock-and-revoke-a-user.md'
@@ -133,6 +133,36 @@ deferred: []
 - Given a migrated database, when the registry test runs, then every `tenant` table that references `"user"`, directly or through a chain, is in `UserPurge.Tables`.
 - Given a confirmed deletion, when it commits, then `identity.user.deleted` has `actor_kind` `admin` and the Admin's ID.
 
+## Spec Change Log
+
+## Review Triage Log
+
+Four reviewers looked at the first commit: Blind Hunter (14), Edge Case Hunter (12), Verification Gap (12) and Intent Alignment (8). That is 46 findings; after folding about 14 duplicates, the tally is high 2, medium 9, low 16, rejected 5.
+
+**Patched**
+- [high] A deleted User was purged only when another deletion happened in the same Tenant. A delete that found a running Operation whose stage had already read the marked set got a 202 for an Operation that never purged it. A `purge_conflict` was retried only by the next delete, and a failed Deployment commit started no purge at all (BH1, EC1-3, IA2). Fixed by a recurring sweep that starts the purge, or retries it when it failed, for every Tenant with marked Users, plus a bounded re-read inside the stage.
+- [high] One conflicting User failed the whole sweep (BH2). Each User now has its own savepoint; deadlock (40P01) and lock timeout (55P03) count as conflicts, and each pass is capped.
+- [medium] Nothing in the database stopped `deleted_at` being cleared (BH4). A guard trigger now does.
+- [medium] Lookups by `subject` had no index (BH7). Indexes added.
+- [medium] A sign-up for a deleted address could write a `signin_transaction` naming the User, which then blocked the purge (BH6). It now writes nothing that names the User.
+- [medium] Sign-in transactions recording the User's Sessions or its email were left behind (EC7). They are now purged.
+- [medium] `PurgeNotStarted` rolled back the deletion, unlike the spec (VG3, IA1, EC9). The Tenant scope now commits and the answer is 503; the sweep purges the User.
+- [medium] Tests for Continue and the link after a delete, the hold states, sign-up with a deleted address, a deleted User's links, the expired-state purge, the subject-only family, a stale ID list, one bad User among good ones, a delete during a running purge, the modal's 401/409 and destructive tone, and Create with a deleted address (VG1-2, VG4-6, VG8-9, VG11-12, IA6, BH14).
+- [low] The threat model cited a test class that doesn't exist, and didn't say a deleted address stays taken until the purge runs (IA5, BH3, EC5, EC6, VG7).
+
+**Deferred**
+- [low] A code issued on a Session racing the revoke (EC8). The single revocation path already covers this for blocking.
+- [low] The verification link reports success in the race where the User is deleted mid-use (EC12).
+- [low] The modal's network-error reference has no trace ID, and the 409 leaves the modal silent (BH10, BH11, EC10, EC11). This matches `DeleteApplicationModal`.
+- [low] The 202 response doesn't declare its `Location` header in OpenAPI (IA8), the same as Application delete. Forcing 23503 and 40001 in tests (VG10).
+
+**Rejected**
+- The confirmation copy doesn't mention that access tokens live until they expire (BH12). The epic accepts that.
+- Sign-in timing for a deleted User differs from an unknown one, but only after the correct password (BH13).
+- The expired-state purge also removes a deleted User's expired links (IA4). That is harmless and owned by the same module.
+- The email-or-ID fallback in the modal (IA7).
+- The unbounded list (BH8), now covered by the per-pass cap.
+
 ## Design Notes
 
 - **Mark then sweep**, like Applications. The per-Tenant unique index on active Operations allows only one at a time, so a sweep that reads all marked Users serves every deletion. Retrying through the next delete gives the epic's "retry repeats only failed steps" without a new route.
@@ -142,3 +172,31 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker and regenerate the contract: `docker compose -f deploy/compose.dev.yaml run --rm --build -v "<repo>:/out" tests sh deploy/docker/api-contract.sh --write /out`. Expected: only the new route changes.
+
+## Auto Run Result
+
+Story 5.5 is built. Four reviewers ran in parallel and their findings were patched. CI on the first commit was green on every job that had finished when the patches were pushed. The patch commit is checked by CI before the merge.
+
+**What it does:**
+- **Delete:** `DELETE /api/v1/tenants/{tenantId}/users/{userId}` marks the User deleted, revokes it with `user_deleted` and writes `identity.user.deleted` with the acting Admin. It then starts, finds or retries the Tenant's `identity.user.purge` and answers 202.
+- **Purge:** one stage with a savepoint for each User, a bounded re-read and a cap on each pass. It removes the User's rows in Sessions, then Authentication, then Identity, including sign-in transactions found by Session or email. Audit rows are never touched.
+- **Sweep:** the hourly `sessions.expired_state.sweep` now also starts or retries the purge for any Tenant that has deleted Users. A deleted User is therefore always purged.
+- **Database guards:** a trigger stops `deleted_at` from ever changing once set. Lookups by subject have indexes.
+- **Hidden at once:** sign-in, refresh, links, the hold and sign-up all treat a deleted User as missing.
+- **Dashboard:** "Delete user" sits behind typed-email confirmation.
+- **Tests:** `UserReferenceRegistryTests` holds every `tenant` table that references a User to the purge. FR-48 "User deleted" is covered.
+
+`followup_review_recommended` is true. The review reshaped how the purge is guaranteed (the sweep, the per-User savepoints, and the commit on `PurgeNotStarted`), so another look at `UserPurge.cs`, the sweep hook and `UsersApi.DeleteAsync` is worthwhile.
+
+**Files changed (main):**
+- `src/Adapters/Postgres/Migrations/Migration20261206000000UserDelete.cs`, `Schema/TableRegistry.cs`: the column, grants, guard trigger and indexes.
+- `src/Modules/Operations/Core/UserPurge.cs`, the sweep, `OperationStore.cs`: the Operation and its guarantee.
+- `src/Modules/Identity/Core/{IdentityService,IdentityPurge,IdentityExpiredStatePurge,UserDirectoryReader}.cs`: delete, filters, purge.
+- `src/Modules/Sessions/Core/SessionsUserPurge.cs`, `src/Modules/Authentication/Core/AuthenticationPurge.cs`: the module purges.
+- `src/Modules/Management/Core/UserManagement.cs`, `src/Gatekeep.Host.Admin/{UsersApi,AdminApi,AdminOpenApi}.cs`: the route.
+- `src/Modules/Authentication/Core/{SignInService,SignUpService}.cs`, `src/Modules/Protocol/Core/RefreshTokens.cs`: a deleted User is refused.
+- `apps/admin-dashboard/src/shell/{DeleteUserModal,UserDetailPage}.tsx`, `users.ts`, `packages/ui/src/messages.tsx`, `packages/api-client`: the UI.
+- Tests:
+  - new: `tests/Isolation/Users/{UserDeleteApiTests,UserReferenceRegistryTests}.cs`;
+  - updated: grant pins, FR-48, routes, capability rules, canary, `AccountSetupTests`, `PasswordCredentialTableTests`;
+  - browser: `admin-user-detail`.

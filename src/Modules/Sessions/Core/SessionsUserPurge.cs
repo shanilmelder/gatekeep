@@ -32,6 +32,33 @@ internal static class SessionsUserPurge
         "DELETE FROM user_session WHERE tenant_id = @tenant_id AND user_id = ANY (@user_ids)",
     ];
 
+    /// <summary>The IDs of every Session of the Users, ended or not, read before <see cref="PurgeAsync"/> deletes them.</summary>
+    public static async Task<IReadOnlyList<Guid>> SessionIdsAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(userIds);
+        var tenantId = context.TenantId
+            ?? throw new InvalidOperationException("A User purge runs in its Tenant's own scope.");
+
+        if (userIds.Count == 0)
+        {
+            return [];
+        }
+
+        await using var command = context.CreateCommand();
+        command.CommandText = "SELECT id FROM user_session WHERE tenant_id = @tenant_id AND user_id = ANY (@user_ids) ORDER BY id";
+        Add(command, "tenant_id", tenantId);
+        Add(command, "user_ids", userIds.ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var ids = new List<Guid>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            ids.Add(reader.GetGuid(0));
+        }
+
+        return ids;
+    }
+
     public static async Task PurgeAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);

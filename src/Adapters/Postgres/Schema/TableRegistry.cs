@@ -319,7 +319,7 @@ public static class TableRegistry
         // Story 5.4: Block and Unblock, as gk_admin, read and set only when a User was blocked; gk_hosted and gk_worker never
         // write it.
         // Story 5.5: Delete, as gk_admin, reads and sets only when a User was deleted; the identity.user.purge Operation, as
-        // gk_worker, reads it to find the Users it deletes. gk_hosted never writes it.
+        // gk_worker, reads it to find the Users it deletes. gk_hosted never writes it, and user_guard_update keeps it set.
         new("user", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select],
@@ -339,7 +339,7 @@ public static class TableRegistry
                 new ColumnGrant(Insert, ["tenant_id", "id", "email", "created_at", "created_by_admin_at"]),
                 new ColumnGrant(Update, ["blocked_at", "deleted_at"]),
             ],
-        }, RowGuard),
+        }, ["tenant_row_guard", "user_guard_update"]),
         // Story 4.6: a User's earlier password hashes, created empty. Host.Hosted keeps and reads them (Stories 4.7 and
         // 4.11); a Tenant's deletion purges them before the Users they reference, reading only the tenant_id its WHERE
         // names, never a hash. Story 5.5: a deleted User's purge deletes its history by its User.
@@ -453,7 +453,8 @@ public static class TableRegistry
             // Story 3.5: a deleted Application's purge deletes its transactions by their Application.
             // Story 4.3: the expired-state purge deletes them by their expiry.
             // Story 4.7: and finds whether an abandoned sign-up's User is still named by one.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "expires_at", "signup_user_id"])],
+            // Story 5.5: the User purge also deletes a deleted User's transactions by identifier and authenticated Session.
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "expires_at", "signup_user_id", "identifier", "authenticated_session_id"])],
         }, RowGuard),
         new(
             "admin_attempt",

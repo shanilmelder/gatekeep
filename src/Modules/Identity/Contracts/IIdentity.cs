@@ -14,7 +14,9 @@ public sealed record RegisteredUser(Guid UserId, Guid CredentialId);
 /// <summary>
 /// How a sign-up's registration ended (Stories 4.7 and 4.8): <see cref="Registered"/> when a new or unverified User got a
 /// new password credential, else <see cref="ExistingUserId"/>, the User already holding that address, whose account the
-/// sign-up didn't change, so the caller can send its owner the existing-address notice. Exactly one of them is set.
+/// sign-up didn't change, so the caller can send its owner the existing-address notice. At most one of them is set.
+/// Story 5.5: neither, <see cref="Taken"/>, when an Admin deleted the User holding the address and its purge hasn't removed
+/// it yet: the sign-up changes nothing, and nothing the caller writes may name that User, which the purge is to remove.
 /// </summary>
 public sealed record Registration(RegisteredUser? Registered, Guid? ExistingUserId)
 {
@@ -22,7 +24,13 @@ public sealed record Registration(RegisteredUser? Registered, Guid? ExistingUser
         new(registered ?? throw new ArgumentNullException(nameof(registered)), null);
 
     public static Registration Existing(Guid userId) => new(null, userId);
+
+    /// <summary>An address a deleted, not yet purged User holds: no User is named, and no one is told.</summary>
+    public static Registration Taken { get; } = new(null, null);
 }
+
+/// <summary>A deleted User its purge hasn't removed yet (Story 5.5): its ID, and its email, which sign-in state may name.</summary>
+public sealed record DeletedUser(Guid Id, string? Email);
 
 /// <summary>
 /// A User as password sign-in reads it (Story 4.9), by address: its ID, its <c>active</c> password credential's ID, PHC

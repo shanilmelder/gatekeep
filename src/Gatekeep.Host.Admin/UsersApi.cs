@@ -457,17 +457,21 @@ internal static partial class UsersApi
                 userId,
                 cancellationToken);
 
-            if (result.Status == UserDeleteStatus.Started)
+            if (result.Status is UserDeleteStatus.Started or UserDeleteStatus.PurgeNotStarted)
             {
-                // The deletion first, then its purge: a client gone now mustn't undo either.
+                // The deletion first, then its purge: a client gone now mustn't undo either. A purge that didn't start
+                // still keeps the deletion, hidden and revoked, for the hourly sweep's purge.
                 await scope.CommitAsync(CancellationToken.None);
-                await deployment.CommitAsync(CancellationToken.None);
+                if (result.Status == UserDeleteStatus.Started)
+                {
+                    await deployment.CommitAsync(CancellationToken.None);
+                }
             }
         }
         catch (DbException e) when (!context.Response.HasStarted)
         {
             // Nothing is kept, or, once the deletion has committed, its purge didn't start: the User stays hidden and
-            // revoked, and the next deletion's purge removes it.
+            // revoked, and the hourly sweep, or the next deletion, starts the purge that removes it.
             AdminRequestChecks.Log(context, e);
             await AdminResponses.UnavailableAsync(context);
             return;

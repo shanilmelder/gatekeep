@@ -100,6 +100,15 @@ public static class SessionsContract
         SessionsUserPurge.PurgeAsync(context, userIds, cancellationToken);
 
     /// <summary>
+    /// The IDs of every Session, ended or not, of the context Tenant's <paramref name="userIds"/> (Story 5.5): the User purge
+    /// reads them before <see cref="PurgeUsersAsync"/> deletes them, so Authentication can delete the sign-in transactions
+    /// those Sessions authenticated without reading Sessions' tables. It only reads.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task<IReadOnlyList<Guid>> UserSessionIdsAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken) =>
+        SessionsUserPurge.SessionIdsAsync(context, userIds, cancellationToken);
+
+    /// <summary>
     /// Sessions' purge of expired state (Story 4.3, FR-8, AD-13): deletes the context Tenant's <c>token</c> rows whose
     /// <c>expiration_date</c> is at or before <paramref name="now"/>, then the <c>authorization</c> rows (Token Families)
     /// no token references, then the <c>user_session</c> rows that are over (ended, or idle or absolute expiry at or

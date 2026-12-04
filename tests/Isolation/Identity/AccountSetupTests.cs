@@ -205,6 +205,37 @@ public sealed class AccountSetupTests(PostgresFixture postgres, OpenBaoFixture b
         Assert.Equal(1L, await flow.RowsAsync("user", $"id = '{user}' AND email_verified_at IS NULL"));
     }
 
+    /// <summary>
+    /// Story 5.5: the setup link of a User an Admin deleted since is expired at the page and at Set password, and sets
+    /// nothing: no credential, no verification, no event and no Session.
+    /// </summary>
+    [Fact]
+    public async Task A_deleted_Users_setup_link_is_link_expired_and_sets_nothing()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+        var (user, link) = await AdminUserWithLinkAsync(flow, Email);
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE id = '{user}'");
+        var state = await StateAsync(flow);
+        var browser = Browser(host, HostA);
+
+        using (var page = await browser.OpenLinkAsync(link))
+        {
+            Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(page));
+        }
+
+        using (var set = await CompleteAsync(browser, link, NewPassword))
+        {
+            Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(set));
+        }
+
+        Assert.Equal(state, await StateAsync(flow));
+        Assert.Equal(0L, await flow.EventsAsync(PasswordSet));
+        Assert.Equal(0L, await flow.RowsAsync("password_credential", $"user_id = '{user}'"));
+        Assert.Equal(1L, await flow.RowsAsync("user", $"id = '{user}' AND email_verified_at IS NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+    }
+
     [Fact]
     public async Task Sending_again_leaves_only_the_newest_link_usable()
     {

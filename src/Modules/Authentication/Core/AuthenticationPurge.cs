@@ -62,31 +62,51 @@ internal sealed class AuthenticationPurge : ITenantPurge
     }
 
     /// <summary>
-    /// Story 5.5 (AD-30): the sign-in transactions whose sign-up made one of the given deleted Users, which Identity names, so
-    /// this reads nothing of its tables. A second run deletes nothing.
+    /// Story 5.5 (AD-30): every sign-in transaction of the given deleted Users: one whose sign-up made one of them, one that
+    /// authenticated one of <paramref name="sessionIds"/> (their Sessions, which Sessions read before deleting them), and one
+    /// whose identifier is one of <paramref name="emails"/>, compared case-insensitively. Identity and Sessions name them, so
+    /// this reads nothing of their tables. A second run deletes nothing.
     /// </summary>
-    public static async Task PurgeUsersAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken)
+    public static async Task PurgeUsersAsync(
+        CommandContext context,
+        IReadOnlyCollection<Guid> userIds,
+        IReadOnlyCollection<Guid> sessionIds,
+        IReadOnlyCollection<string> emails,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(userIds);
+        ArgumentNullException.ThrowIfNull(sessionIds);
+        ArgumentNullException.ThrowIfNull(emails);
         var tenantId = context.TenantId
             ?? throw new InvalidOperationException("A User purge runs in its Tenant's own scope.");
 
-        if (userIds.Count == 0)
+        if (userIds.Count == 0 && sessionIds.Count == 0 && emails.Count == 0)
         {
             return;
         }
 
         await using var command = context.CreateCommand();
-        command.CommandText = "DELETE FROM signin_transaction WHERE tenant_id = @tenant_id AND signup_user_id = ANY (@user_ids)";
-        var tenant = command.CreateParameter();
-        tenant.ParameterName = "tenant_id";
-        tenant.Value = tenantId;
-        command.Parameters.Add(tenant);
-        var ids = command.CreateParameter();
-        ids.ParameterName = "user_ids";
-        ids.Value = userIds.ToArray();
-        command.Parameters.Add(ids);
+        command.CommandText =
+            """
+            DELETE FROM signin_transaction
+            WHERE tenant_id = @tenant_id
+              AND (signup_user_id = ANY (@user_ids)
+                   OR authenticated_session_id = ANY (@session_ids)
+                   OR lower(identifier) IN (SELECT lower(e) FROM unnest(@identifiers) AS e))
+            """;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "user_ids", userIds.ToArray());
+        Add(command, "session_ids", sessionIds.ToArray());
+        Add(command, "identifiers", emails.ToArray());
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static void Add(System.Data.Common.DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
     }
 }

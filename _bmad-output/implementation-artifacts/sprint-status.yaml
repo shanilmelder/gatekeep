@@ -116,7 +116,7 @@ development_status:
   5-2-view-a-user-s-profile-and-sessions: done
   5-3-create-a-user-and-send-verification: done
   5-4-block-unblock-and-revoke-a-user: done
-  5-5-delete-a-user: backlog
+  5-5-delete-a-user: done
   5-6-manage-roles: backlog
   5-7-assign-roles-and-put-permissions-in-tokens: backlog
   5-8-export-a-user-s-data: backlog

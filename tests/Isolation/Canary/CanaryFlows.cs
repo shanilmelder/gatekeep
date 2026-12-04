@@ -401,7 +401,9 @@ internal static class CanaryFlows
             new DateOnly(2026, 11, 5)),
         new(
             new(SurfaceKind.JobType, "sessions.expired_state.sweep"),
-            "Deployment-wide, so it carries no payload. Reads active Tenant IDs and enqueues ID-only jobs. It deletes nothing.",
+            "Deployment-wide, so it carries no payload. Reads active Tenant IDs and enqueues ID-only jobs. It deletes nothing. "
+            + "Story 5.5: it reads only whether a Tenant has a deleted User, and starts or retries that Tenant's "
+            + "identity.user.purge Operation, which stores fixed result codes only.",
             "Story 4.3 build review",
             new DateOnly(2026, 11, 16)),
         new(
@@ -417,6 +419,13 @@ internal static class CanaryFlows
             + "completion inserts an empty settings row, sets the status and writes an ID-only event. No key material leaves custody.",
             "Story 2.3 build review",
             new DateOnly(2026, 11, 5)),
+        new(
+            new(SurfaceKind.OperationType, "identity.user.purge"),
+            "Its one Tenant stage deletes the rows of the Tenant's deleted Users by their IDs, Session IDs, subjects and emails, "
+            + "in each owning module, User by User, and stores fixed result codes. It reads only row IDs, references and a "
+            + "deleted User's email, never a hash, payload or token value, and has no completion.",
+            "Story 5.5 build review",
+            new DateOnly(2026, 12, 4)),
         new(
             new(SurfaceKind.OperationType, "directory.application.purge"),
             "Its one Tenant stage deletes the rows of the Tenant's deleted Applications by their IDs, in each owning module, "

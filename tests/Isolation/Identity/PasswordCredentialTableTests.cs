@@ -21,6 +21,9 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
 
     private const string CheckViolation = "23514";
 
+    // A guard trigger's RAISE EXCEPTION.
+    private const string RaisedException = "P0001";
+
     private static readonly Guid TenantA = Guid.Parse("01900000-0000-7000-8000-0000000047a1");
     private static readonly Guid TenantB = Guid.Parse("01900000-0000-7000-8000-0000000047a2");
     private static readonly Guid UserA = Guid.Parse("01900000-0000-7000-8000-0000000047b1");
@@ -249,6 +252,93 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         await PostgresFixture.ExecuteAsync(superuser, $"UPDATE \"user\" SET blocked_at = NULL WHERE id = '{blocked}'");
         Assert.Equal(1, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
         Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{blocked}'"));
+    }
+
+    /// <summary>
+    /// Story 5.5: a deleted User, unverified and holding nothing, is never removed by the expired-state purge: only the
+    /// <c>identity.user.purge</c> Operation removes it, with every row of it in every module.
+    /// </summary>
+    [Fact]
+    public async Task The_purge_never_removes_a_deleted_User()
+    {
+        var database = await DatabaseAsync();
+        var superuser = postgres.SuperuserConnection(database);
+        var deleted = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            superuser,
+            $"INSERT INTO \"user\" (tenant_id, id, email, deleted_at) VALUES ('{TenantA}', '{deleted}', 'deleted@example.com', now())");
+
+        Assert.Equal(0, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
+        Assert.Equal(1L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{deleted}'"));
+    }
+
+    /// <summary>
+    /// Story 5.5: <c>user_guard_update</c> keeps a deleted User deleted. gk_admin, which may set <c>deleted_at</c>, can neither
+    /// clear it nor move it once set, and neither can the superuser; a live User's is set as Delete sets it.
+    /// </summary>
+    [Fact]
+    public async Task A_deleted_User_stays_deleted()
+    {
+        var database = await DatabaseAsync();
+        var superuser = postgres.SuperuserConnection(database);
+        var deleted = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            superuser,
+            $"INSERT INTO \"user\" (tenant_id, id, email, deleted_at) VALUES ('{TenantA}', '{deleted}', 'gone@example.com', now() - interval '1 hour')");
+
+        foreach (var sql in new[]
+        {
+            $"UPDATE \"user\" SET deleted_at = NULL WHERE id = '{deleted}'",
+            $"UPDATE \"user\" SET deleted_at = now() WHERE id = '{deleted}'",
+        })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => InTenantAsync(database, TableRegistry.Admin, TenantA, c => ExecuteAsync(c, sql)));
+            Assert.Equal(RaisedException, refused.SqlState);
+            Assert.Contains("deleted_at is set once", refused.MessageText, StringComparison.Ordinal);
+
+            var bySuperuser = await Assert.ThrowsAsync<PostgresException>(() => PostgresFixture.ExecuteAsync(superuser, sql));
+            Assert.Equal(RaisedException, bySuperuser.SqlState);
+        }
+
+        Assert.Equal(1L, await PostgresFixture.ScalarAsync<long>(
+            superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{deleted}' AND deleted_at < now() - interval '59 minutes'"));
+
+        Assert.Equal(1, await InTenantAsync(database, TableRegistry.Admin, TenantA, c => ExecuteAsync(c, $"UPDATE \"user\" SET deleted_at = now() WHERE id = '{UserA}'")));
+        Assert.Equal(1L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{UserA}' AND deleted_at IS NOT NULL"));
+    }
+
+    /// <summary>
+    /// Story 5.5: the hold every Session start takes, called directly as <c>gk_hosted</c>: a deleted User is missing, blocked
+    /// or not, since it is to be purged; a blocked one is blocked; any other is allowed.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false, "Missing")]
+    [InlineData(true, true, "Missing")]
+    [InlineData(false, true, "Blocked")]
+    [InlineData(false, false, "Allowed")]
+    public async Task The_session_hold_reads_a_deleted_User_as_missing(bool deleted, bool blocked, string expected)
+    {
+        var database = await DatabaseAsync();
+        var user = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            postgres.SuperuserConnection(database),
+            $"INSERT INTO \"user\" (tenant_id, id, email, email_verified_at, deleted_at, blocked_at) "
+            + $"VALUES ('{TenantA}', '{user}', 'held@example.com', now(), {(deleted ? "now()" : "NULL")}, {(blocked ? "now()" : "NULL")})");
+
+        Assert.Equal(expected, await InTenantAsync(database, TableRegistry.Hosted, TenantA, c => HoldAsync(c, user)));
+    }
+
+    /// <summary>Identity's <c>HoldForSessionAsync</c>, by reflection, as its <c>SessionHold</c> name.</summary>
+    private static async Task<string> HoldAsync(CommandContext context, Guid userId)
+    {
+        var contract = Type.GetType("Gatekeep.Modules.Identity.Contracts.IdentityContract, Gatekeep.Modules.Identity", throwOnError: true)!;
+        var identity = contract.GetMethod("CreateIdentity")!.Invoke(
+            null, [Gatekeep.Modules.Audit.Contracts.AuditContract.CreateAppender(), TimeProvider.System])!;
+        var hold = Type.GetType("Gatekeep.Modules.Identity.Contracts.IIdentity, Gatekeep.Modules.Identity", throwOnError: true)!
+            .GetMethod("HoldForSessionAsync")!;
+        var task = (Task)hold.Invoke(identity, [context, userId, Cancellation])!;
+        await task;
+        return task.GetType().GetProperty("Result")!.GetValue(task)!.ToString()!;
     }
 
     /// <summary>Identity's expired-state purge (Story 4.7), by reflection: this project reaches Identity only through other modules.</summary>
