@@ -13,10 +13,13 @@
 // one, and Revoke all sessions; a Viewer sees none of them. The server's side is UserBlockApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { watchCsp } from './csp-watch';
 
 const SESSION = '/api/v1/deployment/session';
+const BEGIN = '/api/v1/deployment/signin';
+const COMPLETE = '/api/v1/deployment/signin/complete';
 const CAPABILITIES = '/api/v1/deployment/capabilities';
 const MY_TENANTS = '/api/v1/deployment/my-tenants';
 const CSRF = 'W'.repeat(43);
@@ -123,6 +126,8 @@ interface State {
   sendAnswer: ((route: Route) => Promise<void>) | null;
   /** Answers a block, unblock or revoke before the default 204, such as a 409 or a 503. */
   actionAnswer: ((route: Route) => Promise<void>) | null;
+  /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
+  expired: boolean;
 }
 
 interface Action {
@@ -145,6 +150,8 @@ interface Api {
   sends: Send[];
   /** Each block, unblock and Session revoke, as sent. */
   actions: Action[];
+  /** Every sign-in completion, the renewal's. */
+  completes: () => number;
   state: State;
 }
 
@@ -159,12 +166,29 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
   const sends: Send[] = [];
   const actions: Action[] = [];
   const details: Record<string, Detail> = structuredClone(DETAILS);
-  const state: State = { tenantCapabilities: VIEWER, userAnswer: null, sendAnswer: null, actionAnswer: null, ...initial };
+  let completes = 0;
+  const state: State = { tenantCapabilities: VIEWER, userAnswer: null, sendAnswer: null, actionAnswer: null, expired: false, ...initial };
 
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
     async (route) => {
-      const { pathname } = new URL(route.request().url());
+      const url = new URL(route.request().url());
+      const { pathname } = url;
+      if (pathname === BEGIN) {
+        return json(route, 200, {
+          challenge: randomBytes(32).toString('base64url'),
+          rpId: url.hostname,
+          timeout: 300000,
+          userVerification: 'required',
+          allowCredentials: [],
+        });
+      }
+      if (pathname === COMPLETE) {
+        completes += 1;
+        state.expired = false;
+        return json(route, 200, { adminId: ADMIN_ID, csrfToken: CSRF, setupComplete: true });
+      }
+      if (state.expired) return route.fulfill({ status: 401 });
       if (pathname === SESSION) {
         return json(route, 200, {
           adminId: ADMIN_ID,
@@ -226,8 +250,31 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, sends, actions, state };
+  return { reads, sends, actions, completes: () => completes, state };
 }
+
+/** A virtual CTAP2 authenticator holding the Admin's resident credential, so the shell's renewal completes by itself. */
+async function authenticator(page: Page, rpId: string) {
+  const cdp: CDPSession = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  await cdp.send('WebAuthn.addCredential', {
+    authenticatorId,
+    credential: {
+      credentialId: randomBytes(32).toString('base64'),
+      isResidentCredential: true,
+      rpId,
+      privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      userHandle: randomBytes(64).toString('base64'),
+      signCount: 0,
+    },
+  });
+}
+
+const SIGNED_IN_AGAIN = "You're signed in again, but nothing was changed. Confirm to try again.";
 
 /** Opens the User's Actions menu and picks one of its items by name. */
 async function pickAction(page: Page, name: string) {
@@ -613,6 +660,82 @@ test.describe('User detail', () => {
     await expect(page.getByTestId('user-sessions')).toContainText('No active sessions');
     await expect(page.getByTestId('user-sessions-more')).toHaveCount(0);
     expect(api.actions.map((action) => [action.method, action.path])).toEqual([['DELETE', `${USERS_API}/${BUSY}/sessions`]]);
+  });
+
+  test("a 401 the renewal answered keeps Block's modal open, and Unblock says so in a banner, never resending", async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Block user');
+    const modal = page.getByTestId('block-user');
+
+    // A 401: the shell's renewal signs the Admin in again, and the block isn't sent again.
+    api.state.expired = true;
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect.poll(() => api.completes()).toBe(1);
+    await expect(page.getByTestId('block-user-failed')).toHaveText(SIGNED_IN_AGAIN);
+    await expect(modal).toBeVisible();
+    expect(api.actions).toEqual([]);
+    await expect(page.getByTestId('user-status')).toHaveText('Active');
+
+    // Confirmed again, it blocks.
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+
+    api.state.expired = true;
+    await pickAction(page, 'Unblock user');
+    await expect.poll(() => api.completes()).toBe(2);
+    await expect(page.getByTestId('user-action-failed')).toHaveText(SIGNED_IN_AGAIN);
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+    expect(api.actions.map((action) => action.path)).toEqual([`${USERS_API}/${MAYA}/block`]);
+  });
+
+  test("Unblock's 409 for a User not blocked is a banner with no toast and a read again; any other failure carries its reference", async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Block user');
+    await page.getByTestId('block-user').getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+    await expect.poll(() => api.reads.length).toBe(2);
+
+    api.state.actionAnswer = (route) => problem(route, 409, 'user_not_blocked');
+    await pickAction(page, 'Unblock user');
+    await expect(page.getByTestId('user-action-failed')).toHaveText("This user isn't blocked.");
+    await expect(page.getByTestId('toast').filter({ hasText: 'User unblocked' })).toHaveCount(0);
+    await expect.poll(() => api.reads.length).toBe(3);
+
+    api.state.actionAnswer = (route) => problem(route, 503, 'unavailable');
+    await pickAction(page, 'Unblock user');
+    const failed = page.getByTestId('user-action-failed');
+    await expect(failed).toContainText("Couldn't unblock the user.");
+    await expect(failed).toContainText(TRACE);
+    await expect(page.getByTestId('toast').filter({ hasText: 'User unblocked' })).toHaveCount(0);
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+  });
+
+  test("Revoke's 404, a Session already ended, takes its row away with no toast; any other failure stays in the modal", async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA, '?tab=sessions');
+    await expect(sessionRows(page)).toHaveCount(2);
+    const modal = page.getByTestId('revoke-session');
+
+    api.state.actionAnswer = (route) => problem(route, 404, 'not_found');
+    await sessionRows(page).first().getByRole('button', { name: 'Revoke' }).click();
+    await modal.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await expect(modal).toBeHidden();
+    await expect(sessionRows(page)).toHaveCount(1);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    await expect(page.getByTestId('user-action-failed')).toHaveCount(0);
+
+    api.state.actionAnswer = (route) => problem(route, 503, 'unavailable');
+    await sessionRows(page).first().getByRole('button', { name: 'Revoke' }).click();
+    await modal.getByRole('button', { name: 'Revoke', exact: true }).click();
+    const failed = page.getByTestId('revoke-session-failed');
+    await expect(failed).toContainText("Couldn't revoke the session.");
+    await expect(failed).toContainText(TRACE);
+    await expect(modal).toBeVisible();
+    await expect(sessionRows(page)).toHaveCount(1);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
   });
 
   test('a Viewer sees no Actions menu, no Revoke and no Revoke all', async ({ page }) => {

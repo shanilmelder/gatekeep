@@ -176,6 +176,13 @@ internal sealed class SignInService(
             _ = await _identity.UpdatePasswordHashAsync(context, credentialId, stored!, upgraded, cancellationToken);
         }
 
+        // Story 5.4: read again, holding the User's row until the Session is kept, so a Block that ran after the read above
+        // either waits and then ends this Session, or finished first and is seen here. The caller keeps nothing on Blocked.
+        if (!await _identity.HoldUnblockedAsync(context, userId, cancellationToken))
+        {
+            return new SignInResult(SignInStatus.Blocked, transaction.StepVersion, transaction.ExpiresAt);
+        }
+
         var session = await _sessions.StartOrRotateAsync(
             context,
             new NewSession(userId, PasswordAmr, _time.GetUtcNow(), account.ConnectionId ?? connection.Id),

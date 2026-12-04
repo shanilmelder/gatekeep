@@ -1330,6 +1330,13 @@ internal static partial class LoginEndpoints
 
         var continued = await login.Services.SignUp.ContinueAsync(
             context, transaction, SignInCookies.Read(http, ProtocolContract.SessionCookie), login.Cancellation);
+        if (continued.Blocked)
+        {
+            // Story 5.4: an Admin blocked the User after it signed up. No Session; nothing is kept.
+            await login.AnswerAsync(StatusCodes.Status200OK, StepResponse.Blocked(login.Tenant.Name));
+            return;
+        }
+
         if (continued.Session is not { } session)
         {
             await login.AnswerCurrentAsync(context, transaction, binding, VerifyEmailErrors.NotVerifiedYet);
@@ -1400,6 +1407,11 @@ internal static partial class LoginEndpoints
             // Only a value with a link's shape is kept for "Send a new link"; it is the page's own link.
             var kept = IdentityContract.IsVerificationLinkShaped(token) ? token : null;
             step = StepResponse.LinkExpired(login.Tenant.Name, kept, kept is null ? null : LinkCsrf.Derive(kept));
+        }
+        else if (verification.Blocked)
+        {
+            // Story 5.4: the email is verified, but an Admin blocked the User: no Session, Blocked account.
+            step = StepResponse.Blocked(login.Tenant.Name);
         }
         else if (verification.Session is { } session && transaction is not null)
         {

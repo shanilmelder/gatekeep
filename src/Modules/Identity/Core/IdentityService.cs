@@ -277,6 +277,13 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
     private const string SelectBlocked =
         """SELECT blocked_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id""";
 
+    // Story 5.4: the same, holding the row FOR SHARE until the transaction ends, right before a Session starts. A Block's
+    // UPDATE (FOR NO KEY UPDATE) conflicts with it, so the two serialise: the Block's revocation sees the new Session, or
+    // this read waits for the Block and sees blocked_at set. FOR SHARE needs gk_hosted's UPDATE on some column of "user",
+    // which it holds (email_verified_at and the terms columns).
+    private const string HoldBlocked =
+        """SELECT blocked_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id FOR SHARE""";
+
     /// <summary>The longest PHC string a credential holds, as the table checks.</summary>
     private const int MaxHashLength = 512;
 
@@ -890,6 +897,17 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
 
     public Task<UserBlockStatus> UnblockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken) =>
         SetBlockedAsync(context, actor, userId, block: false, cancellationToken);
+
+    public async Task<bool> HoldUnblockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = HoldBlocked;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is false;
+    }
 
     internal static async Task<bool> IsBlockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
     {

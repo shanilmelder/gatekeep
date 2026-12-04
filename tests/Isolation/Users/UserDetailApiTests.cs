@@ -175,6 +175,33 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
         Assert.All(detail.GetProperty("sessions").EnumerateArray(), s => Assert.Equal(JsonValueKind.Null, s.GetProperty("connection").ValueKind));
     }
 
+    /// <summary>
+    /// Story 5.4: two live Sessions started at the same instant are listed by their row ID, highest first, so the order is
+    /// stable from one read to the next and a revoked row's neighbour is always the same one.
+    /// </summary>
+    [Fact]
+    public async Task Live_Sessions_started_at_the_same_instant_are_listed_by_ID_highest_first()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var user = await InsertUserAsync(host, tenant, "twins@b.test", verified: true, connection: null);
+        var started = DateTimeOffset.UtcNow.AddMinutes(-30);
+        var first = await InsertSessionAsync(host, tenant, user, started, TimeSpan.FromHours(4), TimeSpan.FromDays(1), createdAt: started);
+        var second = await InsertSessionAsync(host, tenant, user, started, TimeSpan.FromHours(4), TimeSpan.FromDays(1), createdAt: started);
+        Assert.Equal(first.CreatedAt, second.CreatedAt);
+        var (cookie, _, _) = await RoleSessionAsync(host, tenant, "viewer");
+
+        using var response = await host.SendAsync(HttpMethod.Get, UserPath(tenant, Public(user)), cookie);
+        var detail = Detail(response, await response.Content.ReadAsStringAsync(Cancellation));
+
+        // PostgreSQL orders a uuid by its bytes, as the ordinal order of its lower-case text.
+        var expected = new[] { first.Id, second.Id }
+            .OrderByDescending(id => id.ToString("D"), StringComparer.Ordinal)
+            .Select(id => PublicId.Format(PublicIdType.Session, id));
+        var listed = detail.GetProperty("sessions").EnumerateArray().Select(s => s.GetProperty("id").GetString()).ToList();
+        Assert.Equal(expected, listed);
+    }
+
     [Fact]
     public async Task Another_Tenants_User_an_unknown_one_and_a_malformed_ID_are_the_same_404()
     {

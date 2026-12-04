@@ -226,9 +226,15 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
     }
   }
 
+  /** Empties the Session list at once, as a Block or Revoke all ended every Session; the quiet re-read confirms it. */
+  function clearSessions() {
+    setLoad((current) => (current.kind === 'ready' ? { kind: 'ready', user: { ...current.user, sessions: [], moreSessions: false } } : current));
+  }
+
   function blocked(end: UserActionEnd) {
     setBlocking(false);
     if (end.kind === 'done') {
+      clearSessions();
       toast(messages.userBlocked);
       readAgain();
       return;
@@ -238,12 +244,14 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
 
   /** Takes a revoked, or already ended, Session's row away, and moves focus as it goes. */
   function dropSession(target: RevokeTarget) {
-    setLoad((current) => {
-      if (current.kind !== 'ready') return current;
-      const sessions = current.user.sessions;
-      focusAfter.current = focusAfterRevoke(target.index, sessions.length);
-      return { kind: 'ready', user: { ...current.user, sessions: sessions.filter((session) => session.id !== target.id) } };
-    });
+    // The focus target is worked out here, from the rows on screen, so the state updater stays pure.
+    if (load.kind !== 'ready') return;
+    focusAfter.current = focusAfterRevoke(target.index, load.user.sessions.length);
+    setLoad((current) =>
+      current.kind === 'ready'
+        ? { kind: 'ready', user: { ...current.user, sessions: current.user.sessions.filter((session) => session.id !== target.id) } }
+        : current,
+    );
   }
 
   function revoked(end: UserActionEnd) {
@@ -261,7 +269,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   function revokedAll(end: UserActionEnd) {
     setRevokingAll(false);
     if (end.kind === 'done') {
-      setLoad((current) => (current.kind === 'ready' ? { kind: 'ready', user: { ...current.user, sessions: [], moreSessions: false } } : current));
+      clearSessions();
       toast(messages.userSessionsRevokedAll);
       readAgain();
       return;

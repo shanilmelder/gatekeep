@@ -330,7 +330,7 @@ public static class TableRegistry
                 new ColumnGrant(Update, ["email_verified_at", "terms_accepted_url", "terms_accepted_at"]),
             ],
             // Story 4.7: the expired-state purge also finds an abandoned, unverified sign-up's User.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at", "blocked_at"])],
             [Admin] =
             [
                 new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_at", "blocked_at"]),

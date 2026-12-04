@@ -3,9 +3,9 @@ title: 'Story 5.4: Block, unblock and revoke a User'
 type: 'feature'
 created: '2026-12-04'
 baseline_revision: 'cb8c86c9a1e932ed131c6ce76c328d6fcdf3b8ed'
-status: 'in-review'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-5-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-5-3-create-a-user-and-send-verification.md'
@@ -159,6 +159,37 @@ deferred: []
 
 ## Review Triage Log
 
+Four reviewers on 03bc84c (Blind Hunter 14, Edge Case Hunter 8, Verification Gap 10, Intent Alignment 3): 35 findings, 9 duplicates folded. Tally: high 1, medium 4, low 21, rejected 9.
+
+**Patched**
+- [high] Verification link and Continue (`SignUpService`) started a Session for a User blocked while at Registered → Blocked step, no Session (BH1, EC1).
+- [medium] Sign-in read `blocked_at` unlocked, so a sign-in racing a Block could keep a Session → re-checked under a row lock before the Session starts (BH2, EC2).
+- [medium] The expired-state purge could delete a blocked self-signed-up User → it skips `blocked_at IS NOT NULL`, with gk_worker SELECT on it (BH4).
+- [medium] Blocked before VerificationRequired was untested for an unverified User → test added (VG1).
+- [medium] The blocked sign-in writing nothing was unasserted → test added (VG2).
+- [low] `Blocked = false` defaults fail open → required parameters (BH6).
+- [low] Side effect inside a `setLoad` updater → moved out (BH14).
+- [low] Sessions stayed listed after Block until the re-read → cleared straight away (EC7).
+- [low] Tests: Block/Unblock 401, Unblock 409/503, Revoke-one 404/503, Revoke-all actor events, the burnt refresh token, the `id DESC` tie-break (VG3-8).
+
+**Deferred**
+- [low] The code grant has no block check (BH3). The Block's User-scope revoke ends earlier codes' authorizations, and the patched paths issue no new ones.
+- [low] Send verification still works on a blocked User through the API (BH7). Setup starts no Session.
+- [low] Revoke all is hidden when no Session is listed (BH12). Unblock has no pending state (BH13).
+- [low] The Session-scope revoke event has no target (EC3). This is existing `SessionRevocation` behaviour.
+- [low] A 404 on Revoke-one when the User is the thing that's gone (EC6). The quiet-ref race on navigation (EC8). The Block/Unblock/Revoke-all 404 page (VG9). Atomicity of block plus revoke under failure (VG10).
+
+**Rejected**
+- No audit for a blocked sign-in (BH5): the spec says nothing is written, the same as for `VerificationRequired`.
+- An expired but unended Session is revocable (BH8, EC5): the spec defines live as `ended_at IS NULL`.
+- `active`/`unverified` now exclude blocked Users (BH9): the spec decided this.
+- The Blocked step version (BH10): the transaction stays at Password, and the rate limits still apply.
+- A full User read in revoke-all (BH11).
+- Sign-out racing a revoke returns 204 (EC4).
+- Focus moves to the row above after the last row is revoked (IA1): a sensible accessibility choice.
+- The cookie ban lives only in CanaryFlows (IA2): `UserDetailApiTests` has no cookie to ban.
+- Extra error copy (IA3).
+
 ## Design Notes
 
 - **`ses_` is not a Session identifier in NFR-3's sense:** that term means the `__Host-gk_session` cookie value, which is stored only as `id_hash`. `ses_` is the row ID that every Application already receives as `sid`. Esm chose to expose it on 2026-12-04, so the bans move from `ses_` to `id_hash` and the cookie value.
@@ -169,3 +200,32 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker and regenerate the contract: `docker compose -f deploy/compose.dev.yaml run --rm --build -v "<repo>:/out" tests sh deploy/docker/api-contract.sh --write /out` -- expected: only the four routes, the session `id` and the `blocked` status change.
+
+## Auto Run Result
+
+Story 5.4 is built. It was reviewed by four reviewers in parallel, and the findings were patched. CI on the first commit (03bc84c) passed every job. The review patches follow in the next commit, and CI checks them before the merge.
+
+Built:
+- Block, Unblock, Revoke one and Revoke all routes, with `tenant.users.manage` checked again in Management.
+- Block revokes every Session and Token Family with `user_blocked`, through the one revocation path.
+- The `blocked` status, and the `ses_` ID on User-detail Sessions.
+- A Blocked sign-in outcome that is shown only after the correct password, on the password, Continue and verification-link paths. Each re-checks the block under a `FOR SHARE` row lock just before the Session starts.
+- A refresh for a blocked User is refused.
+- The Hosted blocked screen, plus the dashboard Actions menu, modals and Session Revoke.
+- Migration `20261205000000_UserBlock`: gk_admin may write `blocked_at`, and gk_worker may only read it.
+- The purge spares blocked Users.
+
+FR-48 "User blocked" and "Admin revoke" are covered.
+
+`followup_review_recommended` is true. The review found a high-severity bypass (Continue and the verification link started a Session for a blocked User) and a race with sign-in. Both are patched and covered by tests, but a second look at `SignUpService` and the `FOR SHARE` hold is worth it.
+
+**Files changed (main):**
+- `src/Adapters/Postgres/Migrations/Migration20261205000000UserBlock.cs`, `Schema/TableRegistry.cs`: the column and grants.
+- `src/Modules/Identity/Core/{IdentityService,UserDirectoryReader,IdentityExpiredStatePurge}.cs` and Contracts: block, unblock, the hold, status, the purge.
+- `src/Modules/Authentication/Core/{SignInService,SignUpService}.cs` and Contracts: the Blocked outcome.
+- `src/Modules/Management/Core/UserManagement.cs` and Contracts: the four commands.
+- `src/Modules/Sessions/Core/SessionDirectoryReader.cs`: `ses_` IDs and the open-Session check.
+- `src/Modules/Protocol/Core/{HostedSignIn,RefreshTokens}.cs`, `Contracts/StepResponse.cs`: the blocked step and refresh refusal.
+- `src/Gatekeep.Host.Admin/{UsersApi,AdminApi,AdminOpenApi,AdminResponses}.cs`: the routes.
+- `apps/admin-dashboard/src/shell/{UserDetailPage,BlockUserModal}.tsx`, `users.ts`; `packages/hosted-screens/src/BlockedAccountScreen.tsx`; `apps/hosted-login/src/*`: the UI.
+- Tests: `tests/Isolation/Users/UserBlockApiTests.cs` (new), `PasswordCredentialTableTests`, `TenantTablesTests`, `UserDetailApiTests`, `AdminCredentialIsolationTests`, `Fr48TriggerRegistry`, `RouteRegistry`, `CanaryFlows`; browser specs `admin-user-detail`, `admin-users`, `hosted-blocked`.

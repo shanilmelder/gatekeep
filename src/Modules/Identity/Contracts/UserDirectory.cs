@@ -28,7 +28,7 @@ public sealed record UserDirectoryEntry(
     Guid? ConnectionId,
     bool Verified,
     DateTimeOffset CreatedAt,
-    bool Blocked = false);
+    bool Blocked);
 
 /// <summary>One page of Users, newest first, and the last one's ID when an older page follows, else null.</summary>
 public sealed record UserDirectoryPage(IReadOnlyList<UserDirectoryEntry> Users, Guid? NextAfter);

@@ -36,7 +36,7 @@ public sealed record SignInAccount(
     string? PasswordHash,
     Guid? ConnectionId,
     DateTimeOffset? EmailVerifiedAt,
-    bool Blocked = false);
+    bool Blocked);
 
 /// <summary>A password credential as sign-up reads it back (Story 4.7): its User, whether it is active, and whether the User's email is verified.</summary>
 public sealed record CredentialState(Guid UserId, bool Active, bool UserVerified);
@@ -359,4 +359,14 @@ public interface IIdentity
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]
     Task<UserBlockStatus> UnblockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether <paramref name="userId"/> may start a Session now (Story 5.4): true for a User of the context's Tenant that
+    /// isn't blocked. Called right before a Session starts, in the same transaction. It reads the User's row
+    /// <c>FOR SHARE</c>, so the row stays locked until that transaction ends: a Block's update waits for it, and the
+    /// revocation that follows the Block sees the Session it started. A Block not yet finished makes this wait, then read
+    /// the User as blocked. False for an unknown User.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<bool> HoldUnblockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 }

@@ -11,6 +11,7 @@ using Gatekeep.Tests.Isolation.Custody;
 using Gatekeep.Tests.Isolation.Identity;
 using Gatekeep.Tests.Isolation.Protocol;
 using Npgsql;
+using SignInSteps = Gatekeep.Modules.Authentication.Contracts.SignInSteps;
 using Xunit;
 using static Gatekeep.Tests.Isolation.Tenancy.TenantRequests;
 
@@ -172,7 +173,7 @@ public sealed class UserBlockApiTests(PostgresFixture postgres)
         var user = await InsertUserAsync(host, tenant, "revoke.all@x.test");
         var quiet = await InsertUserAsync(host, tenant, "no.sessions@x.test");
         var sessions = new[] { await InsertSessionAsync(host, tenant, user, application), await InsertSessionAsync(host, tenant, user, application) };
-        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, "editor");
+        var (cookie, csrf, admin) = await RoleSessionAsync(host, tenant, "editor");
 
         using (var response = await ActionAsync(host, cookie, csrf, HttpMethod.Delete, SessionsPath(tenant, Public(user)), tenant))
         {
@@ -187,6 +188,15 @@ public sealed class UserBlockApiTests(PostgresFixture postgres)
         using (var none = await ActionAsync(host, cookie, csrf, HttpMethod.Delete, SessionsPath(tenant, Public(quiet)), tenant))
         {
             Assert.Equal(HttpStatusCode.NoContent, none.StatusCode);
+        }
+
+        // One sessions.access.revoked per call, by the Admin, about its User: the User with no Session's call too.
+        Assert.Equal(2L, await TenantEventsAsync(host, tenant, Revoked));
+        foreach (var target in new[] { user, quiet })
+        {
+            Assert.Equal(1L, await host.ScalarAsync<long>(
+                $"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenant}' AND type_code = '{Revoked}' AND actor_kind = 'admin' "
+                + $"AND actor_id = '{admin}' AND target_kind = 'user' AND target_id = '{target}'"));
         }
 
         // Revoking isn't blocking.
@@ -460,10 +470,14 @@ public sealed class UserBlockSignInTests(PostgresFixture postgres, OpenBaoFixtur
             Assert.Equal(JsonValueKind.Null, blocked.RootElement.GetProperty("csrfToken").ValueKind);
         }
 
-        // No Session, code or completed transaction.
+        // No Session, code or completed transaction, and no sign-in event of either kind about the User.
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
         Assert.Equal(0L, await flow.RowsAsync("authorization"));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "completed_at IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("audit_event", $"type_code = 'authentication.signin.succeeded' AND target_id = '{user}'"));
+        Assert.Equal(0L, await flow.RowsAsync("audit_event", $"type_code = 'authentication.signin.failed' AND target_id = '{user}'"));
+        // The transaction is still at the Password step: only the identifier is done.
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"completed_steps = ARRAY['{SignInSteps.Identifier}']::text[]"));
 
         // A wrong password stays the uniform Incorrect: Blocked is never shown before the password is right.
         var wrong = await flow.BeginAsync(host, HostA);
@@ -504,5 +518,104 @@ public sealed class UserBlockSignInTests(PostgresFixture postgres, OpenBaoFixtur
 
         Assert.Equal("invalid_grant", refused.Error);
         Assert.False(refused.Body.RootElement.TryGetProperty("access_token", out _));
+
+        // The refused token was burnt: unblocking the User doesn't make it usable again.
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET blocked_at = NULL WHERE id = '{flow.UserA}'");
+        using var again = await CodeFlow.RefreshAsync(host, HostA, flow.ClientA.ClientId, flow.ClientA.Secret, issued.RefreshToken);
+
+        Assert.Equal("invalid_grant", again.Error);
+        Assert.False(again.Body.RootElement.TryGetProperty("access_token", out _));
+    }
+
+    /// <summary>
+    /// T1: a blocked User whose email isn't verified gets the <c>blocked</c> step for its correct password, before Email
+    /// verification required: no link, no email job and no move to Registered.
+    /// </summary>
+    [Fact]
+    public async Task A_blocked_unverified_Users_correct_password_is_the_blocked_step_and_sends_no_link()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        var (user, _) = await flow.AddPasswordUserAsync(Known, verified: false);
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET blocked_at = now() WHERE id = '{user}'");
+        await using var host = await flow.StartHostAsync();
+        var jobs = host.Jobs.Jobs.Count;
+
+        var browser = await flow.BeginAsync(host, HostA);
+        using (var password = await browser.IdentifyAsync(Known))
+        using (var blocked = await browser.LogInAsync(password, SignUpFlow.Password))
+        {
+            Assert.Equal(StepNames.Blocked, SignUpFlow.Name(blocked));
+        }
+
+        Assert.Equal(0L, await flow.RowsAsync("one_time_token"));
+        Assert.Equal(jobs, host.Jobs.Jobs.Count);
+        Assert.Equal(0L, await flow.EmailJobsAsync());
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", $"('{SignInSteps.Registered}' = ANY(completed_steps) OR signup_user_id IS NOT NULL)"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+    }
+
+    /// <summary>
+    /// P1: a sign-up waiting at Email verification required whose User an Admin then blocks gets no Session from "I've
+    /// verified — continue", even with the email verified in another browser: the <c>blocked</c> step, no Session, no code.
+    /// </summary>
+    [Fact]
+    public async Task Continue_after_a_block_is_the_blocked_step_and_starts_no_Session()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync(signUpLimits: SignUpFlow.Generous);
+        var (browser, verify) = await flow.SignUpAsync(host, HostA, Known);
+        using (verify)
+        {
+            Assert.Equal(StepNames.VerifyEmail, SignUpFlow.Name(verify));
+            var link = host.Jobs.LastLink();
+            var user = await flow.UserAsync(Known);
+
+            // Verified in another browser, which starts no Session, then blocked.
+            var other = new SignUpBrowser(new HostedBrowser(host, HostA), Pkce.New());
+            using (var verified = await other.OpenLinkAsync(link))
+            {
+                Assert.Equal(StepNames.EmailVerified, SignUpFlow.Name(verified));
+            }
+
+            await flow.Database.ExecuteAsync($"UPDATE \"user\" SET blocked_at = now() WHERE id = '{user}'");
+
+            using (var continued = await browser.ContinueAsync(verify))
+            {
+                Assert.Equal(StepNames.Blocked, SignUpFlow.Name(continued));
+            }
+
+            Assert.Equal(0L, await flow.RowsAsync("user_session"));
+            Assert.Equal(0L, await flow.RowsAsync("authorization"));
+            Assert.Equal(0L, await flow.RowsAsync("signin_transaction", $"'{SignInSteps.Authenticated}' = ANY(completed_steps)"));
+        }
+    }
+
+    /// <summary>
+    /// P1: the verification link of a sign-up whose User an Admin blocked meanwhile, opened in the browser that signed up,
+    /// still verifies the email but starts no Session: the <c>blocked</c> step, no Session, no code.
+    /// </summary>
+    [Fact]
+    public async Task The_verification_link_after_a_block_is_the_blocked_step_and_starts_no_Session()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync(signUpLimits: SignUpFlow.Generous);
+        var (browser, verify) = await flow.SignUpAsync(host, HostA, Known);
+        using (verify)
+        {
+            Assert.Equal(StepNames.VerifyEmail, SignUpFlow.Name(verify));
+            var link = host.Jobs.LastLink();
+            var user = await flow.UserAsync(Known);
+            await flow.Database.ExecuteAsync($"UPDATE \"user\" SET blocked_at = now() WHERE id = '{user}'");
+
+            using (var opened = await browser.OpenLinkAsync(link))
+            {
+                Assert.Equal(StepNames.Blocked, SignUpFlow.Name(opened));
+            }
+
+            Assert.Equal(0L, await flow.RowsAsync("user_session"));
+            Assert.Equal(0L, await flow.RowsAsync("authorization"));
+            Assert.Equal(0L, await flow.RowsAsync("signin_transaction", $"'{SignInSteps.Authenticated}' = ANY(completed_steps)"));
+            Assert.Equal(1L, await flow.RowsAsync("user", $"id = '{user}' AND email_verified_at IS NOT NULL"));
+        }
     }
 }
