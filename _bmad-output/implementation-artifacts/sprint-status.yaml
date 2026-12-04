@@ -114,7 +114,7 @@ development_status:
   epic-5: backlog
   5-1-search-users-by-field: done
   5-2-view-a-user-s-profile-and-sessions: done
-  5-3-create-a-user-and-send-verification: backlog
+  5-3-create-a-user-and-send-verification: in-progress
   5-4-block-unblock-and-revoke-a-user: backlog
   5-5-delete-a-user: backlog
   5-6-manage-roles: backlog
