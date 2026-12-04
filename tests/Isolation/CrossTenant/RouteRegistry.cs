@@ -119,6 +119,8 @@ public static class RouteRegistry
         new("POST", "/api/v1/tenants/{tenantId}/users/{userId}/unblock", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("DELETE", "/api/v1/tenants/{tenantId}/users/{userId}/sessions/{sessionId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["sessionId"] = "ses_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("DELETE", "/api/v1/tenants/{tenantId}/users/{userId}/sessions", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+        // Story 5.5: delete a User.
+        new("DELETE", "/api/v1/tenants/{tenantId}/users/{userId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("GET", "/api/v1/tenants/{tenantId}/applications/{applicationId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["applicationId"] = "app_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("PUT", "/api/v1/tenants/{tenantId}/label", CaseKind.TenantPath, Body: """{"label":"staging"}"""),
         new("POST", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath, Body: """{"name":"Cross-Tenant","type":"spa"}"""),

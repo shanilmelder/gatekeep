@@ -262,9 +262,9 @@ internal sealed class RefuseLateRefreshes(TokenRequestTransaction transaction, T
             ? await services.Sessions.FindFamilyAsync(transaction.Context, authorizationId, context.CancellationToken)
             : null;
         // Story 5.4: a blocked User's family is revoked by the block itself; one still valid here (a token issued in a race
-        // with the block) is refused all the same, and burnt.
+        // with the block) is refused all the same, and burnt. Story 5.5: so is a deleted User's, until its purge removes it.
         var blocked = family is { IsValid: true }
-            && await IdentityContract.IsUserBlockedAsync(transaction.Context, family.UserId, context.CancellationToken);
+            && await IdentityContract.IsUserBlockedOrDeletedAsync(transaction.Context, family.UserId, context.CancellationToken);
         if (family is { IsValid: true } && !blocked)
         {
             return;
@@ -273,7 +273,7 @@ internal sealed class RefuseLateRefreshes(TokenRequestTransaction transaction, T
         // Redeemed, then refused: the burn is kept, so the token can't be used again (Story 2.2's carry-over).
         transaction.KeepOnFailure((log, cancellationToken) => services.Sessions.BurnRefreshTokenAsync(log, tokenId, cancellationToken));
         services.Logger?.LogInformation(
-            blocked ? "A refresh was refused: its User is blocked." : "A refresh was refused: its Token Family was revoked while it ran.");
+            blocked ? "A refresh was refused: its User is blocked or deleted." : "A refresh was refused: its Token Family was revoked while it ran.");
         context.Reject(Errors.InvalidGrant, RefreshTokens.NoLongerValidDescription);
     }
 }

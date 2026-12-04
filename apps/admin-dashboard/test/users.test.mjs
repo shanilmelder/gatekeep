@@ -157,10 +157,10 @@ describe('Block, unblock and revoke', () => {
     for (const status of ['active', 'unverified', 'blocked']) assert.deepEqual(userActions(status, false), []);
   });
 
-  it('offers Send verification while unverified, then Block, or Unblock for a blocked User', () => {
-    assert.deepEqual(userActions('unverified', true), ['sendVerification', 'block']);
-    assert.deepEqual(userActions('active', true), ['block']);
-    assert.deepEqual(userActions('blocked', true), ['unblock']);
+  it('offers Send verification while unverified, then Block, or Unblock for a blocked User, then Delete last', () => {
+    assert.deepEqual(userActions('unverified', true), ['sendVerification', 'block', 'delete']);
+    assert.deepEqual(userActions('active', true), ['block', 'delete']);
+    assert.deepEqual(userActions('blocked', true), ['unblock', 'delete']);
   });
 
   it('moves focus to the row taking the revoked one\'s place, the new last row, or the tab when none is left', () => {

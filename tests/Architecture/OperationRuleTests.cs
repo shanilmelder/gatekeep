@@ -59,9 +59,32 @@ public class OperationRuleTests
 
         // Story 3.5: a deleted Application's purge, one Tenant stage calling every owning module in one transaction, and no completion.
         Assert.Contains(types, t => t.Type == "directory.application.purge" && !t.HasCompletion && t.StageKinds.SequenceEqual(["Tenant"]));
+
+        // Story 5.5: a deleted User's purge, the same shape.
+        Assert.Contains(types, t => t.Type == "identity.user.purge" && !t.HasCompletion && t.StageKinds.SequenceEqual(["Tenant"]));
         Assert.Equal(
-            ["audit.chain.purge", "directory.application.purge", "tenancy.tenant.create", "tenancy.tenant.delete"],
+            ["audit.chain.purge", "directory.application.purge", "identity.user.purge", "tenancy.tenant.create", "tenancy.tenant.delete"],
             types.Select(t => t.Type).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Story 5.5: the User purge is one stage too, purging Sessions, Authentication, then Identity, as Tenant deletion's purge
+    /// list orders the same modules: Sessions' and sign-in transactions' rows reference Users.
+    /// </summary>
+    [Fact]
+    public void User_purge_is_one_stage_purging_in_the_Tenant_purge_order()
+    {
+        var assembly = Assembly.LoadFrom(Path.Combine(Root, "src/Modules/Operations", Output(), "Gatekeep.Modules.Operations.dll"));
+        var contract = assembly.GetType("Gatekeep.Modules.Operations.Contracts.OperationsContract", throwOnError: true)!;
+        var stages = ((IEnumerable)contract.GetProperty("UserPurgeStages")!.GetValue(null)!).Cast<object>().Select(s => s.ToString()!).ToList();
+        var owners = ((IEnumerable)contract.GetProperty("UserPurgeModules")!.GetValue(null)!).Cast<string>().ToList();
+
+        Assert.Equal(["identity.user.purge"], stages);
+        Assert.Equal(["Sessions", "Authentication", "Identity"], owners);
+
+        var modules = PurgeModules();
+        Assert.All(owners, o => Assert.Contains(o, modules));
+        Assert.Equal(owners, owners.OrderBy(o => modules.IndexOf(o)));
     }
 
     /// <summary>

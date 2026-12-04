@@ -181,7 +181,9 @@ internal static class ProductionJobs
                 new DateOnly(2026, 11, 16),
                 "Takes no parameter. In its own scope it reads only the IDs of active Tenants and the job table. For each "
                 + "Tenant it enqueues one sessions.expired_state.purge job in that Tenant's own scope, unless one is already "
-                + "waiting there. It deletes nothing: the purge job does.")),
+                + "waiting there. It deletes nothing: the purge job does. Story 5.5: for a Tenant that still has a User whose "
+                + "deleted_at is set, which it reads only the existence of, it starts the Tenant's identity.user.purge "
+                + "Operation in its own Deployment scope when none is active, or retries the active one when it failed.")),
         new JobDefinition(
             PurgeExpiredState,
             JobScope.Tenant,

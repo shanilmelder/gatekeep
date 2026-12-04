@@ -1157,6 +1157,14 @@ export interface Messages {
   userSessionsRevokeAllConfirm: string;
   userSessionsRevokedAll: string;
   userSessionsRevokeAllFailed: string;
+  /** Story 5.5: the Actions menu's Delete user, its typed confirmation and its toast. */
+  userDelete: string;
+  userDeleteTitle: string;
+  userDeleteBody: string;
+  userDeleteConfirmLabel: string;
+  userDeleteConfirm: string;
+  userDeleted: string;
+  userDeleteFailed: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -1974,6 +1982,13 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   userSessionsRevokeAllConfirm: 'Revoke all',
   userSessionsRevokedAll: 'All sessions revoked',
   userSessionsRevokeAllFailed: "Couldn't revoke the sessions.",
+  userDelete: 'Delete user',
+  userDeleteTitle: 'Delete {email}?',
+  userDeleteBody: 'This permanently removes the user, their sessions and sign-in data. The Log keeps its record. This cannot be undone.',
+  userDeleteConfirmLabel: 'Type {email} to confirm',
+  userDeleteConfirm: 'Delete user',
+  userDeleted: 'User deleted',
+  userDeleteFailed: "Couldn't delete the user.",
 });
 
 /**

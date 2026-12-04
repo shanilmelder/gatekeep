@@ -373,6 +373,8 @@ public class CapabilityRuleTests
         ("post /api/v1/tenants/{tenantId}/users/{userId}/unblock", "tenant.users.manage", true),
         ("delete /api/v1/tenants/{tenantId}/users/{userId}/sessions/{sessionId}", "tenant.users.manage", true),
         ("delete /api/v1/tenants/{tenantId}/users/{userId}/sessions", "tenant.users.manage", true),
+        // Story 5.5: delete a User; its purge runs as an Operation.
+        ("delete /api/v1/tenants/{tenantId}/users/{userId}", "tenant.users.manage", true),
     ];
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] ConnectionRoutes =

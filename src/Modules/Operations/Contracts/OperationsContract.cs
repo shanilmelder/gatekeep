@@ -129,8 +129,30 @@ public static class OperationsContract
     public static IReadOnlyList<string> ApplicationPurgeModules => ApplicationPurge.PurgeModules;
 
     /// <summary>
+    /// Removes the rows of a Tenant's deleted Users from each owning module (Story 5.5, AD-30): Sessions' tokens, Token
+    /// Families and Sessions, Authentication's sign-in transactions, then Identity's links, password credentials, password
+    /// history and the Users, all in its one Tenant stage's transaction, for the deleted Users that stage reads once. A User's
+    /// deletion starts it scoped to the Tenant, with one step for <see cref="UserPurgeStages"/>. It purges every deleted User of
+    /// the Tenant, so one active Operation serves every deletion; one deleted after its read is left for the next.
+    /// </summary>
+    public static OperationType UserPurgeOperation => UserPurge.Type;
+
+    /// <summary>The User purge's stages: its one Tenant stage, <c>identity.user.purge</c>.</summary>
+    public static IReadOnlyList<OperationCode> UserPurgeStages => UserPurge.Stages;
+
+    /// <summary>The modules the User purge's stage purges, in order: Sessions, Authentication, then Identity.</summary>
+    public static IReadOnlyList<string> UserPurgeModules => UserPurge.PurgeModules;
+
+    /// <summary>
+    /// Every <c>tenant</c> table the User purge deletes a deleted User's rows from, in order. Every <c>tenant</c> table that
+    /// references <c>"user"</c>, directly or through a chain of foreign keys, must be listed (the registry test holds it).
+    /// </summary>
+    public static IReadOnlyList<string> UserPurgeTables => UserPurge.Tables;
+
+    /// <summary>
     /// The code-owned production Operation types: <see cref="PurgeChainOperation"/>,
-    /// <see cref="TenantCreationOperation"/>, <see cref="TenantDeletionOperation"/> and <see cref="ApplicationPurgeOperation"/>.
+    /// <see cref="TenantCreationOperation"/>, <see cref="TenantDeletionOperation"/>, <see cref="ApplicationPurgeOperation"/>
+    /// and <see cref="UserPurgeOperation"/>.
     /// </summary>
     public static OperationRegistry ProductionOperationRegistry => ProductionOperations.Registry;
 

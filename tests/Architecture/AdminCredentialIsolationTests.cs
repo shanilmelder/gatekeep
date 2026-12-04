@@ -12,7 +12,7 @@ namespace Gatekeep.Tests.Architecture;
 /// <c>password_credential</c>, Story 5.2's read of <c>user_session</c>'s metadata (never its <c>id_hash</c> or
 /// <c>end_reason</c>), Story 5.3's Create user and Send verification (a User with no credential, a password's status, and
 /// an account setup link's hash inserted, never read, with the one table-level grant, DELETE of unused links), and Story 5.4's
-/// block mark and Session revocation (a Session's public ID and a family's Session), which hold no
+/// block mark and Session revocation (a Session's public ID and a family's Session), and Story 5.5's deletion mark, which hold no
 /// credential; and neither Admins nor the Fido2 adapter reaches
 /// those modules, directly or through another module, in the edge list the build enforces.
 /// </summary>
@@ -51,8 +51,9 @@ public class AdminCredentialIsolationTests
             // the identifier's hash or the end reason. Story 5.3: Create user inserts a User's ID, email, creation time and Admin
             // mark; Send verification reads whether a User holds an active password, and inserts a setup link's hash, never
             // reading one. Story 5.4: Block and Unblock read and set when a User was blocked; Revoke reads a Session's public ID
-            // and a family's Session, which the revocation path's Session and User scopes name. Each table's exemptions are merged, so one named twice must match them all.
-            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants }
+            // and a family's Session, which the revocation path's Session and User scopes name. Story 5.5: Delete reads and sets
+            // when a User was deleted. Each table's exemptions are merged, so one named twice must match them all.
+            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants }
                 .Where(e => e.ContainsKey(name))
                 .ToList();
             if (exemptions.Count != 0)
@@ -82,6 +83,13 @@ public class AdminCredentialIsolationTests
                 "UPDATE blocked_at",
             ],
             Merged([UserSearchGrants, UserCreateGrants, UserBlockGrants], "user"));
+        Assert.Equal(
+            [
+                "INSERT created_at,created_by_admin_at,email,id,tenant_id",
+                "SELECT blocked_at,created_at,deleted_at,email,email_verified_at,id,tenant_id",
+                "UPDATE blocked_at,deleted_at",
+            ],
+            Merged([UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants], "user"));
     }
 
     /// <summary>
@@ -106,6 +114,15 @@ public class AdminCredentialIsolationTests
     private static readonly Dictionary<string, string[]> UserBlockGrants = new(StringComparer.Ordinal)
     {
         ["user"] = ["SELECT blocked_at", "UPDATE blocked_at"],
+    };
+
+    /// <summary>
+    /// Story 5.5's named exemption: gk_admin reads and sets only when a User was deleted. Merged with Stories 5.1's, 5.3's and
+    /// 5.4's for <c>"user"</c>.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> UserDeleteGrants = new(StringComparer.Ordinal)
+    {
+        ["user"] = ["SELECT deleted_at", "UPDATE deleted_at"],
     };
 
     /// <summary>Story 5.3: gk_admin's only table-level grant on a User module table, sorted.</summary>

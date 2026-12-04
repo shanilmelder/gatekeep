@@ -59,6 +59,7 @@ internal static partial class LogCatalogue
         new("identity.password.reset", AuditOutcome.Success, "A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target."),
         new("identity.user.blocked", AuditOutcome.Success, "An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target."),
         new("identity.user.created", AuditOutcome.Success, "An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email."),
+        new("identity.user.deleted", AuditOutcome.Success, "An Admin deleted a User: hidden at once, every Session and Token Family of theirs ended, and their rows purged by an Operation. The Admin is Actor and the User the target; never the email."),
         new("identity.user.email_verified", AuditOutcome.Success, "A User's email was verified by a link, which activated the password it was sent for and removed any other pending one. Names the User only."),
         new("identity.user.password_set", AuditOutcome.Success, "A User set their first password with an Admin's link, which verified their email. The User is Actor and target."),
         new("identity.user.signed_up", AuditOutcome.Success, "A sign-up gave a User a new password, pending its email's verification unless a Dev Tenant turned that off. Names the User only, never the email or password."),

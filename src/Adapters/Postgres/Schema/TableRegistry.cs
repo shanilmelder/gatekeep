@@ -318,6 +318,8 @@ public static class TableRegistry
         // the expired-state purge, as gk_worker, reads so it never deletes an Admin's User.
         // Story 5.4: Block and Unblock, as gk_admin, read and set only when a User was blocked; gk_hosted and gk_worker never
         // write it.
+        // Story 5.5: Delete, as gk_admin, reads and sets only when a User was deleted; the identity.user.purge Operation, as
+        // gk_worker, reads it to find the Users it deletes. gk_hosted never writes it, and user_guard_update keeps it set.
         new("user", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select],
@@ -330,24 +332,24 @@ public static class TableRegistry
                 new ColumnGrant(Update, ["email_verified_at", "terms_accepted_url", "terms_accepted_at"]),
             ],
             // Story 4.7: the expired-state purge also finds an abandoned, unverified sign-up's User.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at", "blocked_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at", "blocked_at", "deleted_at"])],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_at", "blocked_at"]),
+                new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_at", "blocked_at", "deleted_at"]),
                 new ColumnGrant(Insert, ["tenant_id", "id", "email", "created_at", "created_by_admin_at"]),
-                new ColumnGrant(Update, ["blocked_at"]),
+                new ColumnGrant(Update, ["blocked_at", "deleted_at"]),
             ],
-        }, RowGuard),
+        }, ["tenant_row_guard", "user_guard_update"]),
         // Story 4.6: a User's earlier password hashes, created empty. Host.Hosted keeps and reads them (Stories 4.7 and
         // 4.11); a Tenant's deletion purges them before the Users they reference, reading only the tenant_id its WHERE
-        // names, never a hash.
+        // names, never a hash. Story 5.5: a deleted User's purge deletes its history by its User.
         new("password_history", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Delete],
             [Worker] = [Delete],
         }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
         {
-            [Worker] = [new ColumnGrant(Select, ["tenant_id"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
         }, RowGuard),
         // Story 4.7: a User's password, pending until a verification link activates it. Host.Hosted keeps it, changing only
         // its status, hash and update time; a Tenant's deletion and the expired-state purge delete it, never reading a hash.
@@ -387,14 +389,15 @@ public static class TableRegistry
         // one revocation path, reading only the columns its WHERE names and setting only the end. Story 4.3:
         // the expired-state purge, as gk_worker, reads only whether a Session is over. Story 5.2: the User detail, as
         // gk_admin, reads a User's Sessions' metadata, never the identifier's hash or the end reason. Story 5.4: and the row ID,
-        // the public ses_ ID an Application already receives as sid, so an Admin can revoke one Session.
+        // the public ses_ ID an Application already receives as sid, so an Admin can revoke one Session. Story 5.5: a deleted
+        // User's purge, as gk_worker, deletes its Sessions by their User.
         new("user_session", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Update],
             [Worker] = [Delete],
         }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
         {
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "ended_at", "idle_expires_at", "absolute_expires_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "ended_at", "idle_expires_at", "absolute_expires_at", "user_id"])],
             [Admin] =
             [
                 new ColumnGrant(Select, ["tenant_id", "id", "user_id", "amr", "auth_time", "connection_id", "idle_expires_at", "absolute_expires_at", "created_at", "ended_at"]),
@@ -405,7 +408,8 @@ public static class TableRegistry
         // only the columns the Sessions stores and the one revocation path write. Story 3.5: an
         // Application's deletion, as gk_admin, revokes its families and tokens by that one path, reading
         // only the columns its WHERE names; its purge, as gk_worker, deletes them by their Application. Story 5.4: a block or an
-        // Admin revoke finds a Session's families by the same path, reading the Session they belong to.
+        // Admin revoke finds a Session's families by the same path, reading the Session they belong to. Story 5.5: a deleted
+        // User's purge, as gk_worker, deletes its families and tokens by their Session or their usr_ subject.
         new("authorization", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert],
@@ -419,7 +423,7 @@ public static class TableRegistry
                 new ColumnGrant(Update, AuthorizationUpdateColumns),
             ],
             // Story 4.3: the expired-state purge also finds a family no token references and a Session no family anchors.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "application_id", "user_session_id"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "application_id", "user_session_id", "subject"])],
         }, SystemApplicationGuard),
         new("token", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
@@ -435,7 +439,7 @@ public static class TableRegistry
                 new ColumnGrant(Update, AuthorizationUpdateColumns),
             ],
             // Story 4.3: the expired-state purge deletes a token by its expiry.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "authorization_id", "expiration_date"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "authorization_id", "expiration_date", "subject"])],
         }, SystemApplicationGuard),
         // Story 4.2: gk_hosted binds, slides and moves a transaction on (step_version, identifier,
         // authenticated_session_id, completed_at) through its table grants; it still deletes nothing. Story 4.7: a
@@ -449,7 +453,8 @@ public static class TableRegistry
             // Story 3.5: a deleted Application's purge deletes its transactions by their Application.
             // Story 4.3: the expired-state purge deletes them by their expiry.
             // Story 4.7: and finds whether an abandoned sign-up's User is still named by one.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "expires_at", "signup_user_id"])],
+            // Story 5.5: the User purge also deletes a deleted User's transactions by identifier and authenticated Session.
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "expires_at", "signup_user_id", "identifier", "authenticated_session_id"])],
         }, RowGuard),
         new(
             "admin_attempt",

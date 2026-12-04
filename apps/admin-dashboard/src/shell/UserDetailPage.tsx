@@ -22,6 +22,7 @@ import { api } from '../session';
 import { day, failureOf } from './ApplicationsPage';
 import { BlockUserModal, UserActionModal, userActionOutcome, type UserActionEnd } from './BlockUserModal';
 import { useCapabilities } from './capabilities';
+import { DeleteUserModal } from './DeleteUserModal';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UserDetailPage.module.css';
@@ -108,7 +109,7 @@ export interface UserDetailPageProps {
  * email as the title with its status badge, whether it is verified, and a stat strip of the last login and the sign-up
  * date. Then the URL-addressable tabs: Details, the Profile card, every missing value "—"; and Sessions & devices, the
  * User's live Sessions as a table, "No active sessions" when there are none, and a note when only the 50 most recent are
- * shown. No Delete, Roles, Impersonate or Sign out everywhere, and no MFA or History tab. A 404 is "This no longer
+ * shown. No Roles, Impersonate or Sign out everywhere, and no MFA or History tab. A 404 is "This no longer
  * exists." with a link back to Users, a 403 the forbidden page, and any other failure a banner with Retry. Viewers see
  * the same page under the view-only banner, with no action at all.
  *
@@ -121,6 +122,9 @@ export interface UserDetailPageProps {
  * Blocked status badge. On Sessions & devices, each row's Revoke and, under the table, Revoke all sessions, each after
  * a confirmation: a revoked row disappears, with focus on the row taking its place or the tab. Errors as
  * DeleteApplicationModal handles them; a User already blocked or not blocked is a banner, and the page reads it again.
+ *
+ * Story 5.5 adds Delete user, the menu's last item, destructive: a confirmation typing the email exactly, then the
+ * DELETE. A 202 goes back to the Users list with "User deleted"; a 404 is "This no longer exists."
  */
 export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProps) {
   const messages = useMessages();
@@ -137,6 +141,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   const [blocking, setBlocking] = useState(false);
   const [revoking, setRevoking] = useState<RevokeTarget | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // Where focus goes when the Revoke that opened the modal is gone with its row.
   const focusAfter = useRef<number | null>(null);
   // Set at once, before React re-renders, so a second press sends nothing.
@@ -428,14 +433,16 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
     sendVerification: messages.userSendVerification,
     block: messages.userBlock,
     unblock: messages.userUnblock,
+    delete: messages.userDelete,
   } as const;
   const actions: MenuItem[] = userActions(ready.status, canManage).map((action) => ({
     key: action,
     label: actionLabels[action],
-    tone: action === 'block' ? ('destructive' as const) : undefined,
+    tone: action === 'block' || action === 'delete' ? ('destructive' as const) : undefined,
     onSelect: () => {
       if (action === 'sendVerification') void sendVerification();
       else if (action === 'block') setBlocking(true);
+      else if (action === 'delete') setDeleting(true);
       else void unblock();
     },
   }));
@@ -582,6 +589,21 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
         onEnd={revokedAll}
         fallbackFocus={() => document.querySelector<HTMLElement>('[data-testid="user-page"] [role="tab"][aria-selected="true"]')}
         data-testid="revoke-sessions"
+      />
+      <DeleteUserModal
+        user={deleting ? { id: ready.id, email: ready.email ?? null } : null}
+        request={request}
+        tenantId={tenantId}
+        onClose={() => setDeleting(false)}
+        onDeleted={() => {
+          setDeleting(false);
+          navigate(listHref);
+          toast(messages.userDeleted);
+        }}
+        onGone={() => {
+          setDeleting(false);
+          setLoad({ kind: 'notFound' });
+        }}
       />
     </SectionPage>
   );

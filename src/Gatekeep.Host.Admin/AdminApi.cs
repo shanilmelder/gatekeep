@@ -1207,6 +1207,40 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        app.MapDelete(
+                "/api/v1/tenants/{tenantId}/users/{userId}",
+                static (HttpContext context, AdminApiServices services) => UsersApi.DeleteAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription))
+            .WithName("DeleteUser")
+            .WithTags(TenantTag)
+            .WithSummary("Delete one of the path Tenant's Users: hide it and end its access now, and purge its rows by an Operation.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.users.manage; no fresh assertion and no " +
+                "body. In one transaction, in the Tenant's own scope, it marks the User deleted, so the Users list, search, " +
+                "detail, every User route and Hosted Login treat it as unknown at once; ends every Session of the User and " +
+                "revokes every Token Family anchored to them, with the reason user_deleted and sessions.access.revoked by the " +
+                "caller; and writes identity.user.deleted by the caller, with no email. Access tokens already issued stay valid " +
+                "until they expire. There is no undelete. Then it starts the Tenant's identity.user.purge Operation, which " +
+                "removes the rows of every deleted User of the Tenant, module by module, and never the Log's records: 202 with " +
+                "that Operation, and Location naming it under /api/v1/tenants/{tenantId}/operations. When one is already " +
+                "running for the Tenant, it is that one; when one has failed, it is retried, rerunning only its failed steps. " +
+                "The deletion commits first and the purge's start after it; a failure before the deletion commits is 503 " +
+                "unavailable with nothing written, and a 503 after it, or a purge that couldn't start, keeps the deletion, " +
+                "which an hourly sweep's Operation purges; the sweep also retries a failed one. Until the purge removes it, " +
+                "a deleted User's address stays taken for Create user and sign-up. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or one already deleted " +
+                "is the same 404 not_found, with nothing written. A malformed, unknown or role-less Tenant, and a Viewer, is 403 " +
+                "access_denied, audited as every Tenant capability refusal is.")
+            .Produces<OperationResponse>(StatusCodes.Status202Accepted)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // The request checks' tenant_mismatch, which every state-changing Tenant route declares.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/api/v1/tenants/{tenantId}/applications/{applicationId}", static (HttpContext context, AdminApiServices services) => ApplicationsApi.GetAsync(context, services))
             .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
             .WithName("GetApplication")
