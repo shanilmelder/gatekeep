@@ -172,6 +172,15 @@ export interface Messages {
   passwordChangedBody: string;
   passwordChangedLogIn: string;
   passwordChangedClose: string;
+  /**
+   * Story 5.3: Set password, Reset password's form for an Admin-created User's setup link: heading, the line naming the
+   * User's email (placeholder: {email}), and primary action; then its Password changed: heading and body.
+   */
+  setPasswordTitle: string;
+  setPasswordFor: string;
+  setPasswordSubmit: string;
+  passwordSetTitle: string;
+  passwordSetBody: string;
   /** The strength meter's label. Placeholder: {level}, one of the three below. */
   strengthMeterLabel: string;
   strengthGood: string;
@@ -1102,6 +1111,23 @@ export interface Messages {
   userSessionsEmpty: string;
   userSessionsMore: string;
   userBackToUsers: string;
+  /** Story 5.3: Create user on the Users page, and Send verification on a User's page. */
+  createUser: string;
+  createUserTitle: string;
+  createUserEmail: string;
+  createUserEmailHelper: string;
+  createUserSubmit: string;
+  createUserEmailRequired: string;
+  createUserEmailTooLong: string;
+  createUserEmailInvalid: string;
+  createUserEmailTaken: string;
+  createUserFailed: string;
+  createUserCreated: string;
+  userSendVerification: string;
+  userVerificationSent: string;
+  userAlreadyVerified: string;
+  userHasPassword: string;
+  userSendVerificationFailed: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -1195,6 +1221,11 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   passwordChangedBody: "You've been signed out everywhere for your security.",
   passwordChangedLogIn: 'Log in',
   passwordChangedClose: 'You can close this page.',
+  setPasswordTitle: 'Set your password',
+  setPasswordFor: 'For {email}',
+  setPasswordSubmit: 'Set password',
+  passwordSetTitle: 'Password set',
+  passwordSetBody: 'You can now sign in.',
   strengthMeterLabel: 'Password strength: {level}',
   strengthGood: 'Good',
   strengthExcellent: 'Excellent',
@@ -1871,6 +1902,22 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   userSessionsEmpty: 'No active sessions',
   userSessionsMore: 'Showing the 50 most recent sessions.',
   userBackToUsers: 'Back to Users',
+  createUser: 'Create user',
+  createUserTitle: 'Create user',
+  createUserEmail: 'Email',
+  createUserEmailHelper: 'The user sets their own password from the verification email you send next.',
+  createUserSubmit: 'Create user',
+  createUserEmailRequired: 'Enter an email address.',
+  createUserEmailTooLong: 'Use at most 254 characters.',
+  createUserEmailInvalid: 'Enter an email address, such as name@example.com, with no spaces.',
+  createUserEmailTaken: 'A user with this email already exists in this tenant.',
+  createUserFailed: "Couldn't create the user.",
+  createUserCreated: 'User created',
+  userSendVerification: 'Send verification',
+  userVerificationSent: 'Verification email sent',
+  userAlreadyVerified: 'This user is already verified.',
+  userHasPassword: 'This user already has a password.',
+  userSendVerificationFailed: "Couldn't send the verification email.",
 });
 
 /**

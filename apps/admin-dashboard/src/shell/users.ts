@@ -5,6 +5,8 @@
 //
 // Story 5.2 adds the User detail's path, its Sessions' method labels and the last login's relative time.
 //
+// Story 5.3 adds the Create user email's refusal reasons and when a User's page offers Send verification.
+//
 // This module is plain TypeScript with type-only imports, so Node runs its tests directly (test/users.test.mjs).
 
 import type { UserResponse, UsersQuery } from '@gatekeep/api-client';
@@ -148,6 +150,22 @@ export function statusLabel(status: UserResponse['status']): 'usersStatusActive'
     default:
       return unknownStatus(status);
   }
+}
+
+/** Why the server refused a created User's email (Story 5.3): required, too_long or invalid. */
+export type CreateUserReason = 'required' | 'too_long' | 'invalid';
+
+/** The reason a 400 `user_invalid` gives for the email, read as one of the three; a missing or new one is invalid. */
+export function createUserReason(reason: unknown): CreateUserReason {
+  return reason === 'required' || reason === 'too_long' ? reason : 'invalid';
+}
+
+/**
+ * Whether a User's page offers Send verification (Story 5.3): to an Admin holding tenant.users.manage, for a User still
+ * unverified. The server decides again, and refuses a verified User or one with a password with 409.
+ */
+export function canSendVerification(status: UserResponse['status'], canManage: boolean): boolean {
+  return canManage && status === 'unverified';
 }
 
 function unknownStatus(status: never): never {

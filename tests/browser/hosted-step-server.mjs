@@ -67,6 +67,14 @@
 // - POST /login/api/logout, with the Session-bound logout CSRF token: logged_out, its redirectTo the registered logout URL
 //   with the state when the parameters posted back are logout_redirect's, else null.
 //
+// Story 5.3: a setup link's fixtures and request, for hosted-setup.spec.ts: set_password (a usable setup link's page, opened
+// at /login/verify-email with ?token=, as the verification email's link is) and setup_link_expired (Link expired for an
+// unusable setup link: no link kept, so no "Send a new link"). Password changed's data carries setup, false for a reset's.
+// The stubbed request answers as Host.Hosted does:
+// - POST /login/api/setup/complete, with the setup-link CSRF token: another token gets Link expired with no link; a
+//   confirmation that differs gets Set password with password_mismatch, "aaaaaaaaaaaa" Set password naming the classes
+//   rule, anything else Password changed with setup and "You can close this page.".
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -188,6 +196,12 @@ export const RESET_CSRF = 'fixture-reset-csrf-token';
 /** Story 4.11: the reset link the reset_password page is opened with, in its ?token=. */
 export const RESET_LINK = 'ten_aaaaaaaaaaaaaaaaaaaaaaaaaa.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
 
+/** Story 5.3: the setup-link-bound CSRF token Set password carries, derived as a reset link's is. */
+export const SETUP_CSRF = 'fixture-setup-csrf-token';
+
+/** Story 5.3: the setup link the set_password page is opened with, in its ?token=. */
+export const SETUP_LINK = 'ten_aaaaaaaaaaaaaaaaaaaaaaaaaa.CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC';
+
 /** Story 4.7: the link-bound CSRF token Link expired's "Send a new link" carries. */
 export const LINK_CSRF = 'fixture-link-csrf-token';
 
@@ -264,13 +278,30 @@ const resetLinkExpired = {
   csrfToken: RESET_CSRF,
 };
 
-const passwordChanged = (continueTo) => ({
+const passwordChanged = (continueTo, setup = false) => ({
   step: 'password_changed',
   stepVersion: 1,
   expiresInSeconds: null,
-  data: { tenant: 'Northwind', continueTo },
+  data: { tenant: 'Northwind', continueTo, setup },
   csrfToken: null,
 });
+
+/** Story 5.3: a setup link's steps. */
+const setPassword = (error = null, rules = []) => ({
+  step: 'set_password',
+  stepVersion: 1,
+  expiresInSeconds: null,
+  data: { tenant: 'Northwind', email: 'invited@example.com', policy: { minLength: 12, strength: 'good' }, error, rules },
+  csrfToken: SETUP_CSRF,
+});
+
+const setupLinkExpired = {
+  step: 'link_expired',
+  stepVersion: 1,
+  expiresInSeconds: null,
+  data: { tenant: 'Northwind', token: null, purpose: 'verification' },
+  csrfToken: null,
+};
 
 /** Story 4.13: logout's steps. */
 const logout = (idTokenHint = null, postLogoutRedirectUri = null, state = null, clientId = null) => ({
@@ -318,6 +349,8 @@ const fixtures = {
   reset_link_expired: JSON.stringify(resetLinkExpired),
   password_changed_login: JSON.stringify(passwordChanged('login')),
   password_changed_close: JSON.stringify(passwordChanged('close')),
+  set_password: JSON.stringify(setPassword()),
+  setup_link_expired: JSON.stringify(setupLinkExpired),
   logout: JSON.stringify(logout()),
   logout_redirect: JSON.stringify(logout(ID_TOKEN_HINT, APP_LOGOUT_URL, LOGOUT_STATE)),
   logged_out: JSON.stringify(loggedOut()),
@@ -405,6 +438,10 @@ function answer(pathname, body, csrf) {
       return body.password === 'aaaaaaaaaaaa' ? resetPassword('password_rule', ['classes']) : passwordChanged('close');
     case '/login/api/reset/new-link':
       return linkSent;
+    case '/login/api/setup/complete':
+      if (body.token !== SETUP_LINK) return setupLinkExpired;
+      if (body.password !== body.confirm) return setPassword('password_mismatch');
+      return body.password === 'aaaaaaaaaaaa' ? setPassword('password_rule', ['classes']) : passwordChanged('close', true);
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -425,7 +462,7 @@ function answer(pathname, body, csrf) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five and Story 4.13's one. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one and Story 5.3's one. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -443,6 +480,7 @@ const API_PATHS = new Set([
   '/login/api/reset/complete',
   '/login/api/reset/new-link',
   '/login/api/logout',
+  '/login/api/setup/complete',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -450,7 +488,7 @@ const OK_FIXTURES = new Set([
   'login', 'login_kept', 'login_signup', 'signup', 'signup_excellent', 'signup_terms', 'signup_terms_late', 'verify_email',
   'email_verified_app', 'email_verified_close', 'link_expired', 'link_sent', 'password', 'password_long',
   'forgot_password', 'reset_link_sent', 'reset_password', 'reset_link_expired', 'password_changed_login', 'password_changed_close',
-  'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect',
+  'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -479,7 +517,9 @@ const server = createServer((request, response) => {
             ? [RESET_CSRF]
             : url.pathname === '/login/api/logout'
               ? [LOGOUT_CSRF]
-              : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF];
+              : url.pathname === '/login/api/setup/complete'
+                ? [SETUP_CSRF]
+                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {

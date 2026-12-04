@@ -1,20 +1,30 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using Gatekeep.Kernel.Audit;
+using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Persistence;
+using Gatekeep.Kernel.Secrets;
 using Gatekeep.Modules.Admins.Contracts;
 using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
 using Gatekeep.Modules.Management.Contracts;
+using Gatekeep.Modules.Notifications.Contracts;
+using Gatekeep.Modules.Operations.Contracts;
 using Gatekeep.Modules.Sessions.Contracts;
 
 namespace Gatekeep.Modules.Management.Core;
 
 /// <summary>
-/// The Users page's list and search (Story 5.1) and the User detail (Story 5.2), over Identity's contract and, for a User's
-/// Sessions, Sessions', with the database Connection read through Directory's: Host.Admin never reaches any of them itself. The capability is decided again here (AD-5).
+/// The Users page's list and search (Story 5.1), the User detail (Story 5.2), and Create user and Send verification (Story
+/// 5.3), over Identity's contract and, for a User's Sessions, Sessions', with the database Connection read through
+/// Directory's and the verification email queued through Operations': Host.Admin never reaches any of them itself. The
+/// capability is decided again here (AD-5).
 /// </summary>
-internal sealed class UserManagement(IAuditAppender appender) : IUserManagement
+internal sealed partial class UserManagement(IAuditAppender appender) : IUserManagement
 {
     private readonly IDirectory _directory = DirectoryContract.CreateDirectory(appender, TimeProvider.System);
+
+    private readonly IIdentity _identity = IdentityContract.CreateIdentity(appender, TimeProvider.System);
 
     private readonly TimeProvider _time = TimeProvider.System;
 
@@ -91,6 +101,99 @@ internal sealed class UserManagement(IAuditAppender appender) : IUserManagement
                 sessions.MoreSessions));
     }
 
+    public async Task<UserCreateResult> CreateAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        string? email,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUsersManage, principal, grant, tenantId))
+        {
+            return new UserCreateResult(UserCreateStatus.Forbidden);
+        }
+
+        // Trimmed, then an address as the Users search checks one: no space or control character, and no longer than any
+        // stored address. It is kept as entered otherwise; the Tenant's uniqueness ignores case.
+        var trimmed = email?.Trim();
+        var refusal = string.IsNullOrEmpty(trimmed) ? ManagementContract.UserEmailRequired
+            : trimmed.Length > SecurityLimits.MaxEmailLength ? ManagementContract.UserEmailTooLong
+            // An address the email worker would refuse as no single mailbox gets no email, so it's refused here too.
+            : !Address().IsMatch(trimmed) || !NotificationsContract.IsSingleMailbox(trimmed) ? ManagementContract.UserEmailInvalid
+            : null;
+        if (refusal is not null)
+        {
+            return new UserCreateResult(UserCreateStatus.Invalid, Reason: refusal);
+        }
+
+        var created = await _identity.CreateUserAsync(tenantContext, ActorOf(principal), trimmed!, cancellationToken);
+        return created is null
+            ? new UserCreateResult(UserCreateStatus.EmailTaken)
+            : new UserCreateResult(
+                UserCreateStatus.Done,
+                new ManagedUser(created.Id, created.Email, null, ManagementContract.UserStatusUnverified, created.CreatedAt));
+    }
+
+    public async Task<UserVerificationStatus> SendVerificationAsync(
+        CommandContext tenantContext,
+        IKeyCustody? custody,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUsersManage, principal, grant, tenantId))
+        {
+            return UserVerificationStatus.Forbidden;
+        }
+
+        var issue = await _identity.IssueAccountSetupLinkAsync(tenantContext, ActorOf(principal), userId, cancellationToken);
+        switch (issue.Status)
+        {
+            case AccountSetupIssueStatus.NotFound:
+                return UserVerificationStatus.NotFound;
+            case AccountSetupIssueStatus.AlreadyVerified:
+                return UserVerificationStatus.AlreadyVerified;
+            case AccountSetupIssueStatus.HasPassword:
+                return UserVerificationStatus.HasPassword;
+        }
+
+        if (custody is null)
+        {
+            return UserVerificationStatus.Unavailable;
+        }
+
+        // The verification template's copy fits a set-password link, and its fixed path is the page that opens one. The link
+        // goes only into the job's credential, which the enqueuer encrypts under the Tenant's payload key: as gk_admin, the
+        // job guard allows it.
+        var link = issue.Token!;
+        var credential = new Secret<byte[]>(link.Use(static value => Encoding.ASCII.GetBytes(value)));
+        try
+        {
+            await OperationsContract.CreateEnqueuer(OperationsContract.ProductionRegistry, custody).EnqueueAsync(
+                tenantContext,
+                NotificationsContract.SendEmailJob,
+                NotificationsContract.EmailPayload(userId, NotificationsContract.VerificationTemplate, credential),
+                runAfter: null,
+                cancellationToken);
+        }
+        catch (KeyCustodyException)
+        {
+            // The link's row is written but not committed: the caller rolls it back with everything else.
+            return UserVerificationStatus.Unavailable;
+        }
+
+        return UserVerificationStatus.Sent;
+    }
+
     private static ManagedUser Managed(UserDirectoryEntry user, Guid? database) => new(
         user.Id,
         user.Email,
@@ -101,4 +204,16 @@ internal sealed class UserManagement(IAuditAppender appender) : IUserManagement
     // v1's one Connection: database when it is the Tenant's database Connection, else none shown.
     private static string? ConnectionOf(Guid? connectionId, Guid? database) =>
         database is { } id && connectionId == id ? ManagementContract.DatabaseConnectionId : null;
+
+    /// <summary>Who a write is by: the Admin, or the machine client a Management API token names.</summary>
+    private static Actor ActorOf(Principal principal) => principal switch
+    {
+        AdminPrincipal admin => Actor.Admin(admin.AdminId),
+        MachinePrincipal machine => Actor.Client(machine.ClientId),
+        _ => throw new ArgumentOutOfRangeException(nameof(principal)),
+    };
+
+    // The Users search's address check (Story 5.1): one @, no space or control character on either side.
+    [GeneratedRegex(@"\A[^@\s\p{C}]+@[^@\s\p{C}]+\z")]
+    private static partial Regex Address();
 }

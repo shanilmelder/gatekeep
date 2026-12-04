@@ -9,8 +9,10 @@ namespace Gatekeep.Tests.Architecture;
 /// flow is shared. <c>gk_admin</c>, the role Admin sign-in runs as, holds no grant on any table
 /// Identity, Authentication or Sessions owns, but Story 3.5's revocation columns on <c>token</c> and
 /// <c>"authorization"</c> and Story 9.3's on <c>user_session</c>, Story 5.1's credential-free read of <c>"user"</c> and
-/// <c>password_credential</c>, and Story 5.2's read of <c>user_session</c>'s metadata (never its <c>id</c>, <c>id_hash</c> or
-/// <c>end_reason</c>), which hold no credential; and neither Admins nor the Fido2 adapter reaches
+/// <c>password_credential</c>, Story 5.2's read of <c>user_session</c>'s metadata (never its <c>id</c>, <c>id_hash</c> or
+/// <c>end_reason</c>), and Story 5.3's Create user and Send verification (a User with no credential, a password's status, and
+/// an account setup link's hash inserted, never read, with the one table-level grant, DELETE of unused links), which hold no
+/// credential; and neither Admins nor the Fido2 adapter reaches
 /// those modules, directly or through another module, in the edge list the build enforces.
 /// </summary>
 public class AdminCredentialIsolationTests
@@ -32,7 +34,11 @@ public class AdminCredentialIsolationTests
         foreach (var table in tables)
         {
             var name = (string)Get(table, "Name")!;
-            Assert.DoesNotContain("gk_admin", Roles(Get(table, "Grants")));
+
+            // Story 5.3: the one table-level grant, DELETE of a User's unused account setup links. Every other table has none.
+            Assert.Equal(
+                UserCreateTableGrants.TryGetValue(name, out var tableGrants) ? tableGrants : [],
+                TableGrants(Get(table, "Grants"), "gk_admin"));
 
             // Story 3.5: an Application's deletion revokes its Token Families and tokens through the one revocation
             // path, in Host.Admin's transaction; Story 9.3: a Signing Key revocation may end every Session of its
@@ -41,10 +47,15 @@ public class AdminCredentialIsolationTests
             // Story 5.1: the Users list reads a User's ID, email, verification and creation time, and which Connection its
             // password was made under; never a hash, a credential's status or a terms field. Story 5.2: the User detail reads
             // a User's Sessions' user, methods, authentication time, Connection, expiries, start and end; never the row ID,
-            // the identifier's hash or the end reason.
-            if (RevocationGrants.TryGetValue(name, out var grants) || UserSearchGrants.TryGetValue(name, out grants))
+            // the identifier's hash or the end reason. Story 5.3: Create user inserts a User's ID, email, creation time and Admin
+            // mark; Send verification reads whether a User holds an active password, and inserts a setup link's hash, never
+            // reading one. Each table's exemptions are merged, so one named twice must match them all.
+            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants }
+                .Where(e => e.ContainsKey(name))
+                .ToList();
+            if (exemptions.Count != 0)
             {
-                Assert.Equal(grants, ColumnGrants(Get(table, "ColumnGrants"), "gk_admin"));
+                Assert.Equal(Merged(exemptions, name), ColumnGrants(Get(table, "ColumnGrants"), "gk_admin"));
             }
             else
             {
@@ -52,6 +63,55 @@ public class AdminCredentialIsolationTests
             }
         }
     }
+
+    [Fact]
+    public void Merged_exemptions_union_each_privilege_s_columns()
+    {
+        Assert.Equal(
+            ["INSERT created_at,created_by_admin_at,email,id,tenant_id", "SELECT created_at,email,email_verified_at,id,tenant_id"],
+            Merged([UserSearchGrants, UserCreateGrants], "user"));
+        Assert.Equal(
+            ["SELECT connection_id,status,tenant_id,user_id"],
+            Merged([UserSearchGrants, UserCreateGrants], "password_credential"));
+    }
+
+    /// <summary>
+    /// Story 5.3's named exemption: gk_admin's column grants for Create user and Send verification, sorted. It inserts a User
+    /// with no credential and an account setup link's hash, which it never reads, and reads a password's status, never its hash.
+    /// Merged with Story 5.1's for <c>"user"</c> and <c>password_credential</c>.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> UserCreateGrants = new(StringComparer.Ordinal)
+    {
+        ["user"] = ["INSERT created_at,created_by_admin_at,email,id,tenant_id"],
+        ["password_credential"] = ["SELECT status"],
+        ["one_time_token"] = [
+            "INSERT created_at,expires_at,id,purpose,tenant_id,token_hash,user_id",
+            "SELECT purpose,tenant_id,used_at,user_id",
+        ],
+    };
+
+    /// <summary>Story 5.3: gk_admin's only table-level grant on a User module table, sorted.</summary>
+    private static readonly Dictionary<string, string[]> UserCreateTableGrants = new(StringComparer.Ordinal)
+    {
+        ["one_time_token"] = ["DELETE"],
+    };
+
+    /// <summary>The exemptions' grants for <paramref name="table"/>, each privilege's columns unioned, sorted as <see cref="ColumnGrants"/> gives them.</summary>
+    private static List<string> Merged(IEnumerable<Dictionary<string, string[]>> exemptions, string table) =>
+        [.. exemptions
+            .SelectMany(e => e.TryGetValue(table, out var grants) ? grants : [])
+            .Select(g => g.Split(' ', 2))
+            .GroupBy(g => g[0], StringComparer.Ordinal)
+            .Select(g => $"{g.Key} {string.Join(",", g.SelectMany(p => p[1].Split(',')).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}")
+            .Order(StringComparer.Ordinal)];
+
+    private static List<string> TableGrants(object? grants, string role) =>
+        grants is IEnumerable entries
+            ? [.. entries.Cast<object>()
+                .Where(g => (string)Get(g, "Key")! == role)
+                .SelectMany(g => ((IEnumerable)Get(g, "Value")!).Cast<string>())
+                .Order(StringComparer.Ordinal)]
+            : [];
 
     /// <summary>
     /// gk_admin's column grants on each table the one revocation path writes as it (Stories 3.5 and 9.3), sorted:

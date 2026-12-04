@@ -12,6 +12,7 @@ import {
   SkeletonRows,
   StatusBadge,
   useMessages,
+  useToast,
   useUrlParams,
   type DataTableColumn,
 } from '@gatekeep/ui/admin';
@@ -20,6 +21,7 @@ import { navigate } from '../navigation';
 import { api } from '../session';
 import { day, failureOf } from './ApplicationsPage';
 import { useCapabilities } from './capabilities';
+import { CreateUserModal } from './CreateUserModal';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UsersPage.module.css';
@@ -112,14 +114,17 @@ export interface UsersPageProps {
  * 50 at a time with Load more, searched by one field select (Email, User ID, Connection, Status) and a value, both
  * kept in the URL as `field` and `value`, so a reload, a shared link and Back repeat the search. Search with an
  * empty value is an inline error and sends nothing. Columns: User (the email), Connection, Status as a toned badge,
- * and Created. An unfiltered empty Tenant is "No users yet", with no action until Story 5.3; a search that matches
- * nothing is "No results" with Clear filters. A row's email, or a click anywhere on the row, opens the User (Story 5.2).
+ * and Created. An unfiltered empty Tenant is "No users yet"; a search that matches nothing is "No results" with Clear
+ * filters. A row's email, or a click anywhere on the row, opens the User (Story 5.2). Create user (Story 5.3), in the
+ * header and the empty state, shows only with tenant.users.manage; a create opens the new User's page.
  * There is no Import, Export, bulk bar, checkbox, Organization filter, query bar or total count. Viewers see the same
  * page under the view-only banner. The server decides every request.
  */
 export function UsersPage({ request, tenantId }: UsersPageProps) {
   const messages = useMessages();
-  const { tenantCapabilities } = useCapabilities();
+  const toast = useToast();
+  const { has, tenantCapabilities } = useCapabilities();
+  const canCreate = has('tenant.users.manage');
   const viewOnly = ![...tenantCapabilities].some((capability) => capability.startsWith('tenant.') && capability.endsWith('.manage'));
   const [params, setParams] = useUrlParams(PARAMS);
   const search = searchOf(params);
@@ -129,6 +134,7 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
   const [query, setQuery] = useState<UsersQuery>({});
   const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState<{ kind: 'idle' | 'loading' } | { kind: 'failed'; failure: Failure }>({ kind: 'idle' });
+  const [creating, setCreating] = useState(false);
   // The page's own life: a late Load more answer after a new search or unmount lands nowhere.
   const alive = useRef(new AbortController());
 
@@ -190,6 +196,7 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
   }
 
   const open = (user: UserResponse) => navigate(userPath(tenantId, user.id));
+  const create = () => setCreating(true);
 
   const columns: DataTableColumn<UserResponse>[] = [
     {
@@ -253,7 +260,7 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
             isFiltered(search) ? (
               <EmptyState message={messages.usersNoResults} action={{ label: messages.usersClearFilters, onClick: () => setParams(CLEARED) }} />
             ) : (
-              <EmptyState message={messages.usersEmpty} />
+              <EmptyState message={messages.usersEmpty} action={canCreate ? { label: messages.createUser, onClick: create } : undefined} />
             )
           }
         />
@@ -277,8 +284,20 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
     );
   }
 
+  // The header's Create user, always with the capability; an empty Tenant's empty state carries one too.
   return (
-    <SectionPage title={messages.usersTitle} description={messages.usersDescription} data-testid="users-page">
+    <SectionPage
+      title={messages.usersTitle}
+      description={messages.usersDescription}
+      actions={
+        canCreate ? (
+          <Button variant="primary" onClick={create} data-testid="users-create">
+            {messages.createUser}
+          </Button>
+        ) : undefined
+      }
+      data-testid="users-page"
+    >
       <div className={styles.page}>
         {viewOnly && (
           <Banner tone="info" live={false} data-testid="tenant-view-only">
@@ -319,6 +338,19 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
         </form>
         {body}
       </div>
+      {canCreate && (
+        <CreateUserModal
+          open={creating}
+          request={request}
+          tenantId={tenantId}
+          onClose={() => setCreating(false)}
+          onCreated={(user) => {
+            setCreating(false);
+            toast(messages.createUserCreated);
+            open(user);
+          }}
+        />
+      )}
     </SectionPage>
   );
 }

@@ -215,12 +215,14 @@ internal static class AdminOpenApi
                         schema,
                         "field",
                         [.. ManagementContract.ApplicationSettingsFields.Concat(ManagementContract.ApplicationLifetimeFields).Concat(ManagementContract.ApiFields)
-                            .Concat(ManagementContract.EmailProviderFields).Concat(ManagementContract.ConnectionFields).Distinct(StringComparer.Ordinal)]);
+                            .Concat(ManagementContract.EmailProviderFields).Concat(ManagementContract.ConnectionFields)
+                            .Concat(ManagementContract.UserFields).Distinct(StringComparer.Ordinal)]);
                     Enumerate(
                         schema,
                         "reason",
                         [.. ManagementContract.ApplicationSettingsReasons.Concat(ManagementContract.ApplicationLifetimeReasons).Concat(ManagementContract.ApiReasons)
-                            .Concat(ManagementContract.EmailProviderReasons).Concat(ManagementContract.ConnectionReasons).Distinct(StringComparer.Ordinal)]);
+                            .Concat(ManagementContract.EmailProviderReasons).Concat(ManagementContract.ConnectionReasons)
+                            .Concat(ManagementContract.UserReasons).Distinct(StringComparer.Ordinal)]);
                 }
                 else if (type == typeof(SetPasswordPolicyRequest) || type == typeof(PasswordPolicyResponse))
                 {

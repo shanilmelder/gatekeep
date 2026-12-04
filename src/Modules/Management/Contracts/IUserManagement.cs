@@ -1,4 +1,5 @@
 using Gatekeep.Kernel.Persistence;
+using Gatekeep.Kernel.Secrets;
 using Gatekeep.Modules.Admins.Contracts;
 
 namespace Gatekeep.Modules.Management.Contracts;
@@ -79,10 +80,51 @@ public sealed record ManagedUser(Guid Id, string? Email, string? Connection, str
 /// <summary>A page of Users when <see cref="Status"/> is <see cref="UserListStatus.Done"/>, newest first, and the next page's cursor.</summary>
 public sealed record UserPageResult(UserListStatus Status, IReadOnlyList<ManagedUser> Users, Guid? NextAfter);
 
+/// <summary>How a Create user ended (Story 5.3).</summary>
+public enum UserCreateStatus
+{
+    /// <summary>Done: the result holds the new User, unverified.</summary>
+    Done,
+
+    /// <summary>The email is missing, too long or not an address: <see cref="UserCreateResult.Reason"/> says which. Nothing was written.</summary>
+    Invalid,
+
+    /// <summary>A User of the path Tenant has that address already, compared case-insensitively. Nothing was written.</summary>
+    EmailTaken,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was read or written.</summary>
+    Forbidden,
+}
+
+/// <summary>A Create user's result: the User when <see cref="Status"/> is <see cref="UserCreateStatus.Done"/>, the refused field's reason when it is <see cref="UserCreateStatus.Invalid"/>.</summary>
+public sealed record UserCreateResult(UserCreateStatus Status, ManagedUser? User = null, string? Reason = null);
+
+/// <summary>How a Send verification ended (Story 5.3).</summary>
+public enum UserVerificationStatus
+{
+    /// <summary>A new account setup link and its email job were written, with the event; any earlier unused link stopped working.</summary>
+    Sent,
+
+    /// <summary>The path Tenant has no User by that ID: another Tenant's alike. Nothing was written.</summary>
+    NotFound,
+
+    /// <summary>The User's email is verified already. Nothing was written.</summary>
+    AlreadyVerified,
+
+    /// <summary>The User holds an active password (a Dev Tenant with verification off). Nothing was written.</summary>
+    HasPassword,
+
+    /// <summary>Key custody can't encrypt the link. Nothing the call wrote is kept.</summary>
+    Unavailable,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was read or written.</summary>
+    Forbidden,
+}
+
 /// <summary>
 /// A Tenant's Users (Stories 5.1 and 5.2, FR-30): listed, searched and viewed with <c>tenant.users.read</c>, in the path Tenant's own context,
-/// deciding the capability again (AD-5) from the grant the request checks read. Identity owns the rows; only credential-free
-/// columns are read.
+/// deciding the capability again (AD-5) from the grant the request checks read; created and sent a password setup link with
+/// <c>tenant.users.manage</c> (Story 5.3, FR-31). Identity owns the rows; only credential-free columns are read.
 /// </summary>
 public interface IUserManagement
 {
@@ -114,5 +156,37 @@ public interface IUserManagement
         Guid tenantId,
         Guid userId,
         int sessionLimit,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Creates a User in the path Tenant with <paramref name="email"/>, trimmed (Story 5.3, FR-31): unverified, with no
+    /// password, writing <c>identity.user.created</c> by the caller in the same command. An email that is missing, empty,
+    /// longer than 254 characters or not an address is <see cref="UserCreateStatus.Invalid"/>; one the Tenant has already,
+    /// ignoring case, <see cref="UserCreateStatus.EmailTaken"/>; each writing nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserCreateResult> CreateAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        string? email,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sends the path Tenant's User <paramref name="userId"/> a link to set its password (Story 5.3), in one command: every
+    /// unused earlier account setup link is deleted, a new one stored (its SHA-256 only), the verification email queued with
+    /// the link as its credential, encrypted by <paramref name="custody"/> under the Tenant's <c>payload</c> key, and
+    /// <c>identity.user.verification_sent</c> written by the caller. The email worker's per-recipient limit still applies,
+    /// and a send past it is dropped. The link is never returned.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserVerificationStatus> SendVerificationAsync(
+        CommandContext tenantContext,
+        IKeyCustody? custody,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
         CancellationToken cancellationToken);
 }

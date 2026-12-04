@@ -244,6 +244,25 @@ internal static class AdminResponses
     public const string SystemApplicationEdited = "GK012";
 
     /// <summary>
+    /// A Create user body (Story 5.3) that is malformed: not JSON, over 4096 bytes, no email or one of the wrong type, or an
+    /// email that is empty once trimmed, longer than 254 characters or not an address. Its errors name the email field and
+    /// why. Nothing was written.
+    /// </summary>
+    public const string UserInvalid = "user_invalid";
+
+    /// <summary>A Create user whose email a User of the path Tenant has already, compared case-insensitively (Story 5.3). Nothing was written.</summary>
+    public const string UserEmailTaken = "user_email_taken";
+
+    /// <summary>A Send verification for a User whose email is verified already (Story 5.3). Nothing was written.</summary>
+    public const string UserAlreadyVerified = "user_already_verified";
+
+    /// <summary>
+    /// A Send verification for a User who already holds an active password (Story 5.3): only where a Dev Tenant turned email
+    /// verification off. Nothing was written.
+    /// </summary>
+    public const string UserHasPassword = "user_has_password";
+
+    /// <summary>
     /// An object the path Tenant has none of by that ID (Story 3.1): unknown, malformed, another Tenant's and
     /// the hidden system Application alike, so nothing says which.
     /// </summary>
@@ -317,6 +336,10 @@ internal static class AdminResponses
         EmailProviderInvalid,
         ConnectionInvalid,
         TenantSettingsInvalid,
+        UserInvalid,
+        UserEmailTaken,
+        UserAlreadyVerified,
+        UserHasPassword,
     ];
 
     /// <summary>The Session cookie, expired: sent with a sign-out and a 401 for a stale cookie.</summary>

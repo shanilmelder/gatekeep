@@ -19,6 +19,9 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
     /// <summary>A password reset link's purpose (Story 4.11).</summary>
     private const string PasswordResetPurpose = "password_reset";
 
+    /// <summary>An account setup link's purpose (Story 5.3): it sets an Admin-created User's first password.</summary>
+    private const string AccountSetupPurpose = "account_setup";
+
     private const string Pending = "pending";
 
     private const string Active = "active";
@@ -201,6 +204,61 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         ORDER BY created_at DESC, id DESC
         LIMIT @count
         """;
+
+    // Story 5.3: an Admin's User, with only the columns gk_admin may insert. An address the Tenant already has inserts nothing.
+    private const string InsertAdminUser =
+        """
+        INSERT INTO "user" (tenant_id, id, email, created_at, created_by_admin_at)
+        VALUES (@tenant_id, @id, @email, @now, @now)
+        ON CONFLICT (tenant_id, lower(email)) WHERE email IS NOT NULL DO NOTHING
+        """;
+
+    // Story 5.3: what Send verification decides by, read as gk_admin: no lock, which gk_admin can't take, and no hash.
+    private const string SelectSetupTarget =
+        """
+        SELECT u.email_verified_at IS NOT NULL,
+               EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active')
+        FROM "user" u
+        WHERE u.tenant_id = @tenant_id AND u.id = @id
+        """;
+
+    // Story 5.3: a newer setup link leaves only itself working. Only the columns gk_admin may read are named.
+    private const string DeleteUnusedSetupLinks =
+        """
+        DELETE FROM one_time_token
+        WHERE tenant_id = @tenant_id AND user_id = @user_id AND purpose = @purpose AND used_at IS NULL
+        """;
+
+    // Story 5.3: no credential and no Application: only the columns gk_admin may insert.
+    private const string InsertSetupLink =
+        """
+        INSERT INTO one_time_token (tenant_id, id, user_id, purpose, token_hash, expires_at, created_at)
+        VALUES (@tenant_id, @id, @user_id, @purpose, @token_hash, @expires_at, @now)
+        """;
+
+    // Story 5.3: found by the hash alone, whatever its state, with its User's email, verification and active password now.
+    private const string SelectSetupLink =
+        """
+        SELECT t.id, t.user_id, t.expires_at, t.used_at, u.email, u.email_verified_at IS NOT NULL,
+               EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = t.tenant_id AND c.user_id = t.user_id AND c.status = 'active')
+        FROM one_time_token t
+        JOIN "user" u ON u.tenant_id = t.tenant_id AND u.id = t.user_id
+        WHERE t.tenant_id = @tenant_id AND t.token_hash = @token_hash AND t.purpose = @purpose
+        """;
+
+    // The same, locked with its User, read again just before a setup's writes, so two uses of one link run one at a time.
+    private const string LockSetupLink = SelectSetupLink + " FOR UPDATE OF t, u";
+
+    // Story 5.3: a completed setup leaves the User none of its other setup or verification links. Reset links name an
+    // active credential, which the User had none of.
+    private const string DeleteOtherSetupLinks =
+        """
+        DELETE FROM one_time_token
+        WHERE tenant_id = @tenant_id AND user_id = @user_id AND id <> @keep AND purpose IN ('account_setup', 'email_verification')
+        """;
+
+    private const string DeletePendingCredentials =
+        "DELETE FROM password_credential WHERE tenant_id = @tenant_id AND user_id = @user_id AND status = 'pending'";
 
     /// <summary>The longest PHC string a credential holds, as the table checks.</summary>
     private const int MaxHashLength = 512;
@@ -640,6 +698,173 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         var tenantId = TenantOf(context);
         return ExecuteAsync(
             context, DeleteUnusedResetLinks, cancellationToken, ("tenant_id", tenantId), ("user_id", userId), ("purpose", PasswordResetPurpose));
+    }
+
+    public async Task<CreatedUser?> CreateUserAsync(CommandContext context, Actor actor, string email, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(actor);
+        var tenantId = TenantOf(context);
+        if (string.IsNullOrWhiteSpace(email) || email.Length > SecurityLimits.MaxEmailLength)
+        {
+            throw new ArgumentException("A User's email is 1 to 254 characters.", nameof(email));
+        }
+
+        var now = _time.GetUtcNow();
+        var userId = Guid.CreateVersion7(now);
+        if (await ExecuteAsync(
+                context, InsertAdminUser, cancellationToken, ("tenant_id", tenantId), ("id", userId), ("email", email), ("now", now)) != 1)
+        {
+            // The address is the Tenant's already, whatever its case: nothing was written.
+            return null;
+        }
+
+        await _audit.AppendAsync(
+            context, new AuditEvent(IdentityEvents.UserCreated.Code, actor, AuditTargetKind.User, userId), detail: null, cancellationToken);
+        return new CreatedUser(userId, email, now);
+    }
+
+    public async Task<AccountSetupIssue> IssueAccountSetupLinkAsync(
+        CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(actor);
+        var tenantId = TenantOf(context);
+        var now = _time.GetUtcNow();
+
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = SelectSetupTarget;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "id", userId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return new AccountSetupIssue(AccountSetupIssueStatus.NotFound);
+            }
+
+            if (reader.GetBoolean(0))
+            {
+                return new AccountSetupIssue(AccountSetupIssueStatus.AlreadyVerified);
+            }
+
+            if (reader.GetBoolean(1))
+            {
+                return new AccountSetupIssue(AccountSetupIssueStatus.HasPassword);
+            }
+        }
+
+        // The newest link wins: every other unused one is deleted first.
+        await ExecuteAsync(
+            context, DeleteUnusedSetupLinks, cancellationToken, ("tenant_id", tenantId), ("user_id", userId), ("purpose", AccountSetupPurpose));
+
+        var (token, hash) = VerificationLinks.New(tenantId);
+        await ExecuteAsync(
+            context,
+            InsertSetupLink,
+            cancellationToken,
+            ("tenant_id", tenantId),
+            ("id", Guid.CreateVersion7(now)),
+            ("user_id", userId),
+            ("purpose", AccountSetupPurpose),
+            ("token_hash", hash),
+            ("expires_at", now + SecurityLimits.EmailVerificationLinkLifetime),
+            ("now", now));
+
+        await _audit.AppendAsync(
+            context, new AuditEvent(IdentityEvents.VerificationSent.Code, actor, AuditTargetKind.User, userId), detail: null, cancellationToken);
+        return new AccountSetupIssue(AccountSetupIssueStatus.Issued, token);
+    }
+
+    public async Task<AccountSetupLink?> FindAccountSetupLinkAsync(
+        CommandContext context, Secret<string> token, bool lockRows, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(token);
+        var tenantId = TenantOf(context);
+
+        // Another Tenant's link, or no link at all, is refused here, before any lookup.
+        if (token.Use(value => VerificationLinks.OwnHash(tenantId, value)) is not { } hash)
+        {
+            return null;
+        }
+
+        await using var command = context.CreateCommand();
+        command.CommandText = lockRows ? LockSetupLink : SelectSetupLink;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "token_hash", hash);
+        Add(command, "purpose", AccountSetupPurpose);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new AccountSetupLink(
+            reader.GetGuid(0),
+            reader.GetGuid(1),
+            reader.GetFieldValue<DateTimeOffset>(2),
+            reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
+            reader.IsDBNull(4) ? null : reader.GetString(4),
+            reader.GetBoolean(5),
+            reader.GetBoolean(6));
+    }
+
+    public async Task<bool> CompleteAccountSetupAsync(
+        CommandContext context, AccountSetupLink link, Guid connectionId, string passwordHash, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(link);
+        var tenantId = TenantOf(context);
+        if (string.IsNullOrEmpty(passwordHash) || passwordHash.Length > MaxHashLength)
+        {
+            throw new ArgumentException("A password hash is a PHC string of 1 to 512 characters.", nameof(passwordHash));
+        }
+
+        if (connectionId == Guid.Empty)
+        {
+            throw new ArgumentException("A credential names its Connection.", nameof(connectionId));
+        }
+
+        var now = _time.GetUtcNow();
+        if (!link.IsUsableAt(now))
+        {
+            return false;
+        }
+
+        // The link first: a link used meanwhile, or expired since it was read, changes nothing.
+        if (await ExecuteAsync(context, UseLink, cancellationToken, ("tenant_id", tenantId), ("id", link.TokenId), ("now", now)) != 1)
+        {
+            return false;
+        }
+
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = InsertCredential;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "id", Guid.CreateVersion7(now));
+            Add(command, "user_id", link.UserId);
+            Add(command, "connection_id", connectionId);
+            Add(command, "password_hash", passwordHash);
+            Add(command, "status", Active);
+            Add(command, "now", now);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await InsertHistoryAsync(context, tenantId, link.UserId, passwordHash, now, cancellationToken);
+        await ExecuteAsync(context, MarkVerified, cancellationToken, ("tenant_id", tenantId), ("id", link.UserId), ("now", now));
+
+        // A pending credential's links go before it: the reference is ON DELETE RESTRICT.
+        await ExecuteAsync(
+            context, DeleteOtherSetupLinks, cancellationToken, ("tenant_id", tenantId), ("user_id", link.UserId), ("keep", link.TokenId));
+        await ExecuteAsync(context, DeletePendingCredentials, cancellationToken, ("tenant_id", tenantId), ("user_id", link.UserId));
+
+        await _audit.AppendAsync(
+            context,
+            new AuditEvent(IdentityEvents.PasswordSet.Code, Actor.User(link.UserId), AuditTargetKind.User, link.UserId),
+            detail: null,
+            cancellationToken);
+        return true;
     }
 
     private static async Task<(Guid Id, bool Verified, bool HasActive)?> FindUserAsync(

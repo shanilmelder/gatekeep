@@ -389,10 +389,12 @@ public sealed class CrossTenantRouteTests(PostgresFixture postgres, OpenBaoFixtu
             case ProtocolContract.ResetPasswordPath:
             case ProtocolContract.ResetCompletePath:
             case ProtocolContract.ResetNewLinkPath:
+            case ProtocolContract.SetupCompletePath:
             {
                 // Tenant A's real reset link, from a reset request at A (Story 4.11), at B's host: refused by its prefix
                 // before any lookup, as Link expired, or for "Send a new link" the neutral answer with nothing sent. Neither
-                // Tenant changes, B logs nothing of A, and the link still opens Reset password at A.
+                // Tenant changes, B logs nothing of A, and the link still opens Reset password at A. Story 5.3's Set password
+                // shares the link's shape and prefix check: A's link at B is Link expired too.
                 await database.ExecuteAsync(
                     $"INSERT INTO connection (tenant_id, id, kind) VALUES ('{a.TenantId}', gen_random_uuid(), 'database'), ('{b.TenantId}', gen_random_uuid(), 'database')");
                 await ProtocolDatabase.ProvisionSecretClassesAsync(bao, a.TenantId);
@@ -440,7 +442,9 @@ public sealed class CrossTenantRouteTests(PostgresFixture postgres, OpenBaoFixtu
                 }
                 else
                 {
-                    var expected = entry.Pattern == ProtocolContract.ResetCompletePath ? StepNames.LinkExpired : StepNames.LinkSent;
+                    var expected = entry.Pattern is ProtocolContract.ResetCompletePath or ProtocolContract.SetupCompletePath
+                        ? StepNames.LinkExpired
+                        : StepNames.LinkSent;
                     using var response = await atB.PostAsync(
                         entry.Pattern, new { token = link, password = "Fresh-Lantern-4orbit", confirm = "Fresh-Lantern-4orbit" }, csrf);
                     Assert.Equal(HttpStatusCode.OK, response.StatusCode);

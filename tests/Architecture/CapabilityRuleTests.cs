@@ -347,12 +347,16 @@ public class CapabilityRuleTests
             Assert.Equal("never", routeAccess.GetProperty("freshAssertion").GetString());
         }
 
-        Assert.Equal(
-            UserRoutes.Where(r => r.Capability == "tenant.users.read").Select(r => r.Route).Order(StringComparer.Ordinal),
-            operations
-                .Where(o => o.Value.GetProperty("x-gatekeep-access").TryGetProperty("capability", out var c) && c.GetString() == "tenant.users.read")
-                .Select(o => o.Key)
-                .Order(StringComparer.Ordinal));
+        // Story 5.3: Create user and Send verification are tenant.users.manage, Editors, Owners and machine principals.
+        foreach (var capability in new[] { "tenant.users.read", "tenant.users.manage" })
+        {
+            Assert.Equal(
+                UserRoutes.Where(r => r.Capability == capability).Select(r => r.Route).Order(StringComparer.Ordinal),
+                operations
+                    .Where(o => o.Value.GetProperty("x-gatekeep-access").TryGetProperty("capability", out var c) && c.GetString() == capability)
+                    .Select(o => o.Key)
+                    .Order(StringComparer.Ordinal));
+        }
     }
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] UserRoutes =
@@ -361,6 +365,9 @@ public class CapabilityRuleTests
         ("get /api/v1/tenants/{tenantId}/users", "tenant.users.read", true),
         // Story 5.2: one User's profile, last login and live Sessions.
         ("get /api/v1/tenants/{tenantId}/users/{userId}", "tenant.users.read", true),
+        // Story 5.3: create a User, and send it a link to set its password.
+        ("post /api/v1/tenants/{tenantId}/users", "tenant.users.manage", true),
+        ("post /api/v1/tenants/{tenantId}/users/{userId}/verification", "tenant.users.manage", true),
     ];
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] ConnectionRoutes =

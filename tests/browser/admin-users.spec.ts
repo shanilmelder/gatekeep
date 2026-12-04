@@ -1,15 +1,19 @@
 // Story 5.1: a Tenant's Users in the built Admin Dashboard served by the built Host.Admin (admin-host.mjs) under its
 // real CSP, from localhost. The Admin API is answered by route interception: the field search and its URL, the inline
 // empty-value error, Load more, "No users yet", "No results" with Clear filters, refused reads, the view-only banner
-// and the sidebar item, with axe in light and dark. The URL-to-query mapping is
-// apps/admin-dashboard/test/users.test.mjs's; the server's search, row shape and Tenant isolation are
-// tests/Isolation/Users/UsersApiTests.cs's.
+// and the sidebar item, with axe in light and dark. Story 5.3: Create user, in the header and the empty state, only with
+// tenant.users.manage: the one Email field, a taken address and the server's reason inline, then the toast and the new
+// User's page. The URL-to-query mapping is apps/admin-dashboard/test/users.test.mjs's; the server's search, row shape,
+// create and Tenant isolation are tests/Isolation/Users/UsersApiTests.cs's and UserCreateApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { watchCsp } from './csp-watch';
 
 const SESSION = '/api/v1/deployment/session';
+const BEGIN = '/api/v1/deployment/signin';
+const COMPLETE = '/api/v1/deployment/signin/complete';
 const CAPABILITIES = '/api/v1/deployment/capabilities';
 const MY_TENANTS = '/api/v1/deployment/my-tenants';
 const CSRF = 'W'.repeat(43);
@@ -20,7 +24,14 @@ const TENANT = `ten_${'a'.repeat(25)}a`;
 const USERS = `/tenants/${TENANT}/users`;
 const USERS_API = `/api/v1/tenants/${TENANT}/users`;
 const VIEWER = ['tenant.configuration.read', 'tenant.users.read', 'tenant.logs.read'];
-const EDITOR = [...VIEWER, 'tenant.applications.manage', 'tenant.apis.manage', 'tenant.connections.toggle', 'tenant.settings.manage'];
+const EDITOR = [
+  ...VIEWER,
+  'tenant.applications.manage',
+  'tenant.apis.manage',
+  'tenant.connections.toggle',
+  'tenant.settings.manage',
+  'tenant.users.manage',
+];
 const TRACE = 'c'.repeat(32);
 const VIEW_ONLY = 'You have view-only access to this Tenant.';
 
@@ -60,30 +71,77 @@ function users(count: number): User[] {
 const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const problem = (route: Route, status: number, code: string) =>
   route.fulfill({ status, contentType: 'application/problem+json', body: JSON.stringify({ code, traceId: TRACE }) });
+/** A create's 400 user_invalid, naming the email field and `reason`. */
+const invalid = (route: Route, reason: string) =>
+  route.fulfill({
+    status: 400,
+    contentType: 'application/problem+json',
+    body: JSON.stringify({ code: 'user_invalid', traceId: TRACE, errors: [{ field: 'email', index: null, reason }] }),
+  });
 
 interface State {
   tenantCapabilities: string[];
   users: User[];
   /** Answers a Users read before the default, such as a 400. */
   usersAnswer: ((route: Route, query: URLSearchParams) => Promise<void>) | null;
+  /** Answers a create before the default, such as a 400 with a reason. */
+  createAnswer: ((route: Route) => Promise<void>) | null;
+  /** The Session has expired: every read but the sign-in's is 401 until the renewal completes. */
+  expired: boolean;
+}
+
+interface Create {
+  body: unknown;
+  headers: Record<string, string>;
 }
 
 interface Api {
   /** Each Users read's query string, as sent. */
   reads: URLSearchParams[];
+  /** Each create, as sent. */
+  creates: Create[];
+  /** Every create POST that reached the API, a refused 401 included. */
+  createPosts: () => number;
+  /** Every sign-in completion, the renewal's. */
+  completes: () => number;
   state: State;
 }
 
-/** The Admin API for an Admin of TENANT: the Tenant holds `state.users`, 50 a page, filtered as the server filters. */
+/** The ID the next created User gets. */
+const CREATED = usr(999);
+
+/**
+ * The Admin API for an Admin of TENANT: the Tenant holds `state.users`, 50 a page, filtered as the server filters. A
+ * create refuses an address the Tenant has in any case with 409, and otherwise adds the User, unverified, as CREATED.
+ */
 async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api> {
   const reads: URLSearchParams[] = [];
-  const state: State = { tenantCapabilities: VIEWER, users: users(12), usersAnswer: null, ...initial };
+  const creates: Create[] = [];
+  let createPosts = 0;
+  let completes = 0;
+  const state: State = { tenantCapabilities: VIEWER, users: users(12), usersAnswer: null, createAnswer: null, expired: false, ...initial };
 
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
     async (route) => {
       const url = new URL(route.request().url());
       const { pathname } = url;
+      if (pathname === BEGIN) {
+        return json(route, 200, {
+          challenge: randomBytes(32).toString('base64url'),
+          rpId: url.hostname,
+          timeout: 300000,
+          userVerification: 'required',
+          allowCredentials: [],
+        });
+      }
+      if (pathname === COMPLETE) {
+        completes += 1;
+        state.expired = false;
+        return json(route, 200, { adminId: ADMIN_ID, csrfToken: CSRF, setupComplete: true });
+      }
+      if (pathname === USERS_API && route.request().method() === 'POST') createPosts += 1;
+      if (state.expired) return route.fulfill({ status: 401 });
       if (pathname === SESSION) {
         return json(route, 200, {
           adminId: ADMIN_ID,
@@ -99,6 +157,23 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
       if (pathname === MY_TENANTS) return json(route, 200, { tenants: [{ id: TENANT, name: 'Alpha', host: `alpha.${ZONE}`, label: 'dev' }] });
       if (pathname === `/api/v1/tenants/${TENANT}/capabilities`) return json(route, 200, { capabilities: state.tenantCapabilities });
       if (pathname === `/api/v1/tenants/${TENANT}/label`) return json(route, 200, { label: 'dev', status: 'active' });
+      if (pathname === USERS_API && route.request().method() === 'POST') {
+        const body = route.request().postDataJSON() as { email?: unknown };
+        creates.push({ body, headers: route.request().headers() });
+        if (state.createAnswer) return state.createAnswer(route);
+        const email = typeof body.email === 'string' ? body.email.trim() : '';
+        if (email === '') return invalid(route, 'required');
+        if (state.users.some((u) => u.email?.toLowerCase() === email.toLowerCase())) return problem(route, 409, 'user_email_taken');
+        const created: User = { id: CREATED, email, connection: null, status: 'unverified', createdAt: new Date().toISOString() };
+        state.users = [created, ...state.users];
+        return json(route, 201, created);
+      }
+      if (pathname.startsWith(`${USERS_API}/`)) {
+        const id = decodeURIComponent(pathname.slice(USERS_API.length + 1));
+        const user = state.users.find((u) => u.id === id);
+        if (!user) return problem(route, 404, 'not_found');
+        return json(route, 200, { ...user, emailVerified: false, lastLoginAt: null, sessions: [], moreSessions: false });
+      }
       if (pathname === USERS_API) {
         const query = url.searchParams;
         reads.push(query);
@@ -126,7 +201,28 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, state };
+  return { reads, creates, createPosts: () => createPosts, completes: () => completes, state };
+}
+
+/** A virtual CTAP2 authenticator holding the Admin's resident credential, so the shell's renewal completes by itself. */
+async function authenticator(page: Page, rpId: string) {
+  const cdp: CDPSession = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  await cdp.send('WebAuthn.addCredential', {
+    authenticatorId,
+    credential: {
+      credentialId: randomBytes(32).toString('base64'),
+      isResidentCredential: true,
+      rpId,
+      privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      userHandle: randomBytes(64).toString('base64'),
+      signCount: 0,
+    },
+  });
 }
 
 /** Axe on the page, with DESIGN.md's one contrast exception, table heads, as admin-tenants.spec.ts runs it. */
@@ -146,6 +242,7 @@ const rows = (page: Page) => table(page).locator('tbody tr');
 const field = (page: Page) => page.getByLabel('Search by');
 const value = (page: Page) => page.getByTestId('users-value');
 const searchButton = (page: Page) => page.getByRole('button', { name: 'Search' });
+const createModal = (page: Page) => page.getByRole('dialog', { name: 'Create user' });
 
 async function openUsers(page: Page, path = USERS) {
   await page.goto(path);
@@ -174,7 +271,8 @@ test.describe('Users', () => {
     await expect(rows(page).last().locator('td').first()).toHaveText('—');
     expect(api.reads[0]!.toString()).toBe('');
 
-    // The Design Delta: no Import, Export, bulk bar, checkbox, Organization filter, query bar, count or Create user.
+    // The Design Delta: no Import, Export, bulk bar, checkbox, Organization filter, query bar or count; and for a Viewer,
+    // no Create user (Story 5.3).
     await expect(page.getByRole('button', { name: /import|export|create user|filter/i })).toHaveCount(0);
     await expect(page.getByRole('checkbox')).toHaveCount(0);
     await expect(page.getByText(/lucene|organization/i)).toHaveCount(0);
@@ -284,7 +382,7 @@ test.describe('Users', () => {
     expect(api.reads.at(-1)!.toString()).toBe('');
   });
 
-  test('a Tenant with no Users is No users yet, with no button', async ({ page }) => {
+  test('a Tenant with no Users is No users yet, with no button for a Viewer', async ({ page }) => {
     await answerApi(page, { users: [] });
     await openUsers(page);
 
@@ -370,6 +468,115 @@ test.describe('Users', () => {
     await expect(page.getByTestId('tenant-view-only')).toHaveCount(0);
   });
 
+  test('Create user has one Email field, refuses a taken address inline, then toasts and opens the new User', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUsers(page);
+    await expect(rows(page)).toHaveCount(12);
+
+    await page.getByTestId('users-create').click();
+    await expect(createModal(page)).toBeVisible();
+    await expect(createModal(page).getByLabel('Email')).toBeFocused();
+    // One field, and never a password.
+    await expect(createModal(page).locator('input')).toHaveCount(1);
+    await expect(createModal(page).locator('input[type="password"]')).toHaveCount(0);
+    await expect(createModal(page).getByLabel(/password/i)).toHaveCount(0);
+
+    // Empty is refused before anything is sent.
+    await page.getByTestId('create-user-submit').click();
+    await expect(createModal(page)).toContainText('Enter an email address.');
+    expect(api.creates).toHaveLength(0);
+
+    // An address the Tenant has, in another case.
+    await createModal(page).getByLabel('Email').fill('USER7@example.test');
+    await page.getByTestId('create-user-submit').click();
+    await expect(createModal(page)).toContainText('A user with this email already exists in this tenant.');
+    await expect(createModal(page).getByLabel('Email')).toHaveAttribute('aria-invalid', 'true');
+    await expect(createModal(page).getByLabel('Email')).toBeFocused();
+    expect(await axe(page), 'taken').toEqual([]);
+
+    // The server's reason for a refused address.
+    api.state.createAnswer = (route) => invalid(route, 'too_long');
+    await createModal(page).getByLabel('Email').fill(`${'a'.repeat(250)}@x.test`);
+    await page.getByTestId('create-user-submit').click();
+    await expect(createModal(page)).toContainText('Use at most 254 characters.');
+    api.state.createAnswer = (route) => invalid(route, 'invalid');
+    await createModal(page).getByLabel('Email').fill('not an address');
+    await page.getByTestId('create-user-submit').click();
+    await expect(createModal(page)).toContainText('Enter an email address, such as name@example.com, with no spaces.');
+
+    api.state.createAnswer = null;
+    await createModal(page).getByLabel('Email').fill('new@example.test');
+    await page.getByTestId('create-user-submit').click();
+
+    await expect(page.getByTestId('toast')).toHaveText('User created');
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${CREATED}$`));
+    await expect(page.getByTestId('user-title')).toHaveText('new@example.test');
+    await expect(page.getByTestId('user-status')).toHaveText('Unverified');
+    const post = api.creates.at(-1)!;
+    expect(post.body).toEqual({ email: 'new@example.test' });
+    expect(post.headers['x-gatekeep-csrf']).toBe(CSRF);
+    expect(post.headers['x-gatekeep-tenant']).toBe(TENANT);
+  });
+
+  test('Create user keeps the modal and the email on a 401 the renewal answered, a 403 and any other failure, never resending', async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUsers(page);
+    await page.getByTestId('users-create').click();
+    const dialog = createModal(page);
+    await dialog.getByLabel('Email').fill('new@example.test');
+
+    // A 401: the shell's renewal signs the Admin in again, and the create isn't sent again.
+    api.state.expired = true;
+    await page.getByTestId('create-user-submit').click();
+    await expect.poll(() => api.completes()).toBe(1);
+    await expect(dialog.getByTestId('create-user-signed-in-again')).toHaveText(
+      "You're signed in again, but nothing was changed. Confirm to try again.",
+    );
+    await expect(dialog.getByLabel('Email')).toHaveValue('new@example.test');
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+    expect(api.createPosts()).toBe(1);
+    expect(api.creates).toHaveLength(0);
+
+    api.state.createAnswer = (route) => problem(route, 403, 'access_denied');
+    await page.getByTestId('create-user-submit').click();
+    await expect(dialog.getByTestId('create-user-forbidden')).toHaveText("You can't do this in this session.");
+
+    api.state.createAnswer = (route) => problem(route, 500, 'unavailable');
+    await page.getByTestId('create-user-submit').click();
+    const failed = dialog.getByTestId('create-user-failed');
+    await expect(failed).toContainText("Couldn't create the user.");
+    await expect(failed).toContainText(TRACE);
+    await expect(dialog.getByLabel('Email')).toHaveValue('new@example.test');
+    expect(api.createPosts()).toBe(3);
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+  });
+
+  test("an empty Tenant's No users yet offers Create user to an Editor, as the header does", async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR, users: [] });
+    await openUsers(page);
+
+    const empty = page.getByTestId('users');
+    await expect(empty).toContainText('No users yet');
+    await expect(page.getByTestId('users-create')).toHaveText('Create user');
+    await empty.getByRole('button', { name: 'Create user' }).click();
+    await expect(createModal(page)).toBeVisible();
+
+    expect(await axe(page), 'modal').toEqual([]);
+
+    // Cancel closes it, and nothing was sent.
+    await createModal(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(createModal(page)).toBeHidden();
+    expect(api.creates).toHaveLength(0);
+  });
+
+  test('a search that matches nothing keeps the header Create user for an Editor', async ({ page }) => {
+    await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUsers(page, `${USERS}?field=email&value=nobody%40example.test`);
+    await expect(page.getByTestId('users')).toContainText('No results');
+    await expect(page.getByTestId('users-create')).toHaveText('Create user');
+  });
+
   test('the sidebar lists User management, Users only with tenant.users.read', async ({ page }) => {
     const api = await answerApi(page);
     await page.goto(`/tenants/${TENANT}/settings`);
@@ -422,4 +629,23 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(await axe(page), 'no users').toEqual([]);
     });
   }
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`axe finds no violations in Create user, ${scheme}: the empty form and a taken address`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUsers(page);
+    await expect(page.getByTestId('users-create')).toBeVisible();
+    expect(await axe(page), 'header create').toEqual([]);
+
+    await page.getByTestId('users-create').click();
+    await expect(createModal(page)).toBeVisible();
+    expect(await axe(page), 'form').toEqual([]);
+
+    await createModal(page).getByLabel('Email').fill('user7@example.test');
+    await page.getByTestId('create-user-submit').click();
+    await expect(createModal(page)).toContainText('A user with this email already exists in this tenant.');
+    expect(await axe(page), 'taken').toEqual([]);
+  });
 }

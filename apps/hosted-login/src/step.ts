@@ -97,7 +97,10 @@ export interface ForgotPasswordData {
   error: string | null;
 }
 
-/** Reset password's props (Story 4.11): the link User's email, the policy, an error's code and the failing rules. It holds no link. */
+/**
+ * Reset password's props (Story 4.11), and from Story 5.3 Set password's: the link User's email, the policy, an error's
+ * code and the failing rules. It holds no link.
+ */
 export interface ResetPasswordData {
   tenant: string;
   email: string | null;
@@ -106,10 +109,14 @@ export interface ResetPasswordData {
   rules: string[];
 }
 
-/** Password changed's props (Story 4.11): "Log in" back at Login, or "You can close this page.". */
+/**
+ * Password changed's props (Story 4.11): "Log in" back at Login, or "You can close this page."; from Story 5.3 whether
+ * it ends a setup link's Set password, which shows "Password set" in its place.
+ */
 export interface PasswordChangedData {
   tenant: string;
   continueTo: 'login' | 'close';
+  setup: boolean;
 }
 
 /**
@@ -160,6 +167,7 @@ export type Step = StepMeta &
     | { step: 'link_sent'; data: LinkSentData }
     | { step: 'forgot_password'; data: ForgotPasswordData }
     | { step: 'reset_password'; data: ResetPasswordData }
+    | { step: 'set_password'; data: ResetPasswordData }
     | { step: 'password_changed'; data: PasswordChangedData }
     | { step: 'logout'; data: LogoutData }
     | { step: 'logged_out'; data: LoggedOutData }
@@ -274,6 +282,19 @@ const readPolicy = (value: unknown): SignupPolicy | undefined => {
 const readRules = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((rule) => typeof rule === 'string' && PASSWORD_RULES.includes(rule)) ? (value as string[]) : undefined;
 
+/** Reset password's props (Story 4.11), and from Story 5.3 Set password's, or undefined when they don't fit the screen. */
+const readResetPassword = (data: Record<string, unknown>, meta: StepMeta): ResetPasswordData | undefined => {
+  const tenant = text(data.tenant);
+  const email = data.email === undefined ? null : optionalText(data.email);
+  const policy = readPolicy(data.policy);
+  const error = knownCode(data.error, RESET_PASSWORD_ERRORS);
+  const rules = readRules(data.rules);
+  // Both post with their link-bound CSRF token.
+  return tenant === undefined || email === undefined || policy === undefined || error === undefined || rules === undefined || meta.csrfToken === null
+    ? undefined
+    : { tenant, email, policy, error, rules };
+};
+
 /** Each step's props reader: undefined when the data, or the step's meta, doesn't fit the screen. */
 const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepMeta) => Extract<Step, { step: name }>['data'] | undefined } = {
   generic_error: (data) => {
@@ -355,21 +376,15 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     const error = knownCode(data.error, FORGOT_PASSWORD_ERRORS);
     return tenant === undefined || email === undefined || error === undefined || !live(meta) ? undefined : { tenant, email, error };
   },
-  reset_password: (data, meta) => {
-    const tenant = text(data.tenant);
-    const email = data.email === undefined ? null : optionalText(data.email);
-    const policy = readPolicy(data.policy);
-    const error = knownCode(data.error, RESET_PASSWORD_ERRORS);
-    const rules = readRules(data.rules);
-    // Reset password posts with its reset-link-bound CSRF token.
-    return tenant === undefined || email === undefined || policy === undefined || error === undefined || rules === undefined || meta.csrfToken === null
-      ? undefined
-      : { tenant, email, policy, error, rules };
-  },
+  reset_password: (data, meta) => readResetPassword(data, meta),
+  // Story 5.3: a setup link's Set password has Reset password's props, and posts with its own link-bound CSRF token.
+  set_password: (data, meta) => readResetPassword(data, meta),
   password_changed: (data) => {
     const tenant = text(data.tenant);
     const continueTo = data.continueTo === 'login' || data.continueTo === 'close' ? data.continueTo : undefined;
-    return tenant === undefined || continueTo === undefined ? undefined : { tenant, continueTo };
+    // Story 5.3: only a setup's own answer says so; anything else is a reset's.
+    const setup = data.setup === true;
+    return tenant === undefined || continueTo === undefined ? undefined : { tenant, continueTo, setup };
   },
   logout: (data, meta) => {
     const tenant = text(data.tenant);

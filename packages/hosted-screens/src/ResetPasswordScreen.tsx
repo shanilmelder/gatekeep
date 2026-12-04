@@ -1,10 +1,24 @@
-import { Button, HostedCard, PasswordField, StrengthMeter, useMessages, type HostedTenant, type PasswordStrengthLevel } from '@gatekeep/ui/hosted';
+import {
+  Button,
+  HostedCard,
+  PasswordField,
+  StrengthMeter,
+  formatMessage,
+  useMessages,
+  type HostedTenant,
+  type PasswordStrengthLevel,
+} from '@gatekeep/ui/hosted';
 import { useId } from 'react';
 
 export interface ResetPasswordScreenProps {
+  /**
+   * Story 5.3: `setup` is a setup link's Set password, for an Admin-created User with no password yet: "Set your
+   * password", the email shown under it, and "Set password". `reset`, the default, is Reset password.
+   */
+  variant?: 'reset' | 'setup';
   /** The Tenant the reset is for. */
   tenant: HostedTenant;
-  /** The link User's email, held in a visually hidden read-only username field for password managers. */
+  /** The link User's email, held in a visually hidden read-only username field for password managers; shown too in setup. */
   email?: string;
   /** The new password's value. The caller owns it, and only Reset password sends it. */
   password: string;
@@ -35,9 +49,11 @@ export interface ResetPasswordScreenProps {
  * password managers, with the strength meter, which follows the typing with no request, the masked
  * "Confirm password" field (`autocomplete="new-password"`), and "Reset password". The server checks the whole policy at
  * submit and names each failing rule under New password; a confirmation that doesn't match shows "Passwords don't
- * match." under Confirm password.
+ * match." under Confirm password. Story 5.3's setup variant is the same form as "Set your password", with "For {email}"
+ * under the heading and "Set password".
  */
 export function ResetPasswordScreen({
+  variant = 'reset',
   tenant,
   email,
   password,
@@ -57,14 +73,16 @@ export function ResetPasswordScreen({
   const messages = useMessages();
   const formId = useId();
   const passwordError = passwordErrors && passwordErrors.length > 0 ? passwordErrors.join(' ') : undefined;
+  const setup = variant === 'setup';
   return (
     <HostedCard
       tenant={tenant}
-      title={messages.resetPasswordTitle}
+      title={setup ? messages.setPasswordTitle : messages.resetPasswordTitle}
+      subtitle={setup && email !== undefined && email !== '' ? formatMessage(messages.setPasswordFor, { email }) : undefined}
       headingLevel={headingLevel}
       action={
         <Button type="submit" form={formId} variant="primary" pending={pending} data-testid="reset-submit">
-          {messages.resetPasswordSubmit}
+          {setup ? messages.setPasswordSubmit : messages.resetPasswordSubmit}
         </Button>
       }
       className={className}

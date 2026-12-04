@@ -1,6 +1,6 @@
 // Story 5.1: the Users field search's URL-to-query mapping, on users.ts. Story 5.2: the User detail's path, its
-// Sessions' method labels and the last login's relative time. Node runs the TypeScript source directly, its
-// types stripped. The browser tests (admin-users.spec.ts) drive the same module through the built dashboard; the
+// Sessions' method labels and the last login's relative time. Story 5.3: the Create user email's refusal reasons and when
+// Send verification shows. Node runs the TypeScript source directly, its types stripped. The browser tests (admin-users.spec.ts) drive the same module through the built dashboard; the
 // server's own checks are the Isolation tests'.
 
 import assert from 'node:assert/strict';
@@ -11,6 +11,8 @@ import {
   USER_FIELDS,
   ago,
   canSearch,
+  canSendVerification,
+  createUserReason,
   isField,
   isFiltered,
   methodLabel,
@@ -126,5 +128,22 @@ describe('User detail', () => {
     // 360 to 364 days are a year, not "12 months ago".
     assert.equal(ago(new Date(now - 362 * 24 * 3600 * 1000).toISOString(), now, 'en'), 'last year');
     assert.equal(ago(new Date(now - 200 * 24 * 3600 * 1000).toISOString(), now, 'en'), '6 months ago');
+  });
+});
+
+describe('Create user and Send verification', () => {
+  it("reads the email's refusal reason, a missing or new one as invalid", () => {
+    assert.equal(createUserReason('required'), 'required');
+    assert.equal(createUserReason('too_long'), 'too_long');
+    assert.equal(createUserReason('invalid'), 'invalid');
+    assert.equal(createUserReason(undefined), 'invalid');
+    assert.equal(createUserReason('reserved'), 'invalid');
+  });
+
+  it('offers Send verification only to a manager, and only for an unverified User', () => {
+    assert.equal(canSendVerification('unverified', true), true);
+    assert.equal(canSendVerification('active', true), false);
+    assert.equal(canSendVerification('unverified', false), false);
+    assert.equal(canSendVerification('active', false), false);
   });
 });

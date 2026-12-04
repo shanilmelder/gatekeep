@@ -2,9 +2,10 @@
 // real CSP, from localhost. The Admin API is answered by route interception: opening a User from the Users list by its
 // email, a row click or the keyboard; the header, stat strip, Details and Sessions & devices tabs kept in the URL; "No
 // active sessions" and the 50-sessions note; "This no longer exists." for a 404, the forbidden page and Retry; the
-// view-only banner with no action buttons; and axe in light and dark. The path and label helpers are
-// apps/admin-dashboard/test/users.test.mjs's; the server's read, shape and Tenant isolation are
-// tests/Isolation/Users/UserDetailApiTests.cs's.
+// view-only banner with no action buttons; and axe in light and dark. Story 5.3: Send verification, only with
+// tenant.users.manage and only for an unverified User, its toast, and a 409's banner saying why. The path and label
+// helpers are apps/admin-dashboard/test/users.test.mjs's; the server's read, shape, send and Tenant isolation are
+// tests/Isolation/Users/UserDetailApiTests.cs's and UserCreateApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Route } from '@playwright/test';
@@ -21,7 +22,14 @@ const TENANT = `ten_${'a'.repeat(25)}a`;
 const USERS = `/tenants/${TENANT}/users`;
 const USERS_API = `/api/v1/tenants/${TENANT}/users`;
 const VIEWER = ['tenant.configuration.read', 'tenant.users.read', 'tenant.logs.read'];
-const EDITOR = [...VIEWER, 'tenant.applications.manage', 'tenant.apis.manage', 'tenant.connections.toggle', 'tenant.settings.manage'];
+const EDITOR = [
+  ...VIEWER,
+  'tenant.applications.manage',
+  'tenant.apis.manage',
+  'tenant.connections.toggle',
+  'tenant.settings.manage',
+  'tenant.users.manage',
+];
 const TRACE = 'd'.repeat(32);
 const VIEW_ONLY = 'You have view-only access to this Tenant.';
 
@@ -100,18 +108,32 @@ interface State {
   tenantCapabilities: string[];
   /** Answers a User read before the default, such as a 503. */
   userAnswer: ((route: Route) => Promise<void>) | null;
+  /** Answers a Send verification before the default 202, such as a 409. */
+  sendAnswer: ((route: Route) => Promise<void>) | null;
+}
+
+interface Send {
+  path: string;
+  body: string | null;
+  headers: Record<string, string>;
 }
 
 interface Api {
   /** Each User read's ID, as sent. */
   reads: string[];
+  /** Each Send verification, as sent. */
+  sends: Send[];
   state: State;
 }
 
-/** The Admin API for an Admin of TENANT: the Users list holds the three Users above, and each one's detail. */
+/**
+ * The Admin API for an Admin of TENANT: the Users list holds the three Users above, and each one's detail. Send
+ * verification is a 202 for any of them unless `state.sendAnswer` says otherwise.
+ */
 async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api> {
   const reads: string[] = [];
-  const state: State = { tenantCapabilities: VIEWER, userAnswer: null, ...initial };
+  const sends: Send[] = [];
+  const state: State = { tenantCapabilities: VIEWER, userAnswer: null, sendAnswer: null, ...initial };
 
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
@@ -136,6 +158,11 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
         const list = Object.values(DETAILS).map(({ id, email, connection, status, createdAt }) => ({ id, email, connection, status, createdAt }));
         return json(route, 200, { users: list, nextCursor: null });
       }
+      if (pathname.startsWith(`${USERS_API}/`) && pathname.endsWith('/verification') && route.request().method() === 'POST') {
+        sends.push({ path: pathname, body: route.request().postData(), headers: route.request().headers() });
+        if (state.sendAnswer) return state.sendAnswer(route);
+        return json(route, 202, {});
+      }
       if (pathname.startsWith(`${USERS_API}/`)) {
         const id = decodeURIComponent(pathname.slice(USERS_API.length + 1));
         reads.push(id);
@@ -147,7 +174,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, state };
+  return { reads, sends, state };
 }
 
 /** Axe on the page, with DESIGN.md's one contrast exception, table heads, as admin-users.spec.ts runs it. */
@@ -319,6 +346,79 @@ test.describe('User detail', () => {
     await expect(page.getByTestId('tenant-view-only')).toHaveCount(0);
   });
 
+  test('Send verification shows only to an Editor, only for an unverified User, and toasts when sent', async ({ page }) => {
+    const api = await answerApi(page);
+    const send = page.getByTestId('user-send-verification');
+
+    // A Viewer: no button, even for an unverified User.
+    await openUser(page, NEW);
+    await expect(title(page)).toHaveText('new@example.test');
+    await expect(send).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send verification' })).toHaveCount(0);
+
+    // An Editor: none for an active User.
+    api.state.tenantCapabilities = EDITOR;
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    await expect(send).toHaveCount(0);
+
+    await openUser(page, NEW);
+    await expect(title(page)).toHaveText('new@example.test');
+    await expect(send).toHaveText('Send verification');
+    // Still no later-story actions.
+    await expect(page.getByRole('button', { name: /actions|block|delete|revoke|sign out|roles/i })).toHaveCount(0);
+    expect(await axe(page), 'button').toEqual([]);
+
+    await send.click();
+    await expect(page.getByTestId('toast')).toHaveText('Verification email sent');
+    await expect(page.getByTestId('user-send-verification-failed')).toHaveCount(0);
+    expect(api.sends).toHaveLength(1);
+    expect(api.sends[0]!.path).toBe(`${USERS_API}/${NEW}/verification`);
+    expect(api.sends[0]!.body).toBeNull();
+    expect(api.sends[0]!.headers['x-gatekeep-csrf']).toBe(CSRF);
+    expect(api.sends[0]!.headers['x-gatekeep-tenant']).toBe(TENANT);
+  });
+
+  test('a 409 is a banner saying why: already verified, or already has a password', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, NEW);
+    const send = page.getByTestId('user-send-verification');
+    const banner = page.getByTestId('user-send-verification-failed');
+
+    api.state.sendAnswer = (route) => problem(route, 409, 'user_already_verified');
+    await send.click();
+    await expect(banner).toHaveText('This user is already verified.');
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    expect(await axe(page), 'already verified').toEqual([]);
+
+    api.state.sendAnswer = (route) => problem(route, 409, 'user_has_password');
+    await send.click();
+    await expect(banner).toHaveText('This user already has a password.');
+
+    // Any other failure names its reference; a later send that works clears the banner.
+    api.state.sendAnswer = (route) => route.fulfill({ status: 503 });
+    await send.click();
+    await expect(banner).toContainText("Couldn't send the verification email.");
+    api.state.sendAnswer = null;
+    await send.click();
+    await expect(page.getByTestId('toast')).toHaveText('Verification email sent');
+    await expect(banner).toHaveCount(0);
+  });
+
+  test('a 404 on Send verification, the User gone meanwhile, is "This no longer exists."', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, NEW);
+    await expect(title(page)).toHaveText('new@example.test');
+
+    api.state.sendAnswer = (route) => problem(route, 404, 'not_found');
+    await page.getByTestId('user-send-verification').click();
+
+    await expect(page.getByTestId('user-not-found')).toContainText('This no longer exists.');
+    await expect(page.getByTestId('user-send-verification')).toHaveCount(0);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    expect(api.sends).toHaveLength(1);
+  });
+
   test('without tenant.users.read the page is forbidden and reads nothing', async ({ page }) => {
     const api = await answerApi(page, { tenantCapabilities: ['tenant.configuration.read'] });
     await page.goto(`${USERS}/${MAYA}`);
@@ -352,4 +452,17 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(await axe(page), 'not found').toEqual([]);
     });
   }
+
+  test(`axe finds no violations in Send verification, ${scheme}: the button and a 409's banner`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, NEW);
+    await expect(page.getByTestId('user-send-verification')).toBeVisible();
+    expect(await axe(page), 'button').toEqual([]);
+
+    api.state.sendAnswer = (route) => problem(route, 409, 'user_has_password');
+    await page.getByTestId('user-send-verification').click();
+    await expect(page.getByTestId('user-send-verification-failed')).toHaveText('This user already has a password.');
+    expect(await axe(page), 'banner').toEqual([]);
+  });
 }

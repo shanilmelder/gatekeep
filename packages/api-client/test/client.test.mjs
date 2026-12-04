@@ -451,6 +451,27 @@ describe('api-client', () => {
     assert.deepEqual(read.data, user);
   });
 
+  it("creates a User and sends it verification, the IDs encoded, with the CSRF token and the page Tenant", async () => {
+    const user = { id: 'usr_a', email: 'new@example.test', connection: 'database', status: 'unverified', createdAt: '2026-12-04T09:00:00.000Z' };
+    const { calls, fetch } = fakeFetch(201, JSON.stringify(user));
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    const created = await client.createUser('ten_a/b', { email: 'new@example.test' });
+    await client.sendUserVerification('ten_a/b', 'usr_c?d');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a%2Fb/users');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.body, JSON.stringify({ email: 'new@example.test' }));
+    assert.deepEqual(created.data, user);
+    assert.equal(calls[1].input, '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd/verification');
+    assert.equal(calls[1].init.method, 'POST');
+    assert.equal(calls[1].init.body, undefined);
+    for (const call of calls) {
+      assert.equal(call.init.headers[CSRF_HEADER], 'csrf-1');
+      assert.equal(call.init.headers[TENANT_HEADER], 'ten_a');
+    }
+  });
+
   it("opens one Tenant Log event as a read, both IDs encoded", async () => {
     const event = { id: 'evt_a', occurredAt: '2026-11-14T09:30:00.000Z', type: 'a.b.c', outcome: 'success', summary: 'S', actor: { kind: 'system', id: null }, target: null, raw: null };
     const { calls, fetch } = fakeFetch(200, JSON.stringify(event));

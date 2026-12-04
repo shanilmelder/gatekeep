@@ -1,8 +1,8 @@
-// Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11 and 4.13): Continue, Keep going, sign-up's, the Password step's, reset's and Log out. Each is a same-origin
-// POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers with a step, which the client renders as it
-// renders the page's own. The browser sends the Origin and the HttpOnly transaction cookie; the client never reads
-// either. The password goes only in Create account's, Log in's and Reset password's bodies, and a link only in Send a new
-// link's and Reset password's.
+// Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3): Continue, Keep going, sign-up's, the Password step's, reset's,
+// Log out and Set password. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
+// with a step, which the client renders as it renders the page's own. The browser sends the Origin and the HttpOnly
+// transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
+// password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's.
 
 import { invalidStep, parseStep, type Step } from './step';
 
@@ -54,6 +54,9 @@ export const RESET_NEW_LINK_PATH = '/login/api/reset/new-link';
 /** Story 4.13: "Log out" at the logout confirmation, with the Session-bound logout CSRF token. */
 export const LOGOUT_PATH = '/login/api/logout';
 
+/** Story 5.3: "Set password" on an Admin-created User's setup link page, with the link-bound CSRF token. */
+export const SETUP_COMPLETE_PATH = '/login/api/setup/complete';
+
 /** The header the CSRF token goes in. */
 export const CSRF_HEADER = 'X-Gatekeep-CSRF';
 
@@ -76,7 +79,8 @@ type ApiPath =
   | typeof RESET_BACK_PATH
   | typeof RESET_COMPLETE_PATH
   | typeof RESET_NEW_LINK_PATH
-  | typeof LOGOUT_PATH;
+  | typeof LOGOUT_PATH
+  | typeof SETUP_COMPLETE_PATH;
 
 async function post(path: ApiPath, body: object, csrfToken: string, tenant: string): Promise<Step> {
   let response: Response;
@@ -174,6 +178,11 @@ export function postResetBack(stepVersion: number, csrfToken: string, tenant: st
 /** "Reset password": the page's own link, the new password and its confirmation, with the reset-link-bound CSRF token. */
 export function postResetComplete(token: string, password: string, confirm: string, csrfToken: string, tenant: string): Promise<Step> {
   return post(RESET_COMPLETE_PATH, { token, password, confirm }, csrfToken, tenant);
+}
+
+/** Story 5.3: "Set password": the page's own setup link, the password and its confirmation, with the link-bound CSRF token. */
+export function postSetupComplete(token: string, password: string, confirm: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(SETUP_COMPLETE_PATH, { token, password, confirm }, csrfToken, tenant);
 }
 
 /** Story 4.13: "Log out", posting back the end-session request's own parameters, so the server decides the redirect again. */

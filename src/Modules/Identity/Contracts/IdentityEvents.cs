@@ -37,4 +37,31 @@ public static class IdentityEvents
         "A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target.",
         AuditOutcome.Success,
         TenantLogClass.PasswordReset);
+
+    /// <summary>
+    /// Written when an Admin creates a User (Story 5.3, FR-31): unverified, with no password, marked as an Admin's so the
+    /// expired-state purge never deletes it. The Admin (or machine client) is Actor and the User the target; it holds no email.
+    /// </summary>
+    public static readonly AuditEventDefinition UserCreated = new(
+        new AuditTypeCode("identity.user.created"),
+        "An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email.",
+        AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when an Admin sends a User a link to set its password (Story 5.3), in the same command as the link and its
+    /// email job: every unused earlier one is deleted. The Admin is Actor and the User the target; it holds no link.
+    /// </summary>
+    public static readonly AuditEventDefinition VerificationSent = new(
+        new AuditTypeCode("identity.user.verification_sent"),
+        "An Admin sent a User a link to set its password and verify its email; any earlier unused one stopped working. Never the link.",
+        AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when a User sets its first password with an Admin's link (Story 5.3): the password becomes active, the email
+    /// verified and the link used. The User is Actor and target; it holds no password or link. No Session starts.
+    /// </summary>
+    public static readonly AuditEventDefinition PasswordSet = new(
+        new AuditTypeCode("identity.user.password_set"),
+        "A User set their first password with an Admin's link, which verified their email. The User is Actor and target.",
+        AuditOutcome.Success);
 }

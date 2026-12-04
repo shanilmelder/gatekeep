@@ -658,10 +658,11 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     /// purge also reads the Application and family references it deletes by, and never any content. Story 4.3: the
     /// expired-state purge also reads the expiries and references it deletes by, and whether a Session ended. Story 4.5:
     /// the email send job also reads a User's ID and email, to resolve a recipient. Story 4.7: the expired-state purge also
-    /// reads whether a User is verified and which User a sign-up's transaction names, to remove an abandoned sign-up.
+    /// reads whether a User is verified and which User a sign-up's transaction names, to remove an abandoned sign-up. Story
+    /// 5.3: it also reads whether an Admin created a User, which it never removes.
     /// </summary>
     [Theory]
-    [InlineData("user", "email,email_verified_at,id,tenant_id")]
+    [InlineData("user", "created_by_admin_at,email,email_verified_at,id,tenant_id")]
     [InlineData("user_session", "absolute_expires_at,ended_at,id,idle_expires_at,tenant_id")]
     [InlineData("authorization", "application_id,id,tenant_id,user_session_id")]
     [InlineData("token", "application_id,authorization_id,expiration_date,tenant_id")]

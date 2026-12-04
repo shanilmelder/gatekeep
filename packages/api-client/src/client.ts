@@ -64,6 +64,8 @@ export type UserDetailResponse = components['schemas']['UserDetailResponse'];
 export type UserSessionResponse = components['schemas']['UserSessionResponse'];
 /** A Users search (Story 5.1): one field and its value, both or neither, and the next page's cursor. */
 export type UsersQuery = NonNullable<operations['ListUsers']['parameters']['query']>;
+/** A User an Admin creates (Story 5.3): its email only, never a password. */
+export type CreateUserRequest = components['schemas']['CreateUserRequest'];
 export type CreateApplicationRequest = components['schemas']['CreateApplicationRequest'];
 /** An Application's type (Story 3.1): single-page, regular web, native or machine-to-machine. */
 export type ApplicationType = ApplicationResponse['type'];
@@ -491,6 +493,22 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request(
         `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}` as '/api/v1/tenants/{tenantId}/users/{userId}',
         'get',
+      ),
+    /**
+     * Creates a User with an email and no password (Story 5.3): a 201 with it, unverified. Editors and Owners only. A
+     * Tenant User with the same address, in any case, is 409 `user_email_taken`; a bad email 400 `user_invalid`.
+     */
+    createUser: (tenantId: string, body: CreateUserRequest) =>
+      request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/users` as '/api/v1/tenants/{tenantId}/users', 'post', body),
+    /**
+     * Emails an unverified User a link to set its password (Story 5.3), superseding any earlier one: a 202. Editors and
+     * Owners only. A verified User is 409 `user_already_verified`, one with a password 409 `user_has_password`. Both IDs
+     * go into the path encoded.
+     */
+    sendUserVerification: (tenantId: string, userId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/verification` as '/api/v1/tenants/{tenantId}/users/{userId}/verification',
+        'post',
       ),
     /** One of the Tenant's Applications by its `app_` ID, which goes into the path encoded. Any other is a 404 `not_found`. */
     getApplication: (tenantId: string, applicationId: string) =>

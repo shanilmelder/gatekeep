@@ -118,6 +118,18 @@ public static class AuthenticationContract
             gate ?? throw new ArgumentNullException(nameof(gate)));
 
     /// <summary>
+    /// An Admin-created User's first password through Hosted Login (Story 5.3) over the Kernel audit port, from the account
+    /// setup link an Admin's Send verification emailed. <paramref name="time"/> decides a link's expiry. Every hash passes
+    /// <paramref name="gate"/>, the gate sign-up, sign-in and reset share. It never starts a Session and sends nothing.
+    /// </summary>
+    public static IAccountSetup CreateAccountSetup(IAuditAppender audit, TimeProvider time, IPasswordHashGate gate) =>
+        new AccountSetupService(
+            time,
+            IdentityContract.CreateIdentity(audit, time),
+            DirectoryContract.CreateDirectory(audit, time),
+            gate ?? throw new ArgumentNullException(nameof(gate)));
+
+    /// <summary>
     /// A hashing gate sized by <paramref name="limits"/>, timing its waits by <paramref name="time"/> (Story 4.7): the one a
     /// host keeps and hands to both <see cref="CreateSignUp"/> and <see cref="CreateSignIn"/> (Story 4.9). Tests check the
     /// budget through it too.

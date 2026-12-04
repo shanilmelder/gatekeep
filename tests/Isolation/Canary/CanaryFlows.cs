@@ -280,6 +280,8 @@ internal static class CanaryFlows
             [
                 new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users"),
                 new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}"),
+                // Story 5.3: Send verification. Create user shares the list's route.
+                new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/verification"),
             ],
             TenantUsersAsync),
         new(
@@ -1723,6 +1725,111 @@ internal static class CanaryFlows
             })
             {
                 Assert.DoesNotContain(hidden, text, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // Story 5.3: an Editor creates a User and sends it a setup link, which Hosted Login opens to set a canary password.
+        // The link goes only to custody, recorded by the stand-in as the job's credential; it and its hash, and the password
+        // and its hash, must appear in no response, log or table.
+        var transit = new Users.UserCreateApiTests.PayloadTransit(host);
+        var (editor, editorCsrf, _) = await Tenancy.TenantRequests.RoleSessionAsync(host, flow.TenantA, "editor");
+        run.Plant("editor-session-id", editor);
+        run.Plant("editor-csrf-token", editorCsrf);
+        IEnumerable<(string, string)> page = [(Tenancy.TenantRequests.Header, Tenancy.TenantRequests.Id(flow.TenantA))];
+        const string adminEmail = "canary.created@example.test";
+
+        string createdId;
+        using (var created = await host.SendAsync(HttpMethod.Post, path, editor, editorCsrf, Admins.AdminHost.Origin, $$"""{"email":"{{adminEmail}}"}""", page))
+        {
+            var text = await ResponseTextAsync(created);
+            run.Capture("create user response", text);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            using var json = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync(CanaryFlowContext.Cancellation));
+            createdId = json.RootElement.GetProperty("id").GetString()!;
+        }
+
+        if (failing)
+        {
+            using var taken = await host.SendAsync(HttpMethod.Post, path, editor, editorCsrf, Admins.AdminHost.Origin, $$"""{"email":"{{adminEmail.ToUpperInvariant()}}"}""", page);
+            run.Capture("duplicate create user response", await ResponseTextAsync(taken));
+            Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
+
+            using var invalid = await host.SendAsync(HttpMethod.Post, path, editor, editorCsrf, Admins.AdminHost.Origin, """{"email":"x"}""", page);
+            run.Capture("invalid create user response", await ResponseTextAsync(invalid));
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+            // The signed-in User is verified: 409, and no link.
+            using var verifiedUser = await host.SendAsync(HttpMethod.Post, $"{path}/{publicId}/verification", editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("verified user verification response", await ResponseTextAsync(verifiedUser));
+            Assert.Equal(HttpStatusCode.Conflict, verifiedUser.StatusCode);
+
+            using var unknown = await host.SendAsync(
+                HttpMethod.Post, $"{path}/{PublicId.Format(PublicIdType.User, Guid.CreateVersion7())}/verification", editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("unknown user verification response", await ResponseTextAsync(unknown));
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        }
+
+        using (var sent = await host.SendAsync(HttpMethod.Post, $"{path}/{createdId}/verification", editor, editorCsrf, Admins.AdminHost.Origin, headers: page))
+        {
+            run.Capture("send verification response", await ResponseTextAsync(sent));
+            Assert.Equal(HttpStatusCode.Accepted, sent.StatusCode);
+        }
+
+        var setupLink = Assert.Single(transit.Encrypted).Plaintext;
+        run.Plant("setup-link", setupLink);
+        run.Plant("setup-link-random", setupLink[(setupLink.IndexOf('.', StringComparison.Ordinal) + 1)..]);
+        // Its stored hash is in one_time_token by design, so it isn't a canary: no response or log may hold it.
+        var setupLinkHash = SHA256.HashData(Encoding.ASCII.GetBytes(setupLink));
+        var setupPassword = run.Plant("setup-password");
+
+        var setupBrowser = new Identity.SignUpBrowser(new Protocol.HostedBrowser(hosted, hostA), Protocol.Pkce.New());
+        using (var opened = await setupBrowser.OpenLinkAsync(setupLink))
+        {
+            run.Capture("set password step", opened.RootElement.GetRawText());
+            Assert.Equal(Gatekeep.Modules.Protocol.Contracts.StepNames.SetPassword, opened.RootElement.GetProperty("step").GetString());
+        }
+
+        if (failing)
+        {
+            using var mismatch = await setupBrowser.PostAsync(
+                Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SetupCompletePath,
+                new { token = setupLink, password = setupPassword.Value, confirm = setupPassword.Value + "x" },
+                Identity.SignUpFlow.ResetCsrf(setupLink));
+            run.Capture("set password mismatch step", mismatch.RootElement.GetRawText());
+            Assert.Equal(Gatekeep.Modules.Protocol.Contracts.StepNames.SetPassword, mismatch.RootElement.GetProperty("step").GetString());
+        }
+
+        using (var set = await setupBrowser.PostAsync(
+                   Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SetupCompletePath,
+                   new { token = setupLink, password = setupPassword.Value, confirm = setupPassword.Value },
+                   Identity.SignUpFlow.ResetCsrf(setupLink)))
+        {
+            run.Capture("password set step", set.RootElement.GetRawText());
+            Assert.Equal(Gatekeep.Modules.Protocol.Contracts.StepNames.PasswordChanged, set.RootElement.GetProperty("step").GetString());
+        }
+
+        Assert.True(PublicId.TryParse(PublicIdType.User, createdId, out var createdUser));
+        var setupHash = await flow.Database.ScalarAsync<string>(
+            $"SELECT password_hash FROM password_credential WHERE tenant_id = '{flow.TenantA}' AND user_id = '{createdUser}' AND status = 'active'");
+
+        using (var createdDetail = await host.SendAsync(HttpMethod.Get, $"{path}/{createdId}", cookie))
+        {
+            run.Capture("created user detail response", await ResponseTextAsync(createdDetail));
+            Assert.Equal(HttpStatusCode.OK, createdDetail.StatusCode);
+        }
+
+        // The stored hashes, by design in their tables, are in nothing this flow answered or logged.
+        foreach (var output in run.Outputs.Append(new CanarySource("Hosted log", captured.Text)))
+        {
+            foreach (var hidden in new[]
+            {
+                setupHash,
+                Convert.ToHexString(setupLinkHash),
+                Convert.ToBase64String(setupLinkHash),
+                Convert.ToBase64String(setupLinkHash).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+            })
+            {
+                Assert.False(output.Text.Contains(hidden, StringComparison.OrdinalIgnoreCase), $"{output.Name} holds a stored hash.");
             }
         }
 

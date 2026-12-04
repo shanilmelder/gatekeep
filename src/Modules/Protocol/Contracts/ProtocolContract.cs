@@ -119,6 +119,13 @@ public static class ProtocolContract
     /// <summary>A reset link's "Send a new link" (Story 4.11): <c>{token}</c> with the reset-link CSRF token, always answered with the neutral confirmation.</summary>
     public const string ResetNewLinkPath = "/login/api/reset/new-link";
 
+    /// <summary>
+    /// "Set password" (Story 5.3): <c>{token, password, confirm}</c> from an Admin's account setup link, opened at
+    /// <see cref="VerifyEmailPath"/>, with the reset-link CSRF token, answered with Password changed in its setup copy, or
+    /// Set your password naming what failed.
+    /// </summary>
+    public const string SetupCompletePath = "/login/api/setup/complete";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 

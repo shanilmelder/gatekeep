@@ -1,3 +1,4 @@
+using Gatekeep.Kernel.Audit;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.Secrets;
 
@@ -77,6 +78,49 @@ public sealed record ResetLink(
     /// never found at all.
     /// </summary>
     public bool IsUsableAt(DateTimeOffset now) => UsedAt is null && ExpiresAt > now && ActiveCredentialId == CredentialId;
+}
+
+/// <summary>A User an Admin created (Story 5.3): its ID, its email as stored (trimmed, as entered) and when it was created, in UTC.</summary>
+public sealed record CreatedUser(Guid Id, string Email, DateTimeOffset CreatedAt);
+
+/// <summary>How an Admin's Send verification ended in Identity (Story 5.3).</summary>
+public enum AccountSetupIssueStatus
+{
+    /// <summary>A new account setup link was stored, every unused earlier one deleted, and the event written.</summary>
+    Issued,
+
+    /// <summary>The context Tenant has no User by that ID: nothing written.</summary>
+    NotFound,
+
+    /// <summary>The User's email is verified already: nothing written.</summary>
+    AlreadyVerified,
+
+    /// <summary>The User holds an active password (a Dev Tenant with verification off): nothing written.</summary>
+    HasPassword,
+}
+
+/// <summary>An account setup link's issue (Story 5.3): how it ended, and for <see cref="AccountSetupIssueStatus.Issued"/> the link, once.</summary>
+public sealed record AccountSetupIssue(AccountSetupIssueStatus Status, Secret<string>? Token = null);
+
+/// <summary>
+/// An account setup link's row (Story 5.3), found by the link's SHA-256 alone, whatever its state: its User, its expiry, when
+/// it was used, the User's email, whether the User's email is verified and whether it holds an active password now. Times
+/// are in UTC.
+/// </summary>
+public sealed record AccountSetupLink(
+    Guid TokenId,
+    Guid UserId,
+    DateTimeOffset ExpiresAt,
+    DateTimeOffset? UsedAt,
+    string? Email,
+    bool UserVerified,
+    bool HasActivePassword)
+{
+    /// <summary>
+    /// Whether it can still be used at <paramref name="now"/>: unused, unexpired, and its User still unverified with no
+    /// active password.
+    /// </summary>
+    public bool IsUsableAt(DateTimeOffset now) => UsedAt is null && ExpiresAt > now && !UserVerified && !HasActivePassword;
 }
 
 /// <summary>What using a verification link came to (Story 4.7).</summary>
@@ -231,4 +275,52 @@ public interface IIdentity
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]
     Task<int> SupersedeResetLinksAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Creates a User for <paramref name="email"/> as an Admin asked (Story 5.3, FR-31): unverified, with no password, its
+    /// <c>created_by_admin_at</c> set so the expired-state purge never deletes it, writing
+    /// <see cref="IdentityEvents.UserCreated"/> by <paramref name="actor"/>, the User as target. Null, writing nothing, when a
+    /// User of the Tenant already has that address, compared case-insensitively. The caller has checked the address.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    /// <exception cref="ArgumentException">The email is empty or too long. Nothing is written.</exception>
+    [StateChanging]
+    Task<CreatedUser?> CreateUserAsync(CommandContext context, Actor actor, string email, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Issues an account setup link for <paramref name="userId"/> (Story 5.3): <c>{tenantPublicId}.{base64url of 32 random
+    /// bytes}</c>, the shape of a verification link, of which only the SHA-256 is stored, with the purpose
+    /// <c>account_setup</c> and no credential. It lasts <c>SecurityLimits.EmailVerificationLinkLifetime</c> and works once;
+    /// every unused earlier one of the User is deleted first. It writes <see cref="IdentityEvents.VerificationSent"/> by
+    /// <paramref name="actor"/>. An unknown User, or another Tenant's, is <see cref="AccountSetupIssueStatus.NotFound"/>; a
+    /// verified one <see cref="AccountSetupIssueStatus.AlreadyVerified"/>; one holding an active password
+    /// <see cref="AccountSetupIssueStatus.HasPassword"/>; each writing nothing. It reads only the columns <c>gk_admin</c> is
+    /// granted. The value is returned once, for the email.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<AccountSetupIssue> IssueAccountSetupLinkAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The account setup link <paramref name="token"/> is (Story 5.3), in any state, or null. With <paramref name="lockRows"/>
+    /// the row is locked with its User until the caller's transaction ends. A value without a link's shape, or whose prefix
+    /// isn't the context Tenant's public ID, is refused before any lookup. A verification or reset link is never an account
+    /// setup link. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<AccountSetupLink?> FindAccountSetupLinkAsync(CommandContext context, Secret<string> token, bool lockRows, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Completes an account setup with <paramref name="link"/>, as <see cref="FindAccountSetupLinkAsync"/> read it, locked, in
+    /// the caller's transaction (Story 5.3), in one command: the link is marked used; an <c>active</c> password credential
+    /// with <paramref name="passwordHash"/> is added under <paramref name="connectionId"/> and the hash kept in the User's
+    /// password history; the email is marked verified; the User's other account setup and verification links are deleted,
+    /// then its pending credentials; and <see cref="IdentityEvents.PasswordSet"/> is written, the User as Actor and target.
+    /// False, writing nothing, when the link can't be used now. No Session starts.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is kept.</exception>
+    /// <exception cref="ArgumentException">The hash is empty or too long, or the Connection is empty. Nothing is written.</exception>
+    [StateChanging]
+    Task<bool> CompleteAccountSetupAsync(
+        CommandContext context, AccountSetupLink link, Guid connectionId, string passwordHash, CancellationToken cancellationToken);
 }

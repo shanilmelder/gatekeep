@@ -39,14 +39,15 @@ public sealed class EmailSendTests(PostgresFixture postgres)
     private static string LinkBase => $"https://{TestTenants.Host(TenantA)}/";
 
     [Fact]
-    public void Type_is_registered_for_one_Tenant_enqueued_by_Hosted_and_Worker_and_run_as_gk_worker()
+    public void Type_is_registered_for_one_Tenant_enqueued_by_Hosted_Worker_and_Admin_and_run_as_gk_worker()
     {
         var definition = OperationsContract.ProductionRegistry.Find(OperationsContract.SendEmail)!;
 
         Assert.Equal("notifications.email.send", definition.Type.Value);
         Assert.Equal(NotificationsContract.SendEmailJob, definition.Type);
         Assert.Equal((JobScope.Tenant, TableRegistry.Worker, 5), (definition.Scope, definition.RunAs, definition.MaxAttempts));
-        Assert.Equal(new[] { TableRegistry.Hosted, TableRegistry.Worker }, definition.EnqueuingRoles);
+        // Story 5.3: Host.Admin queues an Admin's Send verification.
+        Assert.Equal(new[] { TableRegistry.Hosted, TableRegistry.Worker, TableRegistry.Admin }, definition.EnqueuingRoles);
         Assert.True(definition.MayCarryCredential);
         Assert.False(definition.NeverDead);
         Assert.Equal(5, NotificationsContract.EmailTemplateIds.Distinct().Count());
