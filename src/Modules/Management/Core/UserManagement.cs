@@ -122,7 +122,8 @@ internal sealed partial class UserManagement(IAuditAppender appender) : IUserMan
         var trimmed = email?.Trim();
         var refusal = string.IsNullOrEmpty(trimmed) ? ManagementContract.UserEmailRequired
             : trimmed.Length > SecurityLimits.MaxEmailLength ? ManagementContract.UserEmailTooLong
-            : !Address().IsMatch(trimmed) ? ManagementContract.UserEmailInvalid
+            // An address the email worker would refuse as no single mailbox gets no email, so it's refused here too.
+            : !Address().IsMatch(trimmed) || !NotificationsContract.IsSingleMailbox(trimmed) ? ManagementContract.UserEmailInvalid
             : null;
         if (refusal is not null)
         {

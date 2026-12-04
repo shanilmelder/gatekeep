@@ -3,9 +3,9 @@ title: 'Story 5.3: Create a User and send verification'
 type: 'feature'
 created: '2026-12-04'
 baseline_revision: '6bbcf87916ca426214c2e96fef5160a7b292c18b'
-status: 'in-review'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-5-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-5-2-view-a-user-s-profile-and-sessions.md'
@@ -170,6 +170,38 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-04 — Review pass
+- verdicts: 28 findings — high 1, medium 5, low 15, false 6, maybe-false 1
+- findings:
+  - `[low]` `[patch]` Intent: the header "Create user" was hidden on an empty Tenant, though the spec puts it in the header and the empty state — `UsersPage.tsx` now shows it whenever the Admin may create; the browser test expects both.
+  - `[false]` `[reject]` Intent: a machine principal is logged as `Actor.Client`, not Actor.Admin — the capability rules allow Management API tokens on both POSTs, and the Actor names who acted; an Admin caller is still Actor.Admin.
+  - `[low]` `[reject]` Intent: Set password checks the link before the confirmation mismatch — an unusable link answering `link_expired` instead of a mismatch error is truer and harmless; no fix worth the reorder.
+  - `[false]` `[reject]` Intent: inside the transaction the token is marked used before the credential insert — it is one transaction, so no outside observer sees the order.
+  - `[false]` `[reject]` Intent: a disabled or missing database Connection makes a setup link unusable, which the intent doesn't state — it mirrors the reset flow's rule, which the spec says Set password follows.
+  - `[low]` `[reject]` Intent: no test runs the worker over an Admin-queued email — `EmailSendTests` already renders the verification template from the same payload shape; the job guard and the enqueue are tested.
+  - `[low]` `[reject]` Blind: a send dropped by the worker's per-recipient cap still deletes the earlier link — "the newest link wins" is the spec; hitting the cap needs repeated sends in an hour.
+  - `[low]` `[reject]` Blind: two concurrent sends can leave two working links — documented in the threat model (TB-6); a lock needs a new gk_admin UPDATE grant, and the first use disables the rest.
+  - `[low]` `[reject]` Blind: Send verification doesn't refuse when the database Connection is disabled — the link still works once it's re-enabled within 24h; a new 409 adds public surface for a rare state.
+  - `[high]` `[patch]` Blind: the purge deletes a sign-up User that a live `account_setup` link still names, and the FK is ON DELETE RESTRICT, so the Tenant's whole purge fails — `DeleteAbandonedUsers` now skips Users any `one_time_token` names; gk_worker gains `SELECT (user_id)` on `one_time_token`; new test `The_purge_keeps_a_sign_up_User_a_live_setup_link_names_and_succeeds`.
+  - `[false]` `[reject]` Blind: sending to a sign-up User replaces their pending password — the matrix row allows that User a link, and completing setup deletes pending credentials by design.
+  - `[false]` `[reject]` Blind: the verification template's copy may not fit a set-password link — Esm chose reusing the verification template (Design Notes), and a sixth template is forbidden.
+  - `[low]` `[reject]` Blind: `DELETE ON one_time_token` is table-wide for gk_admin — PostgreSQL has no column DELETE; RLS keeps it in the Tenant and the threat model records it; a restrictive policy adds complexity for a compromised-host-only harm.
+  - `[low]` `[reject]` Blind: the OpenAPI 201 doesn't declare the `Location` header — no Admin create route declares it today; consistent, and clients read the body.
+  - `[low]` `[reject]` Blind: the User page isn't reloaded after a 409 or a send — the banner states the reason; a refresh shows the new state.
+  - `[false]` `[reject]` Blind: "Password set" offers no way into the product — the spec's copy is "You can now sign in." with no Session started.
+  - `[low]` `[reject]` Blind: an expired setup link gives no way forward and reuses the sign-up lifetime — only an Admin can send a new link; the spec fixes 24 hours.
+  - `[low]` `[reject]` Blind: the `custody is null` check runs after the writes and logs a custody failure — everything is rolled back, and custody is always registered in Host.Admin.
+  - `[medium]` `[patch]` Blind: untested paths (concurrent setups, machine principal, purge with a sign-up User's setup link, disabled Connection) — the purge and disabled-Connection cases were added (see the rows above and below); the rest are low and covered by the lock and capability tests.
+  - `[medium]` `[patch]` Verification gap: Set password with the database Connection disabled is untested — new `AccountSetupTests` case: page and Set password answer `link_expired`, nothing written.
+  - `[medium]` `[patch]` Verification gap: Set password's Origin check, rate limits and full hashing budget are untested — new `AccountSetupTests` cases: 403 `origin_mismatch`/`csrf_mismatch`, 429 with Retry-After on source and Tenant limits, `temporarily_unavailable` on a zero budget.
+  - `[medium]` `[patch]` Verification gap: the two new `one_time_token` CHECKs are never exercised — new `PasswordCredentialTableTests` theory: each bad insert is refused with 23514.
+  - `[low]` `[patch]` Verification gap: Create user modal's 401, 403 and other-failure branches have no browser test — new `admin-users.spec.ts` test covering all three, one POST after a 401.
+  - `[low]` `[patch]` Verification gap: Send verification's 404 branch has no browser test — new `admin-user-detail.spec.ts` case expecting "This no longer exists."
+  - `[low]` `[reject]` Edge: concurrent sends leave two working links — same as the Blind row above; documented in TB-6.
+  - `[low]` `[reject]` Edge: a setup completing between the target read and the enqueue emails a dead link — a narrow race; the link it sends just opens Link expired.
+  - `[medium]` `[patch]` Edge: Create accepts addresses the email worker refuses (`a,b@c.test`, `a<b>@c.test`), so every email to that User is dropped — `CreateAsync` also requires `NotificationsContract.IsSingleMailbox`; two new invalid cases in `UserCreateApiTests`.
+  - `[maybe-false]` `[reject]` Edge: a dev-Tenant sign-up committing an active credential while setup waits on the lock raises an uncaught unique violation — would need a sign-up to attach a credential to an existing Admin-created User, which sign-up doesn't do for an existing address; if true only a rare 500 (low).
+
 ## Design Notes
 
 - **Why a setup link, not verification:** an Admin-created User has no password. A link that only verifies would leave them verified without a credential, which sign-up and reset both refuse, so they'd be locked out for good. Esm chose the set-password link on 2026-12-04.
@@ -185,3 +217,29 @@ deferred: []
 
 **Manual checks (if no CLI):**
 - `git diff docs/api/openapi-v1.json` shows only `POST …/users` and `POST …/users/{userId}/verification`.
+
+## Auto Run Result
+
+**Summary:** An Editor or Owner creates a User by email (`POST …/users`: 201, 400 `user_invalid`, 409 `user_email_taken`, 403) and sends it a 24-hour `account_setup` link through the verification template (`POST …/users/{userId}/verification`: 202, 404, 409 `user_already_verified`/`user_has_password`). Hosted Login opens the link as "Set your password" on the Reset password screen; `POST /login/api/setup/complete` creates the active password, verifies the email and uses the link, with no Session. The purge never deletes an Admin-created User, nor any User a link still names. The dashboard gains the Create user modal and the Send verification button.
+
+**Files changed:**
+- `src/Adapters/Postgres/Migrations/Migration20261204000000UserCreate.cs` — `created_by_admin_at`, the `account_setup` purpose with its two CHECKs, gk_admin/gk_worker grants, the job guard re-render.
+- `src/Adapters/Postgres/Schema/TableRegistry.cs`, `src/Modules/Operations/Core/ProductionJobs.cs` — the same grants and enqueuing roles.
+- `src/Modules/Identity/Core/IdentityService.cs`, `Contracts/IIdentity.cs`, `Contracts/IdentityEvents.cs` — create, issue, find and complete a setup link; three events.
+- `src/Modules/Identity/Core/IdentityExpiredStatePurge.cs` — skips Admin-created Users and Users a link names.
+- `src/Modules/Authentication/Core/AccountSetupService.cs`, `Contracts/IAccountSetup.cs`, `AuthenticationContract.cs` — the Set password flow.
+- `src/Modules/Management/Core/UserManagement.cs`, `Contracts/IUserManagement.cs`, `ManagementContract.cs` — Create and Send verification with capability checks.
+- `src/Gatekeep.Host.Admin/UsersApi.cs`, `AdminApi.cs`, `AdminOpenApi.cs`, `AdminResponses.cs`, `LogCatalogue.Generated.cs` — the two routes.
+- `src/Modules/Protocol/Core/HostedSignIn.cs`, `ProtocolServer.cs`, `TokenEndpoint.cs`, `Contracts/StepResponse.cs`, `ProtocolContract.cs` — the `set_password` step and `/login/api/setup/complete`.
+- `apps/admin-dashboard/src/shell/{CreateUserModal,UsersPage,UserDetailPage}.tsx`, `users.ts` — the UI.
+- `apps/hosted-login/src/*`, `packages/hosted-screens/src/{ResetPasswordScreen,PasswordChangedScreen}.tsx`, `packages/ui/src/messages.tsx` — setup copy.
+- `docs/api/openapi-v1.json`, `packages/api-client/*`, `docs/audit-events.md`, `docs/threat-model.md` — contract, client, catalogue, TB-6.
+- Tests: `UserCreateApiTests`, `AccountSetupTests`, `PasswordCredentialTableTests`, `AdminCredentialIsolationTests`, registries, canary flow, `MigrateCommandTests` (50), browser specs `admin-users`, `admin-user-detail`, `hosted-setup`.
+
+**Review findings:** 28 — 9 rows patched (high 1, medium 5, low 3), 0 deferred, 19 rejected with reasons in the triage log (6 false, 12 low, 1 maybe-false that would only be low if true). Also fixed from CI: an `IUserManagement.cs` comment used the bare word the Contracts rule forbids.
+
+**Follow-up review recommended:** true — a `high` was patched. The unverified risk: the purge's new `NOT EXISTS` over `one_time_token` and gk_worker's new `SELECT (user_id)` grant, which only CI's isolation run confirms.
+
+**Verification:** No local test runs (CI is the only test run). The implementer's Docker build of `Gatekeep.slnx` and `pnpm -r build` were clean; the contract and audit catalogue were regenerated. First CI run: architecture failed on the Contracts wording rule (fixed); every other job that finished passed.
+
+**Residual risks:** concurrent Send verification can leave two working links until one is used (TB-6); gk_admin's DELETE on `one_time_token` is table-wide within the Tenant.

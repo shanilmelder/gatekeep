@@ -373,6 +373,143 @@ public sealed class AccountSetupTests(PostgresFixture postgres, OpenBaoFixture b
         Assert.Equal(0L, await flow.RowsAsync("user", $"id = '{abandoned}'"));
     }
 
+    /// <summary>
+    /// A sign-up User, holding a pending password, whom an Admin then sent a setup link: once the sign-up's link is past its
+    /// purge delay, the purge deletes that link and the pending password, but keeps the User, which the live setup link
+    /// still names (the reference is ON DELETE RESTRICT), so the Tenant's purge still succeeds.
+    /// </summary>
+    [Fact]
+    public async Task The_purge_keeps_a_sign_up_User_a_live_setup_link_names_and_succeeds()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using (var host = await flow.StartHostAsync())
+        {
+            (await flow.SignUpAsync(host, HostA, Email)).Step.Dispose();
+        }
+
+        var user = await flow.UserAsync(Email);
+        Assert.Equal(1L, await flow.RowsAsync("password_credential", $"user_id = '{user}' AND status = 'pending'"));
+        await IssueAsync(flow, user);
+        // The sign-up's link two hours past its expiry, beyond the purge delay; the setup link still has a day. Its sign-in
+        // transaction is gone too, as Sessions' purge removes it, so only the setup link keeps the User.
+        await flow.Database.ExecuteAsync(
+            $"UPDATE one_time_token SET expires_at = now() - interval '2 hours' WHERE tenant_id = '{flow.TenantA}' AND purpose = 'email_verification'; "
+            + $"DELETE FROM signin_transaction WHERE tenant_id = '{flow.TenantA}' AND signup_user_id = '{user}'");
+
+        await using (var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Worker, flow.Database.Name)))
+        await using (var scope = await TenantScope.BeginAsync(source, flow.TenantA, Cancellation))
+        {
+            await PurgeExpiredAsync(scope.CreateCommandContext());
+            await scope.CommitAsync(Cancellation);
+        }
+
+        Assert.Equal(1L, await flow.RowsAsync("user", $"id = '{user}'"));
+        Assert.Equal(1L, await flow.RowsAsync("one_time_token", $"user_id = '{user}' AND purpose = 'account_setup' AND used_at IS NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("one_time_token", $"user_id = '{user}' AND purpose = 'email_verification'"));
+        Assert.Equal(0L, await flow.RowsAsync("password_credential", $"user_id = '{user}'"));
+    }
+
+    [Fact]
+    public async Task With_the_database_Connection_disabled_the_link_is_link_expired_and_nothing_is_written()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+        var (user, link) = await AdminUserWithLinkAsync(flow, Email);
+        await flow.Database.ExecuteAsync($"UPDATE connection SET enabled = false WHERE tenant_id = '{flow.TenantA}'");
+        var state = await StateAsync(flow);
+        var browser = Browser(host, HostA);
+
+        using (var page = await browser.OpenLinkAsync(link))
+        {
+            Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(page));
+        }
+
+        using (var set = await CompleteAsync(browser, link, NewPassword))
+        {
+            Assert.Equal(StepNames.LinkExpired, SignUpFlow.Name(set));
+        }
+
+        Assert.Equal(state, await StateAsync(flow));
+        Assert.Equal(1L, await flow.RowsAsync("one_time_token", $"user_id = '{user}' AND purpose = 'account_setup' AND used_at IS NULL"));
+        Assert.Equal(0L, await flow.EventsAsync(PasswordSet));
+    }
+
+    [Theory]
+    [InlineData("no-csrf", null, "csrf_mismatch")]
+    [InlineData("right", "https://evil.account-setup.test", "origin_mismatch")]
+    public async Task Set_password_without_its_CSRF_token_or_with_a_wrong_Origin_is_refused_with_403(string csrf, string? origin, string code)
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+        var (_, link) = await AdminUserWithLinkAsync(flow, Email);
+        var state = await StateAsync(flow);
+
+        using var refused = await Browser(host, HostA).Http.PostAsync(
+            ProtocolContract.SetupCompletePath,
+            new { token = link, password = NewPassword, confirm = NewPassword },
+            csrf == "right" ? SignUpFlow.ResetCsrf(link) : null,
+            origin);
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        using var step = await HostedBrowser.StepAsync(refused);
+        Assert.Equal(code, SignUpFlow.Data(step).GetProperty("code").GetString());
+        Assert.Equal(state, await StateAsync(flow));
+    }
+
+    /// <summary>Set password is counted as Reset password is: per source, then per Tenant, before any lookup or hash.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Set_password_past_the_source_or_Tenant_limit_is_429_and_writes_nothing(bool bySource)
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        var limits = bySource
+            ? new PasswordResetLimits(SignUpFlow.GenerousReset.Tenant, new("reset.request.source", 2, TimeSpan.FromMinutes(15)), SignUpFlow.GenerousReset.Recipient)
+            : new PasswordResetLimits(new("reset.request.tenant", 2, TimeSpan.FromMinutes(15)), SignUpFlow.GenerousReset.Source, SignUpFlow.GenerousReset.Recipient);
+        await using var host = await flow.StartHostAsync(resetLimits: limits);
+        var (_, link) = await AdminUserWithLinkAsync(flow, Email);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var browser = new SignUpBrowser(new HostedBrowser(host, HostA) { Source = bySource ? "198.51.100.60" : $"198.51.100.{70 + i}" }, Pkce.New());
+            using var mismatch = await CompleteAsync(browser, link, NewPassword, NewPassword + "x");
+            Assert.Equal(ResetPasswordErrors.PasswordMismatch, SignUpFlow.Data(mismatch).GetProperty("error").GetString());
+        }
+
+        var state = await StateAsync(flow);
+        var last = new SignUpBrowser(new HostedBrowser(host, HostA) { Source = bySource ? "198.51.100.60" : "198.51.100.80" }, Pkce.New());
+        using (var limited = await last.Http.PostAsync(
+                   ProtocolContract.SetupCompletePath, new { token = link, password = NewPassword, confirm = NewPassword }, SignUpFlow.ResetCsrf(link)))
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+            var retryAfter = Assert.Single(limited.Headers.GetValues("Retry-After"));
+            Assert.True(int.TryParse(retryAfter, out var seconds) && seconds is >= 1 and <= 900, $"Retry-After is {retryAfter}.");
+            using var step = await HostedBrowser.StepAsync(limited);
+            Assert.Equal(StepNames.GenericError, SignUpFlow.Name(step));
+            Assert.Equal("temporarily_unavailable", SignUpFlow.Data(step).GetProperty("code").GetString());
+        }
+
+        Assert.Equal(state, await StateAsync(flow));
+        Assert.Equal(0L, await flow.EventsAsync(PasswordSet));
+    }
+
+    [Fact]
+    public async Task With_the_hashing_budget_full_Set_password_is_temporarily_unavailable_and_writes_nothing()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync(
+            hashLimits: new Gatekeep.Modules.Authentication.Contracts.PasswordHashLimits(concurrency: 0, tenantShare: 0, wait: TimeSpan.Zero));
+        var (_, link) = await AdminUserWithLinkAsync(flow, Email);
+        var state = await StateAsync(flow);
+
+        using var refused = await CompleteAsync(Browser(host, HostA), link, NewPassword);
+
+        Assert.Equal(StepNames.GenericError, SignUpFlow.Name(refused));
+        Assert.Equal("temporarily_unavailable", SignUpFlow.Data(refused).GetProperty("code").GetString());
+        Assert.Equal(state, await StateAsync(flow));
+        Assert.Equal(0L, await flow.EventsAsync(PasswordSet));
+    }
+
     private static SignUpBrowser Browser(ProtocolHost host, string tenantHost) => new(new HostedBrowser(host, tenantHost), Pkce.New());
 
     private static Task<JsonDocument> CompleteAsync(SignUpBrowser browser, string token, string password, string? confirm = null) =>

@@ -24,13 +24,15 @@ internal static class IdentityExpiredStatePurge
         """;
 
     // Only a User a sign-up made (it has an email), never verified, holding no credential and named by no transaction. Story
-    // 5.3: never a User an Admin created, which only its deletion (Story 5.5) removes.
+    // 5.3: never a User an Admin created, which only its deletion (Story 5.5) removes, nor one a live link still names, as an
+    // Admin's account setup link may name a sign-up's User.
     private const string DeleteAbandonedUsers =
         """
         DELETE FROM "user" u
         WHERE u.tenant_id = @tenant_id AND u.email IS NOT NULL AND u.email_verified_at IS NULL AND u.created_by_admin_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id)
           AND NOT EXISTS (SELECT 1 FROM signin_transaction s WHERE s.tenant_id = u.tenant_id AND s.signup_user_id = u.id)
+          AND NOT EXISTS (SELECT 1 FROM one_time_token t WHERE t.tenant_id = u.tenant_id AND t.user_id = u.id)
         """;
 
     /// <returns>How many rows it deleted.</returns>

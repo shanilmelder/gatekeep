@@ -137,6 +137,9 @@ public sealed class UserCreateApiTests(PostgresFixture postgres)
         { """{"email":"a b@x.test"}""", "invalid" },
         { """{"email":"a@b@x.test"}""", "invalid" },
         { """{"email":"a\u0001@x.test"}""", "invalid" },
+        // Story 5.3: an address the email worker would refuse, so it could never get a link.
+        { """{"email":"a,b@c.test"}""", "invalid" },
+        { """{"email":"a<b>@c.test"}""", "invalid" },
         { JsonSerializer.Serialize(new { email = new string('a', 245) + "@x.test.yy" }), "too_long" },
     };
 

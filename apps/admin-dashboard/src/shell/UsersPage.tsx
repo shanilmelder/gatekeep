@@ -284,15 +284,13 @@ export function UsersPage({ request, tenantId }: UsersPageProps) {
     );
   }
 
-  // The header's Create user, but not over an unfiltered empty Tenant: its empty state carries its own.
-  const emptyTenant = load.kind === 'ready' && load.list.users.length === 0 && !isFiltered(search);
-  const showHeaderCreate = canCreate && !emptyTenant;
+  // The header's Create user, always with the capability; an empty Tenant's empty state carries one too.
   return (
     <SectionPage
       title={messages.usersTitle}
       description={messages.usersDescription}
       actions={
-        showHeaderCreate ? (
+        canCreate ? (
           <Button variant="primary" onClick={create} data-testid="users-create">
             {messages.createUser}
           </Button>

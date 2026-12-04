@@ -377,7 +377,8 @@ public static class TableRegistry
                 new ColumnGrant(Select, ["tenant_id", "user_id", "purpose", "used_at"]),
                 new ColumnGrant(Insert, ["tenant_id", "id", "user_id", "purpose", "token_hash", "expires_at", "created_at"]),
             ],
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "credential_id", "expires_at"])],
+            // Story 5.3: and which User a link names, so the purge keeps a User a live setup link still names.
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "credential_id", "expires_at", "user_id"])],
         }, RowGuard),
         // Story 9.3: a Signing Key revocation, as gk_admin, may also end every Session of its Tenant by the
         // one revocation path, reading only the columns its WHERE names and setting only the end. Story 4.3:

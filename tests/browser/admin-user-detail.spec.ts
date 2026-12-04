@@ -405,6 +405,20 @@ test.describe('User detail', () => {
     await expect(banner).toHaveCount(0);
   });
 
+  test('a 404 on Send verification, the User gone meanwhile, is "This no longer exists."', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, NEW);
+    await expect(title(page)).toHaveText('new@example.test');
+
+    api.state.sendAnswer = (route) => problem(route, 404, 'not_found');
+    await page.getByTestId('user-send-verification').click();
+
+    await expect(page.getByTestId('user-not-found')).toContainText('This no longer exists.');
+    await expect(page.getByTestId('user-send-verification')).toHaveCount(0);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    expect(api.sends).toHaveLength(1);
+  });
+
   test('without tenant.users.read the page is forbidden and reads nothing', async ({ page }) => {
     const api = await answerApi(page, { tenantCapabilities: ['tenant.configuration.read'] });
     await page.goto(`${USERS}/${MAYA}`);

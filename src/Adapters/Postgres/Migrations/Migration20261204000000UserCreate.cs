@@ -52,6 +52,7 @@ public sealed class Migration20261204000000UserCreate : Migration
 
             -- Host.Worker: the expired-state purge leaves an Admin's User alone.
             GRANT SELECT (created_by_admin_at) ON "user" TO gk_worker;
+            GRANT SELECT (user_id) ON one_time_token TO gk_worker;
 
             -- BEGIN rendered guard
             CREATE OR REPLACE FUNCTION job_guard_insert() RETURNS trigger LANGUAGE plpgsql AS $$

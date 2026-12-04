@@ -19,6 +19,8 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
 
     private const string RestrictViolation = "23001";
 
+    private const string CheckViolation = "23514";
+
     private static readonly Guid TenantA = Guid.Parse("01900000-0000-7000-8000-0000000047a1");
     private static readonly Guid TenantB = Guid.Parse("01900000-0000-7000-8000-0000000047a2");
     private static readonly Guid UserA = Guid.Parse("01900000-0000-7000-8000-0000000047b1");
@@ -57,7 +59,9 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         { TableRegistry.Admin, "DELETE FROM password_credential" },
         { TableRegistry.Worker, "SELECT password_hash FROM password_credential" },
         { TableRegistry.Worker, "SELECT token_hash FROM one_time_token" },
-        { TableRegistry.Worker, "SELECT user_id FROM one_time_token" },
+        // Story 5.3: it reads which User a link names, but never the link's purpose, use or application.
+        { TableRegistry.Worker, "SELECT purpose FROM one_time_token" },
+        { TableRegistry.Worker, "SELECT used_at FROM one_time_token" },
         { TableRegistry.Worker, "UPDATE password_credential SET status = 'active'" },
         { TableRegistry.Worker, "UPDATE one_time_token SET used_at = now()" },
         { TableRegistry.Worker, "UPDATE \"user\" SET email_verified_at = now()" },
@@ -108,6 +112,26 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<PostgresException>(() => InTenantAsync(database, TableRegistry.Hosted, TenantB, c => ExecuteAsync(
             c,
             $"INSERT INTO password_credential (tenant_id, id, user_id, connection_id, password_hash, status) VALUES ('{TenantA}', gen_random_uuid(), '{UserA}', gen_random_uuid(), '$argon2id$x', 'pending')")));
+    }
+
+    /// <summary>
+    /// Story 5.3: only an account setup link has no credential, and it never has one: a verification or reset link without a
+    /// credential, and a setup link with one, are each refused by a CHECK, even to the superuser.
+    /// </summary>
+    [Theory]
+    [InlineData("email_verification", false)]
+    [InlineData("password_reset", false)]
+    [InlineData("account_setup", true)]
+    public async Task Only_an_account_setup_link_has_no_credential(string purpose, bool withCredential)
+    {
+        var database = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => PostgresFixture.ExecuteAsync(
+            postgres.SuperuserConnection(database),
+            "INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at) "
+            + $"VALUES ('{TenantA}', gen_random_uuid(), '{UserA}', {(withCredential ? $"'{CredentialA}'" : "NULL")}, '{purpose}', sha256('{purpose}'), now() + interval '1 day')"));
+
+        Assert.Equal(CheckViolation, refused.SqlState);
     }
 
     [Fact]

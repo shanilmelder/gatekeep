@@ -114,7 +114,7 @@ public enum UserVerificationStatus
     /// <summary>The User holds an active password (a Dev Tenant with verification off). Nothing was written.</summary>
     HasPassword,
 
-    /// <summary>Key custody can't encrypt the link. The caller doesn't commit.</summary>
+    /// <summary>Key custody can't encrypt the link. Nothing the call wrote is kept.</summary>
     Unavailable,
 
     /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was read or written.</summary>

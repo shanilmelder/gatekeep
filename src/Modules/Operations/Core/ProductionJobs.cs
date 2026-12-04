@@ -197,8 +197,8 @@ internal static class ProductionJobs
                 + "that are ended or idle- or absolute-expired and that no authorization references, then signin_transaction "
                 + "rows more than one hour past expires_at, then (Story 4.7) one_time_token rows more than one hour past "
                 + "expires_at, pending password_credential rows with no one_time_token left, and unverified users with an "
-                + "email, no password_credential, no signin_transaction naming them and (Story 5.3) no created_by_admin_at, "
-                + "so an Admin's User is never deleted. It reads only those columns, the IDs and references that join them and tenant_id, and writes one "
+                + "email, no password_credential, no signin_transaction naming them and (Story 5.3) no created_by_admin_at "
+                + "and no one_time_token naming them, so an Admin's User, or one a live link names, is never deleted. It reads only those columns, the IDs and references that join them and tenant_id, and writes one "
                 + "ID-free audit event when it deleted anything.")),
         // Story 4.5: Host.Hosted queues verification, reset and notices (Stories 4.7, 4.8 and 4.11), encrypting a link token
         // or code; a Worker enqueue carries none. Story 5.3: Host.Admin queues an Admin's Send verification, its account

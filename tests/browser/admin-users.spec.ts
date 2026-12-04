@@ -7,10 +7,13 @@
 // create and Tenant isolation are tests/Isolation/Users/UsersApiTests.cs's and UserCreateApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { watchCsp } from './csp-watch';
 
 const SESSION = '/api/v1/deployment/session';
+const BEGIN = '/api/v1/deployment/signin';
+const COMPLETE = '/api/v1/deployment/signin/complete';
 const CAPABILITIES = '/api/v1/deployment/capabilities';
 const MY_TENANTS = '/api/v1/deployment/my-tenants';
 const CSRF = 'W'.repeat(43);
@@ -83,6 +86,8 @@ interface State {
   usersAnswer: ((route: Route, query: URLSearchParams) => Promise<void>) | null;
   /** Answers a create before the default, such as a 400 with a reason. */
   createAnswer: ((route: Route) => Promise<void>) | null;
+  /** The Session has expired: every read but the sign-in's is 401 until the renewal completes. */
+  expired: boolean;
 }
 
 interface Create {
@@ -95,6 +100,10 @@ interface Api {
   reads: URLSearchParams[];
   /** Each create, as sent. */
   creates: Create[];
+  /** Every create POST that reached the API, a refused 401 included. */
+  createPosts: () => number;
+  /** Every sign-in completion, the renewal's. */
+  completes: () => number;
   state: State;
 }
 
@@ -108,13 +117,31 @@ const CREATED = usr(999);
 async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api> {
   const reads: URLSearchParams[] = [];
   const creates: Create[] = [];
-  const state: State = { tenantCapabilities: VIEWER, users: users(12), usersAnswer: null, createAnswer: null, ...initial };
+  let createPosts = 0;
+  let completes = 0;
+  const state: State = { tenantCapabilities: VIEWER, users: users(12), usersAnswer: null, createAnswer: null, expired: false, ...initial };
 
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
     async (route) => {
       const url = new URL(route.request().url());
       const { pathname } = url;
+      if (pathname === BEGIN) {
+        return json(route, 200, {
+          challenge: randomBytes(32).toString('base64url'),
+          rpId: url.hostname,
+          timeout: 300000,
+          userVerification: 'required',
+          allowCredentials: [],
+        });
+      }
+      if (pathname === COMPLETE) {
+        completes += 1;
+        state.expired = false;
+        return json(route, 200, { adminId: ADMIN_ID, csrfToken: CSRF, setupComplete: true });
+      }
+      if (pathname === USERS_API && route.request().method() === 'POST') createPosts += 1;
+      if (state.expired) return route.fulfill({ status: 401 });
       if (pathname === SESSION) {
         return json(route, 200, {
           adminId: ADMIN_ID,
@@ -174,7 +201,28 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, creates, state };
+  return { reads, creates, createPosts: () => createPosts, completes: () => completes, state };
+}
+
+/** A virtual CTAP2 authenticator holding the Admin's resident credential, so the shell's renewal completes by itself. */
+async function authenticator(page: Page, rpId: string) {
+  const cdp: CDPSession = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  await cdp.send('WebAuthn.addCredential', {
+    authenticatorId,
+    credential: {
+      credentialId: randomBytes(32).toString('base64'),
+      isResidentCredential: true,
+      rpId,
+      privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      userHandle: randomBytes(64).toString('base64'),
+      signCount: 0,
+    },
+  });
 }
 
 /** Axe on the page, with DESIGN.md's one contrast exception, table heads, as admin-tenants.spec.ts runs it. */
@@ -470,13 +518,47 @@ test.describe('Users', () => {
     expect(post.headers['x-gatekeep-tenant']).toBe(TENANT);
   });
 
-  test("an empty Tenant's No users yet offers Create user to an Editor, and the header doesn't repeat it", async ({ page }) => {
+  test('Create user keeps the modal and the email on a 401 the renewal answered, a 403 and any other failure, never resending', async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUsers(page);
+    await page.getByTestId('users-create').click();
+    const dialog = createModal(page);
+    await dialog.getByLabel('Email').fill('new@example.test');
+
+    // A 401: the shell's renewal signs the Admin in again, and the create isn't sent again.
+    api.state.expired = true;
+    await page.getByTestId('create-user-submit').click();
+    await expect.poll(() => api.completes()).toBe(1);
+    await expect(dialog.getByTestId('create-user-signed-in-again')).toHaveText(
+      "You're signed in again, but nothing was changed. Confirm to try again.",
+    );
+    await expect(dialog.getByLabel('Email')).toHaveValue('new@example.test');
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+    expect(api.createPosts()).toBe(1);
+    expect(api.creates).toHaveLength(0);
+
+    api.state.createAnswer = (route) => problem(route, 403, 'access_denied');
+    await page.getByTestId('create-user-submit').click();
+    await expect(dialog.getByTestId('create-user-forbidden')).toHaveText("You can't do this in this session.");
+
+    api.state.createAnswer = (route) => problem(route, 500, 'unavailable');
+    await page.getByTestId('create-user-submit').click();
+    const failed = dialog.getByTestId('create-user-failed');
+    await expect(failed).toContainText("Couldn't create the user.");
+    await expect(failed).toContainText(TRACE);
+    await expect(dialog.getByLabel('Email')).toHaveValue('new@example.test');
+    expect(api.createPosts()).toBe(3);
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+  });
+
+  test("an empty Tenant's No users yet offers Create user to an Editor, as the header does", async ({ page }) => {
     const api = await answerApi(page, { tenantCapabilities: EDITOR, users: [] });
     await openUsers(page);
 
     const empty = page.getByTestId('users');
     await expect(empty).toContainText('No users yet');
-    await expect(page.getByTestId('users-create')).toHaveCount(0);
+    await expect(page.getByTestId('users-create')).toHaveText('Create user');
     await empty.getByRole('button', { name: 'Create user' }).click();
     await expect(createModal(page)).toBeVisible();
 
