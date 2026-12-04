@@ -53,7 +53,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `directory.role.created` | Directory | Success | A Role was created. Names the Role only. | None |
 | `directory.role.deleted` | Directory | Success | A Role was deleted, with every Permission it held. Names the Role only. | None |
 | `directory.role.permission_added` | Directory | Success | One of an API's Permissions was added to a Role. Names the Role only. | None |
-| `directory.role.permission_removed` | Directory | Success | A Permission was removed from a Role. Names the Role only. | None |
+| `directory.role.permission_removed` | Directory | Success | A Permission was removed from a Role, or from its API while the Role held it. Names the Role only. | None |
 | `directory.role.updated` | Directory | Success | A Role's name or description was changed. Names the Role only. A save that changes nothing writes no event. | None |
 | `identity.password.reset` | Identity | Success | A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target. | Password resets |
 | `identity.user.blocked` | Identity | Success | An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target. | None |

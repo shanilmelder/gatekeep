@@ -43,7 +43,7 @@ type Load =
   | { kind: 'forbidden'; failure: Failure }
   | { kind: 'failed'; failure: Failure };
 
-type Refusal = { kind: 'saveFailed'; code: string; traceId: string } | { kind: 'forbidden' } | null;
+type Refusal = { kind: 'saveFailed'; code: string; traceId: string } | { kind: 'forbidden' } | { kind: 'signedInAgain' } | null;
 
 export interface RoleDetailPageProps {
   request: ShellRequest;
@@ -298,7 +298,11 @@ function RoleDetails({ request, tenantId, detail, canManage, onSaved, onGone }: 
       toast(messages.roleUpdated);
       return;
     }
-    if (answer?.status === 401) return;
+    if (answer?.status === 401) {
+      // The renewal brought the Admin back and didn't send it again: everything typed is kept.
+      setRefusal({ kind: 'signedInAgain' });
+      return;
+    }
     const problem = answer && !answer.ok ? answer.problem : null;
     if (answer?.status === 404) {
       onGone();
@@ -333,6 +337,11 @@ function RoleDetails({ request, tenantId, detail, canManage, onSaved, onGone }: 
         <Banner tone="bad" data-testid="role-save-failed">
           <p>{messages.roleSaveFailed}</p>
           <ErrorReference code={refusal.code} traceId={refusal.traceId} />
+        </Banner>
+      )}
+      {refusal?.kind === 'signedInAgain' && (
+        <Banner tone="bad" data-testid="role-save-signed-in-again">
+          {messages.actionRetryAfterSignIn}
         </Banner>
       )}
       {refusal?.kind === 'forbidden' && (
@@ -416,6 +425,12 @@ function RolePermissions({ request, tenantId, detail, canManage, onChanged, onAd
   const [failure, setFailure] = useState<Failure | { kind: 'forbidden' } | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
 
+  /** Takes a removed Permission's row away, and counts the rest. */
+  function dropRow(permission: RolePermissionResponse) {
+    const permissions = permissionsWithout(detail.permissions, permission.api.id, permission.value);
+    onChanged({ role: { ...detail.role, permissionCount: permissions.length }, permissions });
+  }
+
   async function remove(permission: RolePermissionResponse) {
     if (removing !== null) return;
     setRemoving(keyOf(permission));
@@ -426,12 +441,29 @@ function RolePermissions({ request, tenantId, detail, canManage, onChanged, onAd
     } catch {
       answer = null;
     }
+    if (answer?.status === 404) {
+      // The Role is gone, or no longer holds the Permission: the Role read again says which.
+      let reread;
+      try {
+        reread = await request('get', () => api.getRole(tenantId, detail.role.id));
+      } catch {
+        reread = null;
+      }
+      setRemoving(null);
+      if (reread !== null && !reread.ok && reread.status === 404) {
+        onGone();
+        return;
+      }
+      const fresh = reread?.ok ? reread.data : undefined;
+      if (fresh && typeof fresh.role?.id === 'string' && Array.isArray(fresh.permissions)) onChanged(fresh);
+      else dropRow(permission);
+      addButton.current?.focus();
+      return;
+    }
     setRemoving(null);
-    // A 404 is a Permission the Role no longer holds, removed elsewhere: it is gone either way, so its row goes too.
-    if (answer?.ok || answer?.status === 404) {
-      const permissions = permissionsWithout(detail.permissions, permission.api.id, permission.value);
-      onChanged({ role: { ...detail.role, permissionCount: permissions.length }, permissions });
-      if (answer.ok) toast(messages.rolePermissionRemoved);
+    if (answer?.ok) {
+      dropRow(permission);
+      toast(messages.rolePermissionRemoved);
       // Focus goes to the card's Add permission, since the row and its Remove are gone.
       addButton.current?.focus();
       return;
@@ -535,10 +567,20 @@ function RolePermissions({ request, tenantId, detail, canManage, onChanged, onAd
   );
 }
 
-type Choices = { kind: 'loading' } | { kind: 'ready'; choices: PermissionChoice[] } | { kind: 'failed'; failure: Failure };
+/** The modal's APIs: loading, or the choices with whether any API defines a Permission at all, or why not. */
+type Choices =
+  | { kind: 'loading' }
+  | { kind: 'ready'; choices: PermissionChoice[]; defined: boolean }
+  | { kind: 'failed'; failure: Failure };
 
-/** The most pages of APIs the modal reads: 50 a page, so 1,000 APIs. */
+/**
+ * The most pages of APIs the modal reads: 50 a page, so the first 1,000 APIs. A Tenant has no API limit, but past this
+ * the modal stops reading rather than send hundreds of requests; an API beyond it isn't offered.
+ */
 const MAX_API_PAGES = 20;
+
+/** How many API details the modal reads at once. */
+const API_READS_AT_ONCE = 4;
 
 /** Every API of the Tenant with its Permissions, page by page then one detail each, or why not. */
 async function readApis(request: ShellRequest, tenantId: string, signal: AbortSignal): Promise<{ apis: ApiWithPermissions[] } | { failure: Failure }> {
@@ -558,21 +600,25 @@ async function readApis(request: ShellRequest, tenantId: string, signal: AbortSi
     if (!list.nextCursor) break;
     cursor = list.nextCursor;
   }
-  const details = await Promise.all(
-    ids.map(async (id) => {
-      try {
-        return await request('get', () => api.getApi(tenantId, id), signal);
-      } catch {
-        return null;
-      }
-    }),
-  );
+  // A few details at a time, in the list's order: the first failure stops the read.
   const apis: ApiWithPermissions[] = [];
-  for (const result of details) {
-    const detail = result?.ok ? result.data : undefined;
-    if (detail && typeof detail.api?.id === 'string' && Array.isArray(detail.permissions)) apis.push(detail);
-    // An API deleted since the list was read is left out; any other failure fails the whole read.
-    else if (!(result !== null && !result.ok && result.status === 404)) return { failure: failureOf(result) };
+  for (let start = 0; start < ids.length; start += API_READS_AT_ONCE) {
+    if (signal.aborted) return { apis };
+    const details = await Promise.all(
+      ids.slice(start, start + API_READS_AT_ONCE).map(async (id) => {
+        try {
+          return await request('get', () => api.getApi(tenantId, id), signal);
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const result of details) {
+      const detail = result?.ok ? result.data : undefined;
+      if (detail && typeof detail.api?.id === 'string' && Array.isArray(detail.permissions)) apis.push(detail);
+      // An API deleted since the list was read is left out; any other failure fails the whole read.
+      else if (!(result !== null && !result.ok && result.status === 404)) return { failure: failureOf(result) };
+    }
   }
   return { apis };
 }
@@ -589,14 +635,16 @@ interface AddRolePermissionModalProps {
 }
 
 /**
- * Add permission: an API, of those that aren't built in and have Permissions, then one of its Permissions the Role
- * doesn't hold yet. When no API has any, it says so with a link to APIs. A duplicate or a Permission gone since shows
- * inline under Permission.
+ * Add permission: an API, of those that aren't built in and have a Permission the Role doesn't hold yet, then one of
+ * those Permissions. When no API has any, it says so with a link to APIs; when the Role holds them all, it says that. A
+ * duplicate, the limit, the built-in API or a Permission gone since shows inline, and one gone since reads the APIs again.
  */
 function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAdded, onGone }: AddRolePermissionModalProps) {
   const messages = useMessages();
   const [choices, setChoices] = useState<Choices>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  // A read after a Permission gone since: the form stays as it is, with its error, until the answer arrives.
+  const quiet = useRef(false);
   const [apiId, setApiId] = useState('');
   const [value, setValue] = useState('');
   const [apiError, setApiError] = useState<string | null>(null);
@@ -612,11 +660,20 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
   useEffect(() => {
     if (!open) return undefined;
     const controller = new AbortController();
-    setChoices({ kind: 'loading' });
+    if (quiet.current) quiet.current = false;
+    else setChoices({ kind: 'loading' });
     void (async () => {
       const read = await readApis(request, tenantId, controller.signal);
       if (controller.signal.aborted) return;
-      setChoices('failure' in read ? { kind: 'failed', failure: read.failure } : { kind: 'ready', choices: permissionChoices(read.apis, held) });
+      setChoices(
+        'failure' in read
+          ? { kind: 'failed', failure: read.failure }
+          : {
+              kind: 'ready',
+              choices: permissionChoices(read.apis, held),
+              defined: read.apis.some((detail) => !detail.api.builtIn && detail.permissions.length > 0),
+            },
+      );
     })();
     return () => controller.abort();
   }, [open, request, tenantId, held, attempt]);
@@ -653,6 +710,9 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
     inFlight.current = true;
     setPending(true);
     setFailure(null);
+    // A new send starts with no inline error: the answer shows its own.
+    setApiError(null);
+    setValueError(null);
     let answer;
     try {
       answer = await request('post', () => api.addRolePermission(tenantId, detail.role.id, { api: chosen.apiId, value }));
@@ -700,10 +760,14 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
       }
       const apiRefused = problem.errors.some((e) => e.field === 'api');
       if (apiRefused || problem.errors.some((e) => e.field === 'value')) {
-        // Removed since the modal read it: the choices are read again.
+        // Removed since the modal read it: the choices are read again, quietly, and the gone choice is cleared.
         setApiError(apiRefused ? messages.rolePermissionUnknown : null);
         setValueError(apiRefused ? null : messages.rolePermissionUnknown);
+        if (apiRefused) setApiId('');
+        setValue('');
         (apiRefused ? apiSelect : valueSelect).current?.focus();
+        quiet.current = true;
+        setAttempt((n) => n + 1);
         return;
       }
     }
@@ -768,7 +832,12 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
             <ErrorReference code={choices.failure.code} traceId={choices.failure.traceId} />
           </Banner>
         )}
-        {choices.kind === 'ready' && listed.length === 0 && (
+        {choices.kind === 'ready' && listed.length === 0 && choices.defined && (
+          <p className={styles.muted} data-testid="add-role-permission-all-held">
+            {messages.rolePermissionAllHeld}
+          </p>
+        )}
+        {choices.kind === 'ready' && listed.length === 0 && !choices.defined && (
           <p className={styles.muted} data-testid="add-role-permission-no-apis">
             {messages.rolePermissionNoApis}{' '}
             <a href={apisPath(tenantId)} onClick={toApis} data-testid="add-role-permission-apis-link">
@@ -800,16 +869,12 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
                 ))}
               </Select>
             </Field>
-            <Field
-              label={messages.rolePermissionValue}
-              helper={chosen !== null && chosen.permissions.length === 0 ? messages.rolePermissionAllHeld : undefined}
-              error={valueError}
-            >
+            <Field label={messages.rolePermissionValue} error={valueError}>
               <Select
                 ref={valueSelect}
                 name="value"
                 value={value}
-                disabled={pending || chosen === null || chosen.permissions.length === 0}
+                disabled={pending || chosen === null}
                 onChange={(event) => {
                   setValue(event.target.value);
                   setValueError(null);

@@ -25,6 +25,22 @@ describe('roles', () => {
     assert.deepEqual(checkRoleName('a\u0007b'), { kind: 'invalid' });
   });
 
+  it('refuses a format character, such as a zero-width space or a right-to-left override', () => {
+    assert.deepEqual(checkRoleName('Sup​port'), { kind: 'invalid' });
+    assert.deepEqual(checkRoleName('Support‮'), { kind: 'invalid' });
+    assert.equal(isRoleDescription('Answers​tickets'), false);
+    assert.equal(isRoleDescription('⁦Answers⁩'), false);
+  });
+
+  it('counts code points, as Postgres char_length does: an astral emoji is one', () => {
+    const emoji = '\u{1F600}';
+    assert.equal(emoji.length, 2);
+    assert.deepEqual(checkRoleName(emoji.repeat(ROLE_NAME_MAX_LENGTH)), { kind: 'ok', name: emoji.repeat(ROLE_NAME_MAX_LENGTH) });
+    assert.deepEqual(checkRoleName(emoji.repeat(ROLE_NAME_MAX_LENGTH + 1)), { kind: 'invalid' });
+    assert.equal(isRoleDescription(emoji.repeat(ROLE_DESCRIPTION_MAX_LENGTH)), true);
+    assert.equal(isRoleDescription(emoji.repeat(ROLE_DESCRIPTION_MAX_LENGTH + 1)), false);
+  });
+
   it('allows an empty description and refuses a long or control-character one', () => {
     assert.equal(isRoleDescription(''), true);
     assert.equal(isRoleDescription('  Answers tickets  '), true);
@@ -82,5 +98,15 @@ describe('roles', () => {
       { apiId: 'api_o', name: 'Orders', permissions: [{ value: 'orders:write', description: 'Write orders' }] },
     ]);
     assert.deepEqual(permissionChoices([apis[0], apis[2]], []), []);
+  });
+
+  it('drops an API once the Role holds every one of its Permissions', () => {
+    const apis = [
+      { api: { id: 'api_b', name: 'Billing', builtIn: false }, permissions: [{ value: 'invoices:read', description: '' }] },
+      { api: { id: 'api_o', name: 'Orders', builtIn: false }, permissions: [{ value: 'orders:read', description: '' }] },
+    ];
+    const held = [{ api: { id: 'api_b', name: 'Billing' }, value: 'invoices:read' }];
+    assert.deepEqual(permissionChoices(apis, held), [{ apiId: 'api_o', name: 'Orders', permissions: [{ value: 'orders:read', description: '' }] }]);
+    assert.deepEqual(permissionChoices(apis, [...held, { api: { id: 'api_o', name: 'Orders' }, value: 'orders:read' }]), []);
   });
 });

@@ -356,7 +356,11 @@ internal static class AdminOpenApi
                 }
                 else if (type == typeof(RoleListResponse))
                 {
-                    Bound(schema, "nextCursor", RoleIdPattern, maxLength: null);
+                    Bound(
+                        schema,
+                        "nextCursor",
+                        $"^[A-Za-z0-9_-]{{{ManagementContract.MinRoleCursorLength},{ManagementContract.MaxRoleCursorLength}}}$",
+                        ManagementContract.MaxRoleCursorLength);
                 }
                 else if (type == typeof(ApplicationSecretCreatedResponse))
                 {

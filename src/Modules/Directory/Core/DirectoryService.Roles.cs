@@ -9,7 +9,7 @@ namespace Gatekeep.Modules.Directory.Core;
 /// <summary>Roles and the Permissions they hold (Story 5.6, FR-32): Directory owns <c>role</c> and <c>role_permission</c>.</summary>
 internal sealed partial class DirectoryService
 {
-    public Task<DirectoryRolePage> ListRolesPageAsync(CommandContext context, Guid? after, int limit, CancellationToken cancellationToken)
+    public Task<DirectoryRolePage> ListRolesPageAsync(CommandContext context, RoleCursor? after, int limit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
@@ -91,9 +91,14 @@ internal sealed partial class DirectoryService
             return new RoleWrite(RoleWriteStatus.NameTaken);
         }
 
-        if (!await RoleRows.UpdateAsync(context, id, newName, newDescription, cancellationToken))
+        // A concurrent rename to the same name that won after the check above trips role_name_unique: that is the same
+        // taken name, answered as such, with the caller's transaction still usable.
+        switch (await RoleRows.UpdateAsync(context, id, newName, newDescription, cancellationToken))
         {
-            return new RoleWrite(RoleWriteStatus.NotFound);
+            case RoleUpdate.NameTaken:
+                return new RoleWrite(RoleWriteStatus.NameTaken);
+            case RoleUpdate.NotFound:
+                return new RoleWrite(RoleWriteStatus.NotFound);
         }
 
         await _audit.AppendAsync(
@@ -141,8 +146,8 @@ internal sealed partial class DirectoryService
         var tenantId = context.TenantId
             ?? throw new InvalidOperationException("A Role's Permission is added only in a Tenant context.");
 
-        // Under the Role's row lock, held to the end of the caller's transaction: two adds count in turn, and a deletion waits.
-        if (await RoleRows.FindAsync(context, roleId, RoleLock.NoKeyUpdate, cancellationToken) is not { } role)
+        // Under the Role's row lock, held to the end of the caller's transaction: a deletion waits, and so does another add.
+        if (await RoleRows.FindAsync(context, roleId, RoleLock.NoKeyUpdate, cancellationToken) is null)
         {
             return new RolePermissionWrite(RolePermissionWriteStatus.NotFound);
         }
@@ -170,7 +175,9 @@ internal sealed partial class DirectoryService
             return new RolePermissionWrite(RolePermissionWriteStatus.Taken);
         }
 
-        if (role.PermissionCount >= SecurityLimits.MaxPermissionsPerRole)
+        // Counted again in a statement of its own, now the lock is held: the locking read's count is of its snapshot from
+        // before any wait, so an add that waited on another would miss the row that one just wrote.
+        if (await RoleRows.CountPermissionsAsync(context, roleId, cancellationToken) >= SecurityLimits.MaxPermissionsPerRole)
         {
             return new RolePermissionWrite(RolePermissionWriteStatus.LimitReached, RoleFields.Permissions);
         }
@@ -212,6 +219,17 @@ internal sealed partial class DirectoryService
     }
 }
 
+/// <summary>How a Role's name and description write ended.</summary>
+internal enum RoleUpdate
+{
+    Done,
+
+    NotFound,
+
+    /// <summary>Another Role took the name first: <c>role_name_unique</c> refused it.</summary>
+    NameTaken,
+}
+
 /// <summary>Which lock a Role read takes, held to the end of the caller's transaction.</summary>
 internal enum RoleLock
 {
@@ -247,6 +265,14 @@ internal static class RoleRows
     private const string Update =
         "UPDATE role SET name = @name, description = @description WHERE tenant_id = @tenant_id AND id = @id";
 
+    private const string UpdateSavepoint = "role_update";
+
+    /// <summary>The unique violation's SQLSTATE, raised here only by <c>role_name_unique</c>.</summary>
+    private const string UniqueViolation = "23505";
+
+    private const string CountPermissions =
+        "SELECT count(*) FROM role_permission WHERE tenant_id = @tenant_id AND role_id = @role_id";
+
     // The Role's Permissions first, so role_permission's foreign key holds when the Role goes.
     private const string DeletePermissions = "DELETE FROM role_permission WHERE tenant_id = @tenant_id AND role_id = @id";
 
@@ -280,16 +306,16 @@ internal static class RoleRows
         ORDER BY a.name, a.id, p.value
         """;
 
-    // By name, compared case-insensitively (unique per Tenant), then ID.
+    // By name, compared case-insensitively (unique per Tenant), then ID; each row's sort key last, for the next cursor.
     private const string FirstPage =
-        $"SELECT {Columns} FROM role r WHERE r.tenant_id = @tenant_id ORDER BY lower(r.name), r.id LIMIT @limit";
+        $"SELECT {Columns}, lower(r.name) FROM role r WHERE r.tenant_id = @tenant_id ORDER BY lower(r.name), r.id LIMIT @limit";
 
-    // Keyset after the previous page's last Role. One deleted since names no place, so no page follows it.
+    // Keyset after the previous page's last Role, by the key the cursor carries: that Role deleted or renamed since moves
+    // no other Role across it.
     private const string NextPage =
         $"""
-        SELECT {Columns} FROM role r
-        WHERE r.tenant_id = @tenant_id
-          AND (lower(r.name), r.id) > (SELECT lower(c.name), c.id FROM role c WHERE c.tenant_id = @tenant_id AND c.id = @after)
+        SELECT {Columns}, lower(r.name) FROM role r
+        WHERE r.tenant_id = @tenant_id AND (lower(r.name), r.id) > (@after_name, @after_id)
         ORDER BY lower(r.name), r.id LIMIT @limit
         """;
 
@@ -331,15 +357,50 @@ internal static class RoleRows
         return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
-    public static async Task<bool> UpdateAsync(CommandContext context, Guid id, string name, string description, CancellationToken cancellationToken)
+    /// <summary>
+    /// Writes the Role's name and description under a savepoint, so a <c>role_name_unique</c> violation, a concurrent
+    /// rename's, leaves the caller's transaction usable and is answered <see cref="RoleUpdate.NameTaken"/>.
+    /// </summary>
+    public static async Task<RoleUpdate> UpdateAsync(CommandContext context, Guid id, string name, string description, CancellationToken cancellationToken)
+    {
+        await ExecuteAsync(context, $"SAVEPOINT {UpdateSavepoint}", cancellationToken);
+        int updated;
+        try
+        {
+            await using var command = context.CreateCommand();
+            command.CommandText = Update;
+            DirectoryService.Add(command, "tenant_id", TenantOf(context));
+            DirectoryService.Add(command, "id", id);
+            DirectoryService.Add(command, "name", name);
+            DirectoryService.Add(command, "description", description);
+            updated = await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (DbException e) when (e.SqlState == UniqueViolation && !cancellationToken.IsCancellationRequested)
+        {
+            await ExecuteAsync(context, $"ROLLBACK TO SAVEPOINT {UpdateSavepoint}", CancellationToken.None);
+            await ExecuteAsync(context, $"RELEASE SAVEPOINT {UpdateSavepoint}", CancellationToken.None);
+            return RoleUpdate.NameTaken;
+        }
+
+        await ExecuteAsync(context, $"RELEASE SAVEPOINT {UpdateSavepoint}", cancellationToken);
+        return updated == 1 ? RoleUpdate.Done : RoleUpdate.NotFound;
+    }
+
+    /// <summary>How many Permissions the Role holds, read in a statement of its own.</summary>
+    public static async Task<long> CountPermissionsAsync(CommandContext context, Guid roleId, CancellationToken cancellationToken)
     {
         await using var command = context.CreateCommand();
-        command.CommandText = Update;
+        command.CommandText = CountPermissions;
         DirectoryService.Add(command, "tenant_id", TenantOf(context));
-        DirectoryService.Add(command, "id", id);
-        DirectoryService.Add(command, "name", name);
-        DirectoryService.Add(command, "description", description);
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        DirectoryService.Add(command, "role_id", roleId);
+        return await command.ExecuteScalarAsync(cancellationToken) is long count ? count : 0;
+    }
+
+    private static async Task ExecuteAsync(CommandContext context, string sql, CancellationToken cancellationToken)
+    {
+        await using var command = context.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>Deletes the Role's Permissions, then the Role. Whether the Role was there.</summary>
@@ -405,32 +466,33 @@ internal static class RoleRows
         return permissions;
     }
 
-    public static async Task<DirectoryRolePage> ListPageAsync(CommandContext context, Guid? after, int limit, CancellationToken cancellationToken)
+    public static async Task<DirectoryRolePage> ListPageAsync(CommandContext context, RoleCursor? after, int limit, CancellationToken cancellationToken)
     {
         await using var command = context.CreateCommand();
         command.CommandText = after is null ? FirstPage : NextPage;
         DirectoryService.Add(command, "tenant_id", TenantOf(context));
         if (after is { } cursor)
         {
-            DirectoryService.Add(command, "after", cursor);
+            DirectoryService.Add(command, "after_name", cursor.SortName);
+            DirectoryService.Add(command, "after_id", cursor.Id);
         }
 
         // One more than a page says whether another follows.
         DirectoryService.Add(command, "limit", limit + 1);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var roles = new List<DirectoryRole>();
+        var roles = new List<(DirectoryRole Role, string SortName)>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            roles.Add(Read(reader));
+            roles.Add((Read(reader), reader.GetString(5)));
         }
 
         if (roles.Count <= limit)
         {
-            return new DirectoryRolePage(roles, null);
+            return new DirectoryRolePage([.. roles.Select(r => r.Role)], null);
         }
 
         var page = roles.Take(limit).ToList();
-        return new DirectoryRolePage(page, page[^1].Id);
+        return new DirectoryRolePage([.. page.Select(r => r.Role)], new RoleCursor(page[^1].SortName, page[^1].Role.Id));
     }
 
     private static void AddPermissionKey(DbCommand command, CommandContext context, Guid roleId, Guid apiId, string value)

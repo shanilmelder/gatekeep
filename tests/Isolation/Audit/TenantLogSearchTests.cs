@@ -408,6 +408,25 @@ public sealed class TenantLogSearchTests(PostgresFixture postgres)
         Assert.DoesNotContain("198.51.100.7", body, StringComparison.Ordinal);
     }
 
+    /// <summary>Story 5.6: an event naming a Role reads back with target kind role and the Role's rol_ ID.</summary>
+    [Fact]
+    public async Task A_Role_target_reads_back_as_kind_role_with_its_rol_ID()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var a = await host.InsertTenantAsync();
+        var (cookie, _, _) = await TenantRequests.RoleSessionAsync(host, a, "viewer");
+        var role = Guid.CreateVersion7();
+        await InsertEventAsync(host, a, 1, "directory.role.created", "admin", Guid.CreateVersion7(), "role", role);
+
+        using var response = await host.SendAsync(HttpMethod.Get, PathFor(a) + "?type=directory.role.created", cookie);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancellation));
+        var target = json.RootElement.GetProperty("events").EnumerateArray().Single().GetProperty("target");
+        Assert.Equal("role", target.GetProperty("kind").GetString());
+        Assert.Equal(PublicId.Format(PublicIdType.Role, role), target.GetProperty("id").GetString());
+    }
+
     [Fact]
     public async Task Every_catalogued_code_is_listed_with_its_catalogue_summary_and_outcome()
     {

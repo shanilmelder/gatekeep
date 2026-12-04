@@ -48,7 +48,7 @@ public sealed record RoleResult(
     IReadOnlyList<RoleFieldError>? Errors = null);
 
 /// <summary>A page of Roles when <see cref="Status"/> is <see cref="RoleStatus.Done"/>: by name, and the next page's cursor.</summary>
-public sealed record RolePageResult(RoleStatus Status, IReadOnlyList<ManagedRole> Roles, Guid? NextAfter);
+public sealed record RolePageResult(RoleStatus Status, IReadOnlyList<ManagedRole> Roles, string? NextCursor);
 
 /// <summary>
 /// A Tenant's Roles (Story 5.6, FR-32): listed and read with <c>tenant.configuration.read</c>, written with
@@ -58,10 +58,10 @@ public sealed record RolePageResult(RoleStatus Status, IReadOnlyList<ManagedRole
 /// </summary>
 public interface IRoleManagement
 {
-    /// <summary>One page of the path Tenant's Roles, at most <paramref name="limit"/>, by name, after <paramref name="after"/>.</summary>
+    /// <summary>One page of the path Tenant's Roles, at most <paramref name="limit"/>, by name, after the opaque <paramref name="cursor"/> a page gave; a cursor it never gave is <see cref="RoleStatus.Invalid"/>.</summary>
     /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
     Task<RolePageResult> ListAsync(
-        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, Guid? after, int limit, CancellationToken cancellationToken);
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, string? cursor, int limit, CancellationToken cancellationToken);
 
     /// <summary>The path Tenant's Role <paramref name="roleId"/> with its Permissions, or <see cref="RoleStatus.NotFound"/>.</summary>
     /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>

@@ -15,7 +15,7 @@ internal sealed class RoleManagement(IAuditAppender appender) : IRoleManagement
     private readonly IDirectory _directory = DirectoryContract.CreateDirectory(appender, TimeProvider.System);
 
     public async Task<RolePageResult> ListAsync(
-        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, Guid? after, int limit, CancellationToken cancellationToken)
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, string? cursor, int limit, CancellationToken cancellationToken)
     {
         RequireOwnContext(tenantContext, tenantId);
         ArgumentNullException.ThrowIfNull(principal);
@@ -25,8 +25,19 @@ internal sealed class RoleManagement(IAuditAppender appender) : IRoleManagement
             return new RolePageResult(RoleStatus.Forbidden, [], null);
         }
 
+        RoleCursor? after = null;
+        if (cursor is not null)
+        {
+            if (!RoleCursor.TryParse(cursor, out var parsed))
+            {
+                return new RolePageResult(RoleStatus.Invalid, [], null);
+            }
+
+            after = parsed;
+        }
+
         var page = await _directory.ListRolesPageAsync(tenantContext, after, limit, cancellationToken);
-        return new RolePageResult(RoleStatus.Done, [.. page.Roles.Select(Managed)], page.NextAfter);
+        return new RolePageResult(RoleStatus.Done, [.. page.Roles.Select(Managed)], page.NextAfter?.Format());
     }
 
     public async Task<RoleResult> GetAsync(

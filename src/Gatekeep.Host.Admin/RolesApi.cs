@@ -91,7 +91,7 @@ public sealed class RoleListResponse
 {
     public required IReadOnlyList<RoleResponse> Roles { get; init; }
 
-    /// <summary>The last Role's ID when another page follows, else null: pass it back as <c>cursor</c>.</summary>
+    /// <summary>An opaque place after this page's last Role when another page follows, else null: pass it back as <c>cursor</c>, unchanged.</summary>
     public required string? NextCursor { get; init; }
 }
 
@@ -125,17 +125,17 @@ internal static class RolesApi
         var path = AdminRequestChecks.PathTenantGrant(context);
         var cancellationToken = context.RequestAborted;
 
-        Guid? after = null;
+        string? after = null;
         if (context.Request.Query.TryGetValue(CursorQuery, out var cursors))
         {
-            // One canonical rol_ ID, or nothing: anything else names no page.
-            if (cursors.Count != 1 || !PublicId.TryParse(PublicIdType.Role, cursors[0], out var cursor))
+            // One cursor exactly as a page gave it, or nothing: anything else names no page.
+            if (cursors.Count != 1 || !ManagementContract.IsRoleCursor(cursors[0]))
             {
                 await RefuseAsync(context, StatusCodes.Status400BadRequest, AdminResponses.InvalidRequest);
                 return;
             }
 
-            after = cursor;
+            after = cursors[0];
         }
 
         RolePageResult read;
@@ -155,14 +155,17 @@ internal static class RolesApi
 
         if (read.Status != RoleStatus.Done)
         {
-            await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+            await RefuseAsync(
+                context,
+                read.Status == RoleStatus.Invalid ? StatusCodes.Status400BadRequest : StatusCodes.Status403Forbidden,
+                read.Status == RoleStatus.Invalid ? AdminResponses.InvalidRequest : AdminResponses.AccessDenied);
             return;
         }
 
         await AdminResponses.JsonAsync(context, new RoleListResponse
         {
             Roles = [.. read.Roles.Select(Response)],
-            NextCursor = read.NextAfter is { } next ? PublicId.Format(PublicIdType.Role, next) : null,
+            NextCursor = read.NextCursor,
         });
     }
 

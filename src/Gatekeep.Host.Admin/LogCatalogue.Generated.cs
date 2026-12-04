@@ -59,7 +59,7 @@ internal static partial class LogCatalogue
         new("directory.role.created", AuditOutcome.Success, "A Role was created. Names the Role only."),
         new("directory.role.deleted", AuditOutcome.Success, "A Role was deleted, with every Permission it held. Names the Role only."),
         new("directory.role.permission_added", AuditOutcome.Success, "One of an API's Permissions was added to a Role. Names the Role only."),
-        new("directory.role.permission_removed", AuditOutcome.Success, "A Permission was removed from a Role. Names the Role only."),
+        new("directory.role.permission_removed", AuditOutcome.Success, "A Permission was removed from a Role, or from its API while the Role held it. Names the Role only."),
         new("directory.role.updated", AuditOutcome.Success, "A Role's name or description was changed. Names the Role only. A save that changes nothing writes no event."),
         new("identity.password.reset", AuditOutcome.Success, "A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target."),
         new("identity.user.blocked", AuditOutcome.Success, "An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target."),

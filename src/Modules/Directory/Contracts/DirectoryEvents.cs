@@ -131,7 +131,7 @@ public static class DirectoryEvents
     /// <summary>Written when a Permission is removed from a Role (Story 5.6). The target is the Role.</summary>
     public static readonly AuditEventDefinition RolePermissionRemoved = new(
         new AuditTypeCode("directory.role.permission_removed"),
-        "A Permission was removed from a Role. Names the Role only.",
+        "A Permission was removed from a Role, or from its API while the Role held it. Names the Role only.",
         AuditOutcome.Success);
 
     /// <summary>

@@ -783,7 +783,8 @@ describe('api-client', () => {
     const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
 
     await client.listRoles('ten_a');
-    await client.listRoles('ten_a', 'rol_b/c');
+    // The cursor is opaque: it goes back verbatim, encoded.
+    await client.listRoles('ten_a', 'eyJu/+=');
     await client.getRole('ten_a', 'rol_b/c');
     await client.createRole('ten_a', { name: 'Support', description: 'Answers tickets' });
     await client.updateRole('ten_a', 'rol_b/c', { name: 'Support desk' });
@@ -792,7 +793,7 @@ describe('api-client', () => {
     assert.equal(calls[0].input, '/api/v1/tenants/ten_a/roles');
     assert.equal(calls[0].init.method, 'GET');
     assert.equal(calls[0].init.headers[CSRF_HEADER], undefined);
-    assert.equal(calls[1].input, '/api/v1/tenants/ten_a/roles?cursor=rol_b%2Fc');
+    assert.equal(calls[1].input, '/api/v1/tenants/ten_a/roles?cursor=eyJu%2F%2B%3D');
     assert.equal(calls[2].input, '/api/v1/tenants/ten_a/roles/rol_b%2Fc');
     assert.equal(calls[2].init.method, 'GET');
     assert.equal(calls[3].input, '/api/v1/tenants/ten_a/roles');

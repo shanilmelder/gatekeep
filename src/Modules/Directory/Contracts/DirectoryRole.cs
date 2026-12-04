@@ -19,8 +19,90 @@ public sealed record DirectoryRole(Guid Id, string Name, string Description, int
 /// </summary>
 public sealed record DirectoryRolePermission(Guid ApiId, string ApiName, string ApiIdentifier, string Value, string Description);
 
-/// <summary>One page of a Tenant's Roles (Story 5.6), by name then ID, and the ID to pass as the next page's <c>after</c> when another page follows, else null.</summary>
-public sealed record DirectoryRolePage(IReadOnlyList<DirectoryRole> Roles, Guid? NextAfter);
+/// <summary>One page of a Tenant's Roles (Story 5.6), by name then ID, and the place to pass as the next page's <c>after</c> when another page follows, else null.</summary>
+public sealed record DirectoryRolePage(IReadOnlyList<DirectoryRole> Roles, RoleCursor? NextAfter);
+
+/// <summary>
+/// A place in the Roles list (Story 5.6): the sort key of the last Role a page held, its lowercased name and its ID. A
+/// later page starts after this key itself, not after that Role, so the Role being deleted or renamed in between moves no
+/// other Role across it. <see cref="Format"/> gives it as one opaque base64url string, which <see cref="TryParse"/> reads.
+/// </summary>
+public sealed record RoleCursor(string SortName, Guid Id)
+{
+    /// <summary>The most UTF-8 bytes a cursor's name may carry: a lowercased name can be longer than the name.</summary>
+    public const int MaxSortNameBytes = 1600;
+
+    private const int IdBytes = 16;
+
+    /// <summary>The longest cursor string: the base64url of an ID and the longest name, unpadded.</summary>
+    public const int MaxLength = ((IdBytes + MaxSortNameBytes) * 4 + 2) / 3;
+
+    /// <summary>The shortest cursor string: an ID alone.</summary>
+    public const int MinLength = (IdBytes * 4 + 2) / 3;
+
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>The ID's 16 bytes, big-endian, then the name's UTF-8, as unpadded base64url.</summary>
+    public string Format()
+    {
+        var bytes = new byte[IdBytes + StrictUtf8.GetByteCount(SortName)];
+        Id.TryWriteBytes(bytes, bigEndian: true, out _);
+        StrictUtf8.GetBytes(SortName, 0, SortName.Length, bytes, IdBytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
+    }
+
+    /// <summary>
+    /// Reads a cursor <see cref="Format"/> gave: false for anything else, including any string that is not the one
+    /// canonical spelling of its bytes, a name that is not valid UTF-8, too long, or holds a control character.
+    /// </summary>
+    public static bool TryParse(string? value, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out RoleCursor? cursor)
+    {
+        cursor = null;
+        if (value is null || value.Length < MinLength || value.Length > MaxLength)
+        {
+            return false;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = System.Buffers.Text.Base64Url.DecodeFromChars(value);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        if (bytes.Length < IdBytes || bytes.Length - IdBytes > MaxSortNameBytes)
+        {
+            return false;
+        }
+
+        string name;
+        try
+        {
+            name = StrictUtf8.GetString(bytes, IdBytes, bytes.Length - IdBytes);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        if (name.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        var parsed = new RoleCursor(name, new Guid(bytes.AsSpan(0, IdBytes), bigEndian: true));
+        if (!string.Equals(parsed.Format(), value, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        cursor = parsed;
+        return true;
+    }
+}
 
 /// <summary>
 /// One problem with a Role write (Story 5.6): the <paramref name="Field"/> it is in (one of <see cref="RoleFields"/>) and

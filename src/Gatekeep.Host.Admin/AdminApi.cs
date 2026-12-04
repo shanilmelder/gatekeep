@@ -1690,8 +1690,9 @@ internal static class AdminApi
             .WithDescription(
                 "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope: no other Tenant's Role is ever listed. " +
                 "Each Role's ID, name, description, how many Permissions it holds and when it was created, ordered by name " +
-                "compared case-insensitively. nextCursor is the last Role's ID when another page follows, else null; pass it " +
-                "back as cursor. A cursor sent twice, empty or that isn't a rol_ ID is 400 invalid_request. A malformed, " +
+                "compared case-insensitively. nextCursor is an opaque place after the page's last Role when another page follows, " +
+                "else null; pass it back unchanged as cursor, which still works when that Role was renamed or deleted since. A " +
+                "cursor sent twice, empty or not one this list gave is 400 invalid_request. A malformed, " +
                 "unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.")
             .Produces<RoleListResponse>(StatusCodes.Status200OK)
             .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)

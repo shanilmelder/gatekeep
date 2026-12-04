@@ -1,14 +1,21 @@
 // Roles (Story 5.6): the pages' paths, the browser's checks before a create or a save, what a save sends, and the Add
 // permission modal's choices. The server's rules are the same: the name trimmed, then 1 to 100 characters with no control
-// character; the description trimmed, then 0 to 200 with none. This is feedback only: the server runs every rule again
-// and decides every request.
+// or format character (Unicode Cc or Cf, such as a zero-width space or a right-to-left override); the description trimmed,
+// then 0 to 200 with none. Characters are counted in code points, as Postgres char_length counts them, so an emoji is one.
+// This is feedback only: the server runs every rule again and decides every request.
 //
 // Plain TypeScript with no import, so Node runs its tests directly (test/roles.test.mjs).
 
 export const ROLE_NAME_MAX_LENGTH = 100;
 export const ROLE_DESCRIPTION_MAX_LENGTH = 200;
 
-const CONTROL = /\p{Cc}/u;
+/** A control or format character: never in a name or description. */
+const HIDDEN = /[\p{Cc}\p{Cf}]/u;
+
+/** The length in code points, as Postgres char_length counts it: an astral character, such as an emoji, is one. */
+function codePoints(text: string): number {
+  return [...text].length;
+}
 
 export type RoleNameCheck = { kind: 'ok'; name: string } | { kind: 'empty' } | { kind: 'invalid' };
 
@@ -16,14 +23,14 @@ export type RoleNameCheck = { kind: 'ok'; name: string } | { kind: 'empty' } | {
 export function checkRoleName(value: string): RoleNameCheck {
   const name = value.trim();
   if (name === '') return { kind: 'empty' };
-  if (name.length > ROLE_NAME_MAX_LENGTH || CONTROL.test(name)) return { kind: 'invalid' };
+  if (codePoints(name) > ROLE_NAME_MAX_LENGTH || HIDDEN.test(name)) return { kind: 'invalid' };
   return { kind: 'ok', name };
 }
 
-/** Whether `value`, trimmed, may be a Role's description: 0 to 200 characters with no control character. */
+/** Whether `value`, trimmed, may be a Role's description: 0 to 200 characters with no control or format character. */
 export function isRoleDescription(value: string): boolean {
   const text = value.trim();
-  return text.length <= ROLE_DESCRIPTION_MAX_LENGTH && !CONTROL.test(text);
+  return codePoints(text) <= ROLE_DESCRIPTION_MAX_LENGTH && !HIDDEN.test(text);
 }
 
 /**
@@ -94,12 +101,12 @@ export interface PermissionChoice {
 
 /**
  * The Add permission modal's APIs: never the built-in Management API, whose Permissions a Role never holds, and only an
- * API that has Permissions, by name. Each lists its Permissions in their order, less the ones the Role holds already.
+ * API with a Permission the Role doesn't hold yet, by name. Each lists those Permissions in their order.
  */
 export function permissionChoices(apis: readonly ApiWithPermissions[], held: readonly HeldPermission[]): PermissionChoice[] {
   const holds = new Set(held.map((permission) => `${permission.api.id} ${permission.value}`));
   return apis
-    .filter((detail) => !detail.api.builtIn && detail.permissions.length > 0)
+    .filter((detail) => !detail.api.builtIn)
     .map((detail) => ({
       apiId: detail.api.id,
       name: detail.api.name,
@@ -107,5 +114,6 @@ export function permissionChoices(apis: readonly ApiWithPermissions[], held: rea
         .filter((permission) => !holds.has(`${detail.api.id} ${permission.value}`))
         .map((permission) => ({ value: permission.value, description: permission.description })),
     }))
+    .filter((choice) => choice.permissions.length > 0)
     .sort((a, b) => a.name.localeCompare(b.name) || (a.apiId < b.apiId ? -1 : a.apiId > b.apiId ? 1 : 0));
 }

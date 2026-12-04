@@ -2092,7 +2092,7 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   rolePermissionValueRequired: 'Choose a permission.',
   rolePermissionNoApis: 'No API has permissions yet.',
   rolePermissionGoToApis: 'Go to APIs',
-  rolePermissionAllHeld: 'This role already has every permission of this API.',
+  rolePermissionAllHeld: 'This role already has every permission your APIs define.',
   rolePermissionApisFailed: "Couldn't load the APIs.",
   rolePermissionTaken: 'This role already has that permission.',
   rolePermissionUnknown: 'That permission no longer exists. Choose another.',

@@ -49,6 +49,9 @@ const role = (n: number, name: string, description = ''): Role => ({ id: roleId(
 
 const SUPPORT = role(1, 'Support', 'Answers tickets');
 
+/** The second page's cursor: opaque, with characters that must be encoded. */
+const NEXT_CURSOR = 'b3BhcXVl/next+page=';
+
 const MANAGEMENT: Api = {
   id: apiId(0),
   name: 'Gatekeep Management API',
@@ -93,6 +96,10 @@ async function answerApi(
   options: { roles?: Role[]; held?: Record<string, Held[]>; apis?: Api[] } = {},
 ) {
   const log: string[] = [];
+  // Each Roles list read's query string, as sent.
+  const listQueries: string[] = [];
+  // Answers the next Add permission POSTs get instead of the mock's own, first in first out.
+  const forcedAdds: { status: number; code: string; errors?: unknown[] }[] = [];
   const writes: { method: string; path: string; body: unknown; headers: Record<string, string> }[] = [];
   const roles: Role[] = [...(options.roles ?? [])];
   const held: Record<string, Held[]> = Object.fromEntries(roles.map((r) => [r.id, [...(options.held?.[r.id] ?? [])]]));
@@ -142,8 +149,13 @@ async function answerApi(
       }
 
       if (pathname === LIST && method === 'GET') {
+        listQueries.push(url.search);
         const sorted = [...roles].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-        return json(route, 200, { roles: sorted.map(summary), nextCursor: null });
+        // 50 a page; the cursor is opaque, so the next page's is any string the page passes back verbatim.
+        const cursor = url.searchParams.get('cursor');
+        if (cursor === null) return json(route, 200, { roles: sorted.slice(0, 50).map(summary), nextCursor: sorted.length > 50 ? NEXT_CURSOR : null });
+        if (cursor === NEXT_CURSOR) return json(route, 200, { roles: sorted.slice(50).map(summary), nextCursor: null });
+        return problem(route, 400, 'invalid_request');
       }
       if (pathname === LIST && method === 'POST') {
         const { name, description } = request.postDataJSON() as { name: string; description?: string };
@@ -157,6 +169,8 @@ async function answerApi(
       if (added && method === 'POST') {
         const id = decodeURIComponent(added[1]!);
         const body = request.postDataJSON() as Held;
+        const forced = forcedAdds.shift();
+        if (forced) return problem(route, forced.status, forced.code, forced.errors);
         const api = apis.find((a) => a.id === body.api);
         if (api?.builtIn) return problem(route, 409, 'api_built_in');
         if (!api) return problem(route, 400, 'role_invalid', [{ field: 'api', index: null, reason: 'permission_unknown' }]);
@@ -200,7 +214,7 @@ async function answerApi(
       return route.fulfill({ status: 404 });
     },
   );
-  return { log, writes, count: (entry: string) => log.filter((line) => line === entry).length };
+  return { log, writes, roles, held, listQueries, forcedAdds, count: (entry: string) => log.filter((line) => line === entry).length };
 }
 
 async function axe(page: Page) {
@@ -449,6 +463,146 @@ test('An unknown or another Tenant\'s Role is "This no longer exists." with a wa
   await expect(page.getByTestId('role-actions')).toHaveCount(0);
   await missing.getByRole('button', { name: 'Back to roles' }).click();
   await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
+});
+
+test('Add permission shows each refusal inline, and a Permission gone since reads the APIs again', async ({ page }) => {
+  const api = await answerApi(page, TENANT_EDITOR, { roles: [SUPPORT] });
+  await page.goto(`${PAGE}/${SUPPORT.id}`);
+
+  await page.getByTestId('role-permission-add').click();
+  const dialog = addModal(page);
+  const apiSelect = dialog.getByLabel('API', { exact: true });
+  const valueSelect = dialog.getByLabel('Permission', { exact: true });
+  const submit = page.getByTestId('add-role-permission-submit');
+  await apiSelect.selectOption(ORDERS.id);
+  await valueSelect.selectOption('orders:read');
+
+  api.forcedAdds.push({ status: 409, code: 'api_built_in' });
+  await submit.click();
+  await expect(dialog).toContainText("The Gatekeep Management API's permissions can't be added to a role.");
+  await expect(apiSelect).toBeFocused();
+
+  api.forcedAdds.push({ status: 409, code: 'role_permission_taken' });
+  await submit.click();
+  await expect(dialog).toContainText('This role already has that permission.');
+  await expect(dialog).not.toContainText("can't be added to a role");
+  await expect(valueSelect).toBeFocused();
+
+  api.forcedAdds.push({ status: 400, code: 'role_invalid', errors: [{ field: 'permissions', index: null, reason: 'too_many' }] });
+  await submit.click();
+  await expect(dialog).toContainText('This role already has 100 permissions. Remove one first.');
+
+  // A value gone since: the error shows under Permission, the value is cleared and the APIs are read again.
+  const reads = api.count(`GET ${APIS}`);
+  api.forcedAdds.push({ status: 400, code: 'role_invalid', errors: [{ field: 'value', index: null, reason: 'permission_unknown' }] });
+  await submit.click();
+  await expect(dialog).toContainText('That permission no longer exists. Choose another.');
+  await expect(valueSelect).toHaveValue('');
+  await expect.poll(() => api.count(`GET ${APIS}`)).toBe(reads + 1);
+
+  // An API gone since: the error shows under API, the API is cleared and the APIs are read again.
+  await valueSelect.selectOption('orders:read');
+  api.forcedAdds.push({ status: 400, code: 'role_invalid', errors: [{ field: 'api', index: null, reason: 'permission_unknown' }] });
+  await submit.click();
+  await expect(dialog).toContainText('That permission no longer exists. Choose another.');
+  await expect(apiSelect).toHaveValue('');
+  await expect.poll(() => api.count(`GET ${APIS}`)).toBe(reads + 2);
+
+  await expect(dialog).toBeVisible();
+  await expect(toast(page)).toHaveCount(0);
+  expect(api.held[SUPPORT.id]).toEqual([]);
+});
+
+test('Save changes shows a taken name inline with focus on Name, and a Role gone since is "This no longer exists."', async ({ page }) => {
+  const api = await answerApi(page, TENANT_EDITOR, { roles: [SUPPORT, role(2, 'Billing')] });
+  await page.goto(`${PAGE}/${SUPPORT.id}`);
+
+  await page.getByTestId('role-name-input').fill('billing');
+  await page.getByTestId('role-save').click();
+  await expect(page.getByTestId('role-details')).toContainText('A role with this name already exists.');
+  await expect(page.getByTestId('role-name-input')).toBeFocused();
+  await expect(page.getByTestId('role-title')).toHaveText('Support');
+  await expect(toast(page)).toHaveCount(0);
+
+  // Deleted elsewhere meanwhile.
+  api.roles.splice(0);
+  await page.getByTestId('role-name-input').fill('Support desk');
+  await page.getByTestId('role-save').click();
+  await expect(page.getByTestId('role-not-found')).toContainText('This no longer exists.');
+  expect(api.writes.map((w) => w.method)).toEqual(['PATCH', 'PATCH']);
+});
+
+test('Delete role answered 404, the Role gone meanwhile, is "This no longer exists."', async ({ page }) => {
+  const api = await answerApi(page, TENANT_EDITOR, { roles: [SUPPORT] });
+  await page.goto(`${PAGE}/${SUPPORT.id}`);
+  await expect(page.getByTestId('role-title')).toHaveText('Support');
+
+  api.roles.splice(0);
+  await pickAction(page, 'Delete role');
+  await page.getByTestId('delete-role').getByRole('button', { name: 'Delete role' }).click();
+
+  await expect(page.getByTestId('role-not-found')).toContainText('This no longer exists.');
+  await expect(page).toHaveURL(new RegExp(`${PAGE}/${SUPPORT.id}$`));
+  await expect(toast(page)).toHaveCount(0);
+});
+
+test('Remove answered 404 for a Permission removed elsewhere reads the Role again and drops the row, with no banner', async ({ page }) => {
+  const api = await answerApi(page, TENANT_EDITOR, {
+    roles: [SUPPORT],
+    held: {
+      [SUPPORT.id]: [
+        { api: ORDERS.id, value: 'orders:read' },
+        { api: ORDERS.id, value: 'orders:write' },
+      ],
+    },
+  });
+  await page.goto(`${PAGE}/${SUPPORT.id}`);
+  await expect(page.getByTestId('role-permission-value')).toHaveText(['orders:read', 'orders:write']);
+
+  // Removed elsewhere meanwhile.
+  api.held[SUPPORT.id] = [{ api: ORDERS.id, value: 'orders:write' }];
+  const reads = api.count(`GET ${LIST}/${SUPPORT.id}`);
+  await page.getByRole('button', { name: 'Remove orders:read of Orders' }).click();
+
+  await expect(page.getByTestId('role-permission-value')).toHaveText(['orders:write']);
+  expect(api.count(`GET ${LIST}/${SUPPORT.id}`)).toBe(reads + 1);
+  await expect(page.getByTestId('role-permission-failed')).toHaveCount(0);
+  await expect(toast(page)).toHaveCount(0);
+});
+
+test('Remove answered 404 for a Role gone meanwhile is "This no longer exists."', async ({ page }) => {
+  const api = await answerApi(page, TENANT_EDITOR, {
+    roles: [SUPPORT],
+    held: { [SUPPORT.id]: [{ api: ORDERS.id, value: 'orders:read' }] },
+  });
+  await page.goto(`${PAGE}/${SUPPORT.id}`);
+  await expect(page.getByTestId('role-permission-value')).toHaveText(['orders:read']);
+
+  api.roles.splice(0);
+  delete api.held[SUPPORT.id];
+  await page.getByRole('button', { name: 'Remove orders:read of Orders' }).click();
+
+  await expect(page.getByTestId('role-not-found')).toContainText('This no longer exists.');
+  await expect(toast(page)).toHaveCount(0);
+});
+
+test('Load more reads the next 50 with the opaque cursor sent back verbatim, then goes', async ({ page }) => {
+  const many: Role[] = Array.from({ length: 51 }, (_, n) => ({
+    id: `rol_${String(n).padStart(25, '0')}a`,
+    name: `Role ${String(n + 1).padStart(2, '0')}`,
+    description: '',
+    createdAt: '2026-12-01T09:00:00.000Z',
+  }));
+  const api = await answerApi(page, TENANT_EDITOR, { roles: many });
+  await page.goto(PAGE);
+
+  await expect(page.getByTestId('role-name')).toHaveCount(50);
+  await page.getByTestId('roles-load-more').click();
+
+  await expect(page.getByTestId('role-name')).toHaveCount(51);
+  await expect(page.getByTestId('role-name').last()).toHaveText('Role 51');
+  await expect(page.getByTestId('roles-load-more')).toHaveCount(0);
+  expect(api.listQueries).toEqual(['', `?cursor=${encodeURIComponent(NEXT_CURSOR)}`]);
 });
 
 for (const scheme of ['light', 'dark'] as const) {

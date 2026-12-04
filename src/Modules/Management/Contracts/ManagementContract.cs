@@ -248,4 +248,13 @@ public static class ManagementContract
 
     /// <summary>The most Permissions one Role holds (Story 5.6).</summary>
     public const int MaxPermissionsPerRole = Gatekeep.Kernel.Limits.SecurityLimits.MaxPermissionsPerRole;
+
+    /// <summary>The Roles list's opaque cursor (Story 5.6): unpadded base64url, between these lengths.</summary>
+    public const int MinRoleCursorLength = Gatekeep.Modules.Directory.Contracts.RoleCursor.MinLength;
+
+    /// <inheritdoc cref="MinRoleCursorLength"/>
+    public const int MaxRoleCursorLength = Gatekeep.Modules.Directory.Contracts.RoleCursor.MaxLength;
+
+    /// <summary>Whether a string is a Roles list cursor the API gave (Story 5.6).</summary>
+    public static bool IsRoleCursor(string? value) => Gatekeep.Modules.Directory.Contracts.RoleCursor.TryParse(value, out _);
 }

@@ -401,11 +401,11 @@ public interface IDirectory
 
     /// <summary>
     /// One page of the context Tenant's Roles (Story 5.6): at most <paramref name="limit"/>, by name, compared
-    /// case-insensitively, then ID, after the Role <paramref name="after"/> when it is given, each with how many Permissions
+    /// case-insensitively, then ID, after the place <paramref name="after"/> when it is given, each with how many Permissions
     /// it holds. It only reads.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
-    Task<DirectoryRolePage> ListRolesPageAsync(CommandContext context, Guid? after, int limit, CancellationToken cancellationToken);
+    Task<DirectoryRolePage> ListRolesPageAsync(CommandContext context, RoleCursor? after, int limit, CancellationToken cancellationToken);
 
     /// <summary>The context Tenant's Role <paramref name="id"/>, or null when it has none by that ID (Story 5.6). It only reads.</summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>

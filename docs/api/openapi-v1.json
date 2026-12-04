@@ -6125,7 +6125,7 @@
           "Tenants"
         ],
         "summary": "The path Tenant's Roles, by name, 50 a page.",
-        "description": "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope: no other Tenant's Role is ever listed. Each Role's ID, name, description, how many Permissions it holds and when it was created, ordered by name compared case-insensitively. nextCursor is the last Role's ID when another page follows, else null; pass it back as cursor. A cursor sent twice, empty or that isn't a rol_ ID is 400 invalid_request. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.",
+        "description": "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope: no other Tenant's Role is ever listed. Each Role's ID, name, description, how many Permissions it holds and when it was created, ordered by name compared case-insensitively. nextCursor is an opaque place after the page's last Role when another page follows, else null; pass it back unchanged as cursor, which still works when that Role was renamed or deleted since. A cursor sent twice, empty or not one this list gave is 400 invalid_request. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.",
         "operationId": "ListRoles",
         "parameters": [
           {
@@ -8770,7 +8770,8 @@
             }
           },
           "nextCursor": {
-            "pattern": "^rol_[a-z2-7]{25}[aeimquy4]$",
+            "maxLength": 2155,
+            "pattern": "^[A-Za-z0-9_-]{22,2155}$",
             "type": [
               "null",
               "string"
