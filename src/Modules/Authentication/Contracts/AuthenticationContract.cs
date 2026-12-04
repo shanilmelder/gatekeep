@@ -236,6 +236,15 @@ public static class AuthenticationContract
         AuthenticationPurge.PurgeApplicationsAsync(context, applicationIds, cancellationToken);
 
     /// <summary>
+    /// Authentication's purge of deleted Users (Story 5.5, AD-30): deletes the context Tenant's <c>signin_transaction</c>
+    /// rows whose sign-up made one of <paramref name="userIds"/>. Identity names the deleted Users; an empty list deletes
+    /// nothing. A second run deletes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task PurgeUsersAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken) =>
+        AuthenticationPurge.PurgeUsersAsync(context, userIds, cancellationToken);
+
+    /// <summary>
     /// Authentication's purge of expired state (Story 4.3, FR-8, AD-12): deletes the context Tenant's
     /// <c>signin_transaction</c> rows whose <c>expires_at</c> is at least <see cref="SecurityLimits.SignInRestartRetention"/>
     /// before <paramref name="now"/>, completed or not, with the email each kept. A second run deletes nothing.

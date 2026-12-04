@@ -149,7 +149,8 @@ public class AdminApiRuleTests
             "gk_admin SELECT application_id,id,status,tenant_id,user_session_id",
             "gk_admin UPDATE concurrency_token,status",
             "gk_hosted UPDATE concurrency_token,status",
-            "gk_worker SELECT application_id,id,tenant_id,user_session_id",
+            // Story 5.5: and a family's subject, by which a deleted User's purge finds its families.
+            "gk_worker SELECT application_id,id,subject,tenant_id,user_session_id",
         })]
     [InlineData(
         "token",
@@ -158,7 +159,7 @@ public class AdminApiRuleTests
             "gk_admin SELECT application_id,authorization_id,status,tenant_id",
             "gk_admin UPDATE concurrency_token,status",
             "gk_hosted UPDATE concurrency_token,payload,redemption_date,reference_id,status",
-            "gk_worker SELECT application_id,authorization_id,expiration_date,tenant_id",
+            "gk_worker SELECT application_id,authorization_id,expiration_date,subject,tenant_id",
         })]
     [InlineData("signin_transaction", new[] { "gk_worker SELECT application_id,expires_at,signup_user_id,tenant_id" })]
     public void Registry_holds_an_Application_deletion_and_its_purge_to_their_columns(string table, string[] columns)

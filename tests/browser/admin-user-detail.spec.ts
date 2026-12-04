@@ -126,6 +126,8 @@ interface State {
   sendAnswer: ((route: Route) => Promise<void>) | null;
   /** Answers a block, unblock or revoke before the default 204, such as a 409 or a 503. */
   actionAnswer: ((route: Route) => Promise<void>) | null;
+  /** Answers a User delete before the default 202, such as a 404 or a 503. */
+  deleteAnswer: ((route: Route) => Promise<void>) | null;
   /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
   expired: boolean;
 }
@@ -150,6 +152,8 @@ interface Api {
   sends: Send[];
   /** Each block, unblock and Session revoke, as sent. */
   actions: Action[];
+  /** Each User delete, as sent. */
+  deletes: Action[];
   /** Every sign-in completion, the renewal's. */
   completes: () => number;
   state: State;
@@ -165,9 +169,18 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
   const reads: string[] = [];
   const sends: Send[] = [];
   const actions: Action[] = [];
+  const deletes: Action[] = [];
   const details: Record<string, Detail> = structuredClone(DETAILS);
   let completes = 0;
-  const state: State = { tenantCapabilities: VIEWER, userAnswer: null, sendAnswer: null, actionAnswer: null, expired: false, ...initial };
+  const state: State = {
+    tenantCapabilities: VIEWER,
+    userAnswer: null,
+    sendAnswer: null,
+    actionAnswer: null,
+    deleteAnswer: null,
+    expired: false,
+    ...initial,
+  };
 
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
@@ -239,6 +252,23 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
         }
         return route.fulfill({ status: 204 });
       }
+      if (pathname.startsWith(`${USERS_API}/`) && method === 'DELETE') {
+        deletes.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
+        if (state.deleteAnswer) return state.deleteAnswer(route);
+        const id = decodeURIComponent(pathname.slice(USERS_API.length + 1));
+        if (!details[id]) return problem(route, 404, 'not_found');
+        delete details[id];
+        return json(route, 202, {
+          id: `op_${'o'.repeat(25)}a`,
+          type: 'identity.user.purge',
+          tenantId: TENANT,
+          status: 'running',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          finishedAt: null,
+          steps: [],
+        });
+      }
       if (pathname.startsWith(`${USERS_API}/`)) {
         const id = decodeURIComponent(pathname.slice(USERS_API.length + 1));
         reads.push(id);
@@ -250,7 +280,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, sends, actions, completes: () => completes, state };
+  return { reads, sends, actions, deletes, completes: () => completes, state };
 }
 
 /** A virtual CTAP2 authenticator holding the Admin's resident credential, so the shell's renewal completes by itself. */
@@ -466,15 +496,15 @@ test.describe('User detail', () => {
     await openUser(page, MAYA);
     await expect(title(page)).toHaveText('maya@example.test');
     await menu.getByRole('button', { name: 'Actions' }).click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Block user']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Block user', 'Delete user']);
     await page.keyboard.press('Escape');
 
     await openUser(page, NEW);
     await expect(title(page)).toHaveText('new@example.test');
     await menu.getByRole('button', { name: 'Actions' }).click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Send verification email', 'Block user']);
-    // No Delete, Roles or Impersonate.
-    await expect(page.getByRole('menuitem', { name: /delete|roles|impersonate/i })).toHaveCount(0);
+    await expect(page.getByRole('menuitem')).toHaveText(['Send verification email', 'Block user', 'Delete user']);
+    // No Roles or Impersonate.
+    await expect(page.getByRole('menuitem', { name: /roles|impersonate/i })).toHaveCount(0);
     expect(await axe(page), 'menu').toEqual([]);
 
     await page.getByRole('menuitem', { name: 'Send verification email' }).click();
@@ -562,7 +592,7 @@ test.describe('User detail', () => {
 
     // A blocked User's menu offers Unblock user only.
     await page.getByTestId('user-actions').getByRole('button', { name: 'Actions' }).click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Unblock user']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Unblock user', 'Delete user']);
   });
 
   test('Unblock user runs at once, toasts, and shows the User Active again', async ({ page }) => {
@@ -743,7 +773,100 @@ test.describe('User detail', () => {
     await openUser(page, MAYA, '?tab=sessions');
     await expect(sessionRows(page)).toHaveCount(2);
     await expect(page.getByTestId('user-actions')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /revoke|block/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /revoke|block|delete/i })).toHaveCount(0);
+  });
+
+  test('Delete user is last and destructive, types the email to confirm, deletes once, and goes back to Users with a toast', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+
+    await pickAction(page, 'Delete user');
+    const modal = page.getByTestId('delete-user');
+    await expect(modal.getByRole('heading')).toHaveText('Delete maya@example.test?');
+    await expect(modal).toContainText(
+      'This permanently removes the user, their sessions and sign-in data. The Log keeps its record. This cannot be undone.',
+    );
+    const field = modal.getByLabel('Type maya@example.test to confirm');
+    const confirm = modal.getByRole('button', { name: 'Delete user' });
+    await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+
+    // Cancel sends nothing.
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modal).toBeHidden();
+    expect(api.deletes).toEqual([]);
+
+    await pickAction(page, 'Delete user');
+    await field.fill('maya@example.test');
+    await expect(confirm).not.toHaveAttribute('aria-disabled', 'true');
+    expect(await axe(page), 'delete modal').toEqual([]);
+    await confirm.click();
+
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+    await expect(page.getByTestId('toast')).toHaveText('User deleted');
+    await expect(listRows(page)).toHaveCount(2);
+    expect(api.deletes).toHaveLength(1);
+    expect(api.deletes[0]!.path).toBe(`${USERS_API}/${MAYA}`);
+    expect(api.deletes[0]!.body).toBeNull();
+    expect(api.deletes[0]!.headers['x-gatekeep-csrf']).toBe(CSRF);
+    expect(api.deletes[0]!.headers['x-gatekeep-tenant']).toBe(TENANT);
+  });
+
+  test("Delete user stays disabled until the email is typed exactly, and Enter on a mismatch sends nothing", async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Delete user');
+    const modal = page.getByTestId('delete-user');
+    const field = modal.getByLabel('Type maya@example.test to confirm');
+    const confirm = modal.getByRole('button', { name: 'Delete user' });
+
+    for (const typed of ['maya@example.tes', 'MAYA@example.test', ' maya@example.test', 'maya@example.test ']) {
+      await field.fill(typed);
+      await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+      await confirm.click({ force: true });
+      await field.press('Enter');
+    }
+    await expect(modal).toBeVisible();
+    expect(api.deletes).toEqual([]);
+  });
+
+  test('a 404 on Delete user, the User gone meanwhile, is "This no longer exists."', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    api.state.deleteAnswer = (route) => problem(route, 404, 'not_found');
+
+    await pickAction(page, 'Delete user');
+    const modal = page.getByTestId('delete-user');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+    await modal.getByRole('button', { name: 'Delete user' }).click();
+
+    await expect(modal).toBeHidden();
+    await expect(page.getByTestId('user-not-found')).toContainText('This no longer exists.');
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    expect(api.deletes).toHaveLength(1);
+  });
+
+  test('a refused delete stays in its modal: 503 with its reference, and 403', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Delete user');
+    const modal = page.getByTestId('delete-user');
+    const failed = page.getByTestId('delete-user-failed');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+
+    api.state.deleteAnswer = (route) => problem(route, 503, 'unavailable');
+    await modal.getByRole('button', { name: 'Delete user' }).click();
+    await expect(failed).toContainText("Couldn't delete the user.");
+    await expect(failed).toContainText(TRACE);
+    await expect(modal).toBeVisible();
+    expect(await axe(page), 'failure').toEqual([]);
+
+    api.state.deleteAnswer = (route) => problem(route, 403, 'access_denied');
+    await modal.getByRole('button', { name: 'Delete user' }).click();
+    await expect(failed).toHaveText("You can't do this in this session.");
+    await expect(modal).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}$`));
+    expect(api.deletes).toHaveLength(2);
   });
 
   test('without tenant.users.read the page is forbidden and reads nothing', async ({ page }) => {

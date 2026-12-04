@@ -8,7 +8,8 @@ namespace Gatekeep.Modules.Identity.Core;
 /// <summary>
 /// The Users list's read (Story 5.1, FR-30), in the caller's Tenant context, newest first by the UUIDv7 ID, keyset after the
 /// previous page's last. It reads only <c>"user"</c>'s <c>tenant_id</c>, <c>id</c>, <c>email</c>, <c>email_verified_at</c> and
-/// <c>created_at</c> (and, from Story 5.4, <c>blocked_at</c>), and <c>password_credential</c>'s <c>tenant_id</c>, <c>user_id</c> and <c>connection_id</c>: the columns
+/// <c>created_at</c> (and, from Story 5.4, <c>blocked_at</c>; from Story 5.5, <c>deleted_at</c>, so a deleted User is never
+/// listed or found), and <c>password_credential</c>'s <c>tenant_id</c>, <c>user_id</c> and <c>connection_id</c>: the columns
 /// <c>gk_admin</c> is granted, never a hash, a status or a terms field. It writes nothing.
 /// </summary>
 internal static class UserDirectoryReader
@@ -22,7 +23,7 @@ internal static class UserDirectoryReader
                 WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id
                 ORDER BY c.connection_id = @preferred DESC, c.connection_id LIMIT 1)
         FROM "user" u
-        WHERE u.tenant_id = @tenant_id
+        WHERE u.tenant_id = @tenant_id AND u.deleted_at IS NULL
         """;
 
     // The user_email index's own expression: exact, ignoring case, with no pattern.

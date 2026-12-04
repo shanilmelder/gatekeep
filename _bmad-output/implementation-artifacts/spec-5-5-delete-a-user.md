@@ -2,7 +2,8 @@
 title: 'Story 5.5: Delete a User'
 type: 'feature'
 created: '2026-12-04'
-status: 'ready-for-dev'
+baseline_revision: '738a94bb43bb920a93017d5b7d1db0648060f48a'
+status: 'in-review'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

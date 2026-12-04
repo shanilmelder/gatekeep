@@ -279,6 +279,7 @@ internal static class CanaryFlows
             "admin.tenant-users",
             [
                 new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users"),
+                // The detail, and since Story 5.5 Delete user, of a throwaway User.
                 new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}"),
                 // Story 5.3: Send verification. Create user shares the list's route.
                 new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/verification"),
@@ -1890,6 +1891,51 @@ internal static class CanaryFlows
         {
             run.Capture("unblock response", await ResponseTextAsync(unblocked));
             Assert.Equal(HttpStatusCode.NoContent, unblocked.StatusCode);
+        }
+
+        // Story 5.5: the Editor deletes the throwaway User it created, never the signed-in one: a 202 with the Tenant's
+        // purge Operation, and the User is unknown at once. Its password hash, still in its table until the purge, is in
+        // nothing answered or logged.
+        var createdPath = $"{path}/{createdId}";
+        if (failing)
+        {
+            using var viewerDelete = await host.SendAsync(HttpMethod.Delete, createdPath, cookie, csrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("viewer delete user response", await ResponseTextAsync(viewerDelete));
+            Assert.Equal(HttpStatusCode.Forbidden, viewerDelete.StatusCode);
+
+            using var unknownDelete = await host.SendAsync(
+                HttpMethod.Delete, $"{path}/{PublicId.Format(PublicIdType.User, Guid.CreateVersion7())}", editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("unknown delete user response", await ResponseTextAsync(unknownDelete));
+            Assert.Equal(HttpStatusCode.NotFound, unknownDelete.StatusCode);
+        }
+
+        using (var deleted = await host.SendAsync(HttpMethod.Delete, createdPath, editor, editorCsrf, Admins.AdminHost.Origin, headers: page))
+        {
+            var text = await ResponseTextAsync(deleted);
+            run.Capture("delete user response", text);
+            Assert.Equal(HttpStatusCode.Accepted, deleted.StatusCode);
+            Assert.Contains("\"type\":\"identity.user.purge\"", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(createdUser.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (failing)
+        {
+            using var again = await host.SendAsync(HttpMethod.Delete, createdPath, editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("second delete user response", await ResponseTextAsync(again));
+            Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        }
+
+        using (var deletedDetail = await host.SendAsync(HttpMethod.Get, createdPath, cookie))
+        {
+            run.Capture("deleted user detail response", await ResponseTextAsync(deletedDetail));
+            Assert.Equal(HttpStatusCode.NotFound, deletedDetail.StatusCode);
+        }
+
+        // The signed-in User is untouched by the deletion.
+        using (var kept = await host.SendAsync(HttpMethod.Get, userPath, cookie))
+        {
+            run.Capture("kept user detail response", await ResponseTextAsync(kept));
+            Assert.Equal(HttpStatusCode.OK, kept.StatusCode);
         }
 
         // The stored hashes, by design in their tables, are in nothing this flow answered or logged.

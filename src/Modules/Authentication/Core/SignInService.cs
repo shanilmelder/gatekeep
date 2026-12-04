@@ -178,9 +178,13 @@ internal sealed class SignInService(
 
         // Story 5.4: read again, holding the User's row until the Session is kept, so a Block that ran after the read above
         // either waits and then ends this Session, or finished first and is seen here. The caller keeps nothing on Blocked.
-        if (!await _identity.HoldUnblockedAsync(context, userId, cancellationToken))
+        // Story 5.5: a Delete the same way; a User deleted meanwhile is answered as an unknown account is, the uniform Incorrect.
+        switch (await _identity.HoldForSessionAsync(context, userId, cancellationToken))
         {
-            return new SignInResult(SignInStatus.Blocked, transaction.StepVersion, transaction.ExpiresAt);
+            case SessionHold.Blocked:
+                return new SignInResult(SignInStatus.Blocked, transaction.StepVersion, transaction.ExpiresAt);
+            case SessionHold.Missing:
+                return new SignInResult(SignInStatus.Incorrect, transaction.StepVersion, transaction.ExpiresAt);
         }
 
         var session = await _sessions.StartOrRotateAsync(

@@ -8,7 +8,8 @@ namespace Gatekeep.Modules.Identity.Core;
 /// </summary>
 internal static class UserEmails
 {
-    private const string Select = "SELECT email FROM \"user\" WHERE tenant_id = @tenant_id AND id = @id";
+    // Story 5.5: a deleted User has no address any more, so no email queued for it is sent.
+    private const string Select = "SELECT email FROM \"user\" WHERE tenant_id = @tenant_id AND id = @id AND deleted_at IS NULL";
 
     public static async Task<string?> ReadAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
     {

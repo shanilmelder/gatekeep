@@ -177,18 +177,20 @@ export function canSendVerification(status: UserResponse['status'], canManage: b
   return canManage && status === 'unverified';
 }
 
-/** One item of a User's Actions menu (Story 5.4), in the menu's order. */
-export type UserAction = 'sendVerification' | 'block' | 'unblock';
+/** One item of a User's Actions menu (Stories 5.4 and 5.5), in the menu's order. */
+export type UserAction = 'sendVerification' | 'block' | 'unblock' | 'delete';
 
 /**
  * The Actions menu's items for a User (Story 5.4): none without tenant.users.manage; otherwise Send verification email
- * while unverified, then Block user, or Unblock user for a blocked User. The server decides each again.
+ * while unverified, then Block user, or Unblock user for a blocked User, and (Story 5.5) Delete user last, whatever the
+ * status. The server decides each again.
  */
 export function userActions(status: UserResponse['status'], canManage: boolean): UserAction[] {
   if (!canManage) return [];
   const actions: UserAction[] = [];
   if (canSendVerification(status, canManage)) actions.push('sendVerification');
   actions.push(status === 'blocked' ? 'unblock' : 'block');
+  actions.push('delete');
   return actions;
 }
 

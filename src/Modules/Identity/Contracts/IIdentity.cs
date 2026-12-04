@@ -138,6 +138,22 @@ public enum UserBlockStatus
     Unchanged,
 }
 
+/// <summary>
+/// Whether a User may start a Session now (Story 5.4), read right before one starts with the User's row held: allowed, blocked
+/// by an Admin, or (Story 5.5) missing, which an unknown User and one an Admin deleted are alike.
+/// </summary>
+public enum SessionHold
+{
+    /// <summary>A User of the context's Tenant, neither blocked nor deleted: the Session may start.</summary>
+    Allowed,
+
+    /// <summary>An Admin blocked the User: no Session starts, and the caller answers Blocked account.</summary>
+    Blocked,
+
+    /// <summary>No such User, or one an Admin deleted: no Session starts, and the caller answers as for an unknown account.</summary>
+    Missing,
+}
+
 /// <summary>What using a verification link came to (Story 4.7).</summary>
 public enum EmailVerificationStatus
 {
@@ -361,12 +377,25 @@ public interface IIdentity
     Task<UserBlockStatus> UnblockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Whether <paramref name="userId"/> may start a Session now (Story 5.4): true for a User of the context's Tenant that
-    /// isn't blocked. Called right before a Session starts, in the same transaction. It reads the User's row
-    /// <c>FOR SHARE</c>, so the row stays locked until that transaction ends: a Block's update waits for it, and the
-    /// revocation that follows the Block sees the Session it started. A Block not yet finished makes this wait, then read
-    /// the User as blocked. False for an unknown User.
+    /// Whether <paramref name="userId"/> may start a Session now (Story 5.4): <see cref="SessionHold.Allowed"/> for a User of
+    /// the context's Tenant that is neither blocked nor (Story 5.5) deleted. Called right before a Session starts, in the same
+    /// transaction. It reads the User's row <c>FOR SHARE</c>, so the row stays locked until that transaction ends: a Block's
+    /// or a Delete's update waits for it, and the revocation that follows sees the Session it started. A Block or Delete not
+    /// yet finished makes this wait, then read the User as <see cref="SessionHold.Blocked"/> or
+    /// <see cref="SessionHold.Missing"/>. An unknown User is <see cref="SessionHold.Missing"/>, and so is a deleted one that
+    /// was also blocked: a deleted User is unknown everywhere.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
-    Task<bool> HoldUnblockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+    Task<SessionHold> HoldForSessionAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes <paramref name="userId"/> as an Admin asked (Story 5.5, FR-31): its <c>deleted_at</c> is set to now, only while
+    /// it is unset, so every read treats it as unknown at once, writing <see cref="IdentityEvents.UserDeleted"/> by
+    /// <paramref name="actor"/>, the User as target, with no detail. False, writing nothing, for an unknown User, another
+    /// Tenant's, or one deleted already. No row is removed: the <c>identity.user.purge</c> Operation does that. The caller
+    /// ends the User's access in the same command. It reads and sets only the columns <c>gk_admin</c> is granted.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<bool> DeleteUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
 }

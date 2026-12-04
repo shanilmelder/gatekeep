@@ -45,12 +45,31 @@ public static class IdentityContract
         UserDirectoryReader.GetAsync(context, userId, preferredConnectionId, cancellationToken);
 
     /// <summary>
-    /// Whether <paramref name="userId"/> is a User of the context Tenant an Admin blocked (Story 5.4): false for an unknown
-    /// one. A refresh refuses a blocked User's token by it. It writes nothing.
+    /// Whether <paramref name="userId"/> is a User of the context Tenant an Admin blocked (Story 5.4) or deleted and not yet
+    /// purged (Story 5.5): false for an unknown one. A refresh refuses such a User's token by it. It writes nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context isn't a Tenant's.</exception>
-    public static Task<bool> IsUserBlockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken) =>
-        IdentityService.IsBlockedAsync(context, userId, cancellationToken);
+    public static Task<bool> IsUserBlockedOrDeletedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken) =>
+        IdentityService.IsBlockedOrDeletedAsync(context, userId, cancellationToken);
+
+    /// <summary>
+    /// The context Tenant's deleted Users' IDs (Story 5.5), whose rows the <c>identity.user.purge</c> Operation removes:
+    /// Sessions' and Authentication's purges take them, so neither reads Identity's tables. It only reads.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task<IReadOnlyList<Guid>> DeletedUserIdsAsync(CommandContext context, CancellationToken cancellationToken) =>
+        IdentityUserPurge.DeletedAsync(context, cancellationToken);
+
+    /// <summary>
+    /// Identity's purge of deleted Users (Story 5.5, AD-30): deletes the context Tenant's <c>one_time_token</c>,
+    /// <c>password_credential</c> and <c>password_history</c> rows of <paramref name="userIds"/>, then those <c>"user"</c>
+    /// rows, and of those only the ones whose <c>deleted_at</c> is set: a live User is never deleted. Pass the list
+    /// <see cref="DeletedUserIdsAsync"/> read, after Sessions' and Authentication's purges of the same list: their rows
+    /// reference Users. An empty list deletes nothing. A second run deletes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task PurgeDeletedUsersAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken) =>
+        IdentityUserPurge.PurgeAsync(context, userIds, cancellationToken);
 
     /// <summary>
     /// Users, their password credentials and their verification links (Story 4.7), with every event through
@@ -85,7 +104,8 @@ public static class IdentityContract
     /// Identity's purge of expired state (Story 4.7, AD-12): deletes the context Tenant's verification links whose
     /// <c>expires_at</c> is at least <see cref="Gatekeep.Kernel.Limits.SecurityLimits.OneTimeTokenPurgeDelay"/> before
     /// <paramref name="now"/>, used or not, then pending credentials with no link left and the unverified Users a sign-up
-    /// made with no credential and no sign-in transaction naming them. A second run deletes nothing.
+    /// made with no credential and no sign-in transaction naming them, never a deleted one, which the <c>identity.user.purge</c>
+    /// Operation owns (Story 5.5). A second run deletes nothing.
     /// </summary>
     /// <returns>How many rows it deleted.</returns>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>

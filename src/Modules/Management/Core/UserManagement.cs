@@ -16,13 +16,19 @@ namespace Gatekeep.Modules.Management.Core;
 
 /// <summary>
 /// The Users page's list and search (Story 5.1), the User detail (Story 5.2), Create user and Send verification (Story
-/// 5.3), and Block, Unblock and the Session revokes (Story 5.4, through the one revocation path), over Identity's contract
+/// 5.3), Block, Unblock and the Session revokes (Story 5.4, through the one revocation path), and Delete (Story 5.5, with its
+/// purge Operation), over Identity's contract
 /// and, for a User's Sessions, Sessions', with the database Connection read through
 /// Directory's and the verification email queued through Operations': Host.Admin never reaches any of them itself. The
 /// capability is decided again here (AD-5).
 /// </summary>
 internal sealed partial class UserManagement(IAuditAppender appender) : IUserManagement
 {
+    /// <summary>How many times a deletion tries to start its purge, or read the one that beat it, before giving up.</summary>
+    private const int MaxPurgeStartAttempts = 3;
+
+    private readonly IOperations _operations = OperationsContract.CreateOperations(OperationsContract.ProductionOperationRegistry);
+
     private readonly IDirectory _directory = DirectoryContract.CreateDirectory(appender, TimeProvider.System);
 
     private readonly IIdentity _identity = IdentityContract.CreateIdentity(appender, TimeProvider.System);
@@ -317,6 +323,94 @@ internal sealed partial class UserManagement(IAuditAppender appender) : IUserMan
             ActorOf(principal),
             cancellationToken);
         return UserSessionRevokeStatus.Done;
+    }
+
+    public async Task<UserDeleteResult> DeleteAsync(
+        CommandContext tenantContext,
+        CommandContext deploymentContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(deploymentContext);
+        if (deploymentContext.TenantId is not null)
+        {
+            throw new InvalidOperationException("A User's purge starts in a Deployment context.");
+        }
+
+        ArgumentNullException.ThrowIfNull(principal);
+
+        // 1. Authorization runs in the module too (AD-5), from the grant the checks read.
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUsersManage, principal, grant, tenantId))
+        {
+            return new UserDeleteResult(UserDeleteStatus.Forbidden);
+        }
+
+        // 2. The mark, its event and the revocation, in the Tenant's own context, to be committed together.
+        var actor = ActorOf(principal);
+        if (userId == Guid.Empty || !await _identity.DeleteUserAsync(tenantContext, actor, userId, cancellationToken))
+        {
+            return new UserDeleteResult(UserDeleteStatus.NotFound);
+        }
+
+        // FR-48: the one revocation path (AD-13), in the same command. It writes sessions.access.revoked by the same actor.
+        await _sessions.RevokeAccessAsync(
+            tenantContext, new RevocationScope.User(userId), exceptSessionId: null, RevocationReason.UserDeleted, actor, cancellationToken);
+
+        // 3. The purge, in the Deployment context, which the caller commits only after the Tenant one: one Operation per
+        // Tenant serves every deletion.
+        return await StartPurgeAsync(deploymentContext, tenantId, cancellationToken) is { } operation
+            ? new UserDeleteResult(UserDeleteStatus.Started, TenantManagement.Managed(operation))
+            : new UserDeleteResult(UserDeleteStatus.PurgeNotStarted);
+    }
+
+    /// <summary>
+    /// Starts the Tenant's <c>identity.user.purge</c>, or finds the one already active for it, whose stage purges this
+    /// deletion too. A failed one is retried, reopening only its failed steps, so the next deletion is the retry path. A start
+    /// that loses the race to another is tried again a few times, as the other may finish before it is read; null when every
+    /// try lost.
+    /// </summary>
+    private async Task<OperationResource?> StartPurgeAsync(CommandContext context, Guid tenantId, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < MaxPurgeStartAttempts; attempt++)
+        {
+            try
+            {
+                return await _operations.StartAsync(
+                    context,
+                    OperationsContract.UserPurgeOperation,
+                    tenantId,
+                    [.. OperationsContract.UserPurgeStages.Select(stage => new OperationStepPlan(stage, tenantId))],
+                    cancellationToken);
+            }
+            catch (OperationAlreadyActiveException)
+            {
+                // The caller's transaction stays usable: read the active one, which may have finished meanwhile.
+                if (await _operations.FindActiveAsync(context, OperationsContract.UserPurgeOperation, tenantId, cancellationToken) is not { } active)
+                {
+                    continue;
+                }
+
+                if (active.Status != OperationStatus.Failed)
+                {
+                    return active;
+                }
+
+                try
+                {
+                    return await _operations.RetryAsync(context, active.Id, cancellationToken);
+                }
+                catch (OperationNotFailedException)
+                {
+                    // Another deletion retried it first: read it again on the next try.
+                }
+            }
+        }
+
+        return null;
     }
 
     private static ManagedUser Managed(UserDirectoryEntry user, Guid? database) => new(

@@ -60,4 +60,33 @@ internal sealed class AuthenticationPurge : ITenantPurge
         command.Parameters.Add(ids);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Story 5.5 (AD-30): the sign-in transactions whose sign-up made one of the given deleted Users, which Identity names, so
+    /// this reads nothing of its tables. A second run deletes nothing.
+    /// </summary>
+    public static async Task PurgeUsersAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(userIds);
+        var tenantId = context.TenantId
+            ?? throw new InvalidOperationException("A User purge runs in its Tenant's own scope.");
+
+        if (userIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var command = context.CreateCommand();
+        command.CommandText = "DELETE FROM signin_transaction WHERE tenant_id = @tenant_id AND signup_user_id = ANY (@user_ids)";
+        var tenant = command.CreateParameter();
+        tenant.ParameterName = "tenant_id";
+        tenant.Value = tenantId;
+        command.Parameters.Add(tenant);
+        var ids = command.CreateParameter();
+        ids.ParameterName = "user_ids";
+        ids.Value = userIds.ToArray();
+        command.Parameters.Add(ids);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
 }

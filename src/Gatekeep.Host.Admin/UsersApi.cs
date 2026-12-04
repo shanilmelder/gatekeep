@@ -423,6 +423,84 @@ internal static partial class UsersApi
             cancellationToken);
     }
 
+    /// <summary>
+    /// Delete (Story 5.5, FR-31, FR-48): in the Tenant's own scope the User is marked deleted, so it is unknown everywhere at
+    /// once, every Session and Token Family of it ends through the one revocation path, and its event is written; in a
+    /// Deployment scope the Tenant's <c>identity.user.purge</c> Operation is started, found, or retried when it failed. The
+    /// Tenant scope commits first, then the Deployment one, so the purge never runs before the deletion is visible. 202 with
+    /// that Operation, and its Tenant-path Location. A malformed ID is the same 404 as an unknown one, a deleted one, or
+    /// another Tenant's.
+    /// </summary>
+    public static async Task DeleteAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        // A malformed ID names no User: the same 404 as an unknown one, after the capability, before the database.
+        if (!PublicId.TryParse(PublicIdType.User, context.GetRouteValue(UserRouteValue) as string, out var userId))
+        {
+            await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+            return;
+        }
+
+        UserDeleteResult result;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            await using var deployment = await services.BeginAsync(cancellationToken);
+            result = await services.Users.DeleteAsync(
+                scope.CreateCommandContext(),
+                deployment.CreateCommandContext(),
+                AdminRequestChecks.Principal(context),
+                path.Grant,
+                path.TenantId,
+                userId,
+                cancellationToken);
+
+            if (result.Status == UserDeleteStatus.Started)
+            {
+                // The deletion first, then its purge: a client gone now mustn't undo either.
+                await scope.CommitAsync(CancellationToken.None);
+                await deployment.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            // Nothing is kept, or, once the deletion has committed, its purge didn't start: the User stays hidden and
+            // revoked, and the next deletion's purge removes it.
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        switch (result.Status)
+        {
+            case UserDeleteStatus.Started:
+                var operation = result.Operation!;
+                context.Response.StatusCode = StatusCodes.Status202Accepted;
+                context.Response.Headers.Location =
+                    $"/api/v1/tenants/{PublicId.Format(PublicIdType.Tenant, path.TenantId)}/operations/{PublicId.Format(PublicIdType.Operation, operation.Id)}";
+                await AdminResponses.JsonAsync(context, TenantsApi.Operation(operation), cancellationToken: CancellationToken.None);
+                return;
+
+            case UserDeleteStatus.NotFound:
+                await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+                return;
+
+            case UserDeleteStatus.PurgeNotStarted:
+                LogRefusal(context, "purge_not_started");
+                await AdminResponses.UnavailableAsync(context);
+                return;
+
+            case UserDeleteStatus.Forbidden:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+
+            default:
+                throw new System.Diagnostics.UnreachableException($"Unhandled deletion status {result.Status}.");
+        }
+    }
+
     private static async Task BlockOrUnblockAsync(HttpContext context, AdminApiServices services, bool block)
     {
         var path = AdminRequestChecks.PathTenantGrant(context);

@@ -73,6 +73,13 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         { TableRegistry.Admin, "UPDATE \"user\" SET email = 'x@example.com'" },
         { TableRegistry.Admin, "UPDATE \"user\" SET created_by_admin_at = now()" },
         { TableRegistry.Admin, "UPDATE \"user\" SET blocked_at = now(), email_verified_at = now()" },
+        // Story 5.5: only gk_admin sets when a User was deleted; a Hosted request or a job can't delete or restore one.
+        { TableRegistry.Hosted, "UPDATE \"user\" SET deleted_at = now()" },
+        { TableRegistry.Hosted, "UPDATE \"user\" SET deleted_at = NULL" },
+        { TableRegistry.Worker, "UPDATE \"user\" SET deleted_at = now()" },
+        { TableRegistry.Admin, "UPDATE \"user\" SET deleted_at = now(), email = 'x@example.com'" },
+        // And the purge reads no hash or content of a password history row, only its User.
+        { TableRegistry.Worker, "SELECT password_hash FROM password_history" },
     };
 
     [Theory]

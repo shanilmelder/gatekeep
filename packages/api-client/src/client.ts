@@ -540,6 +540,17 @@ export function createApiClient(options: ApiClientOptions = {}) {
         `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/sessions` as '/api/v1/tenants/{tenantId}/users/{userId}/sessions',
         'delete',
       ),
+    /**
+     * Deletes a User (Story 5.5): it is hidden and every Session and refresh token of it ends at once; access tokens stay
+     * valid until they expire. A 202 with the Tenant's `identity.user.purge` Operation, which removes its rows; the Log keeps
+     * its record. Editors and Owners only; no body. An unknown, deleted or another Tenant's User is a 404 `not_found`. Both
+     * IDs go into the path encoded.
+     */
+    deleteUser: (tenantId: string, userId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}` as '/api/v1/tenants/{tenantId}/users/{userId}',
+        'delete',
+      ),
     /** One of the Tenant's Applications by its `app_` ID, which goes into the path encoded. Any other is a 404 `not_found`. */
     getApplication: (tenantId: string, applicationId: string) =>
       request(

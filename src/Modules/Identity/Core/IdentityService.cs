@@ -26,11 +26,13 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
 
     private const string Active = "active";
 
-    // A User found by address is locked, so two sign-ups for it can't both add a credential unseen.
+    // A User found by address is locked, so two sign-ups for it can't both add a credential unseen. Story 5.5: a deleted User
+    // still holds its address until its purge, so it is found, and a sign-up never touches it.
     private const string SelectUserByEmail =
         """
         SELECT u.id, u.email_verified_at IS NOT NULL,
-               EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active')
+               EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active'),
+               u.deleted_at IS NOT NULL
         FROM "user" u
         WHERE u.tenant_id = @tenant_id AND lower(u.email) = lower(@email)
         FOR UPDATE OF u
@@ -92,17 +94,18 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         SELECT 1 FROM password_credential c
         JOIN "user" u ON u.tenant_id = c.tenant_id AND u.id = c.user_id
         WHERE c.tenant_id = @tenant_id AND c.id = @id AND c.user_id = @user_id
-          AND (c.status = 'pending' OR u.email_verified_at IS NULL)
+          AND (c.status = 'pending' OR u.email_verified_at IS NULL) AND u.deleted_at IS NULL
         FOR UPDATE OF c
         """;
 
     // Story 4.9: no lock, so a sign-in never waits on a sign-up for the same address. Only an active credential signs in.
+    // Story 5.5: a deleted User is no account at all, exactly as an unknown address is.
     private const string SelectSignInAccount =
         """
         SELECT u.id, c.id, c.password_hash, c.connection_id, u.email_verified_at, u.blocked_at IS NOT NULL
         FROM "user" u
         LEFT JOIN password_credential c ON c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active'
-        WHERE u.tenant_id = @tenant_id AND lower(u.email) = lower(@email)
+        WHERE u.tenant_id = @tenant_id AND lower(u.email) = lower(@email) AND u.deleted_at IS NULL
         """;
 
     private const string UpdateHash =
@@ -116,7 +119,7 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         SELECT c.user_id, c.status = 'active', u.email_verified_at IS NOT NULL
         FROM password_credential c
         JOIN "user" u ON u.tenant_id = c.tenant_id AND u.id = c.user_id
-        WHERE c.tenant_id = @tenant_id AND c.id = @id
+        WHERE c.tenant_id = @tenant_id AND c.id = @id AND u.deleted_at IS NULL
         """;
 
     private const string DeleteUnusedLinks =
@@ -137,7 +140,7 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         SELECT t.id, t.user_id, t.credential_id, t.application_id, t.expires_at, t.used_at, u.email_verified_at IS NOT NULL
         FROM one_time_token t
         JOIN "user" u ON u.tenant_id = t.tenant_id AND u.id = t.user_id
-        WHERE t.tenant_id = @tenant_id AND t.token_hash = @token_hash AND t.purpose = @purpose
+        WHERE t.tenant_id = @tenant_id AND t.token_hash = @token_hash AND t.purpose = @purpose AND u.deleted_at IS NULL
         FOR UPDATE OF t, u
         """;
 
@@ -184,7 +187,7 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
                u.email
         FROM one_time_token t
         JOIN "user" u ON u.tenant_id = t.tenant_id AND u.id = t.user_id
-        WHERE t.tenant_id = @tenant_id AND t.token_hash = @token_hash AND t.purpose = @purpose
+        WHERE t.tenant_id = @tenant_id AND t.token_hash = @token_hash AND t.purpose = @purpose AND u.deleted_at IS NULL
         """;
 
     // The same, locked with its User, read again just before a reset's writes, so two uses of one link run one at a time.
@@ -219,7 +222,7 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         SELECT u.email_verified_at IS NOT NULL,
                EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active')
         FROM "user" u
-        WHERE u.tenant_id = @tenant_id AND u.id = @id
+        WHERE u.tenant_id = @tenant_id AND u.id = @id AND u.deleted_at IS NULL
         """;
 
     // Story 5.3: a newer setup link leaves only itself working. Only the columns gk_admin may read are named.
@@ -243,7 +246,7 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
                EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = t.tenant_id AND c.user_id = t.user_id AND c.status = 'active')
         FROM one_time_token t
         JOIN "user" u ON u.tenant_id = t.tenant_id AND u.id = t.user_id
-        WHERE t.tenant_id = @tenant_id AND t.token_hash = @token_hash AND t.purpose = @purpose
+        WHERE t.tenant_id = @tenant_id AND t.token_hash = @token_hash AND t.purpose = @purpose AND u.deleted_at IS NULL
         """;
 
     // The same, locked with its User, read again just before a setup's writes, so two uses of one link run one at a time.
@@ -261,28 +264,40 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         "DELETE FROM password_credential WHERE tenant_id = @tenant_id AND user_id = @user_id AND status = 'pending'";
 
     // Story 5.4: only while unset, so a second Block changes nothing. Only the columns gk_admin may read and set are named.
+    // Story 5.5: a deleted User is unknown, so it is neither blocked nor unblocked.
     private const string BlockUser =
         """
         UPDATE "user" SET blocked_at = @now
-        WHERE tenant_id = @tenant_id AND id = @id AND blocked_at IS NULL
+        WHERE tenant_id = @tenant_id AND id = @id AND blocked_at IS NULL AND deleted_at IS NULL
         """;
 
     private const string UnblockUser =
         """
         UPDATE "user" SET blocked_at = NULL
-        WHERE tenant_id = @tenant_id AND id = @id AND blocked_at IS NOT NULL
+        WHERE tenant_id = @tenant_id AND id = @id AND blocked_at IS NOT NULL AND deleted_at IS NULL
         """;
 
-    // Story 5.4: whether a User is blocked; no row for an unknown one.
+    // Story 5.4: whether a User is blocked; no row for an unknown one, nor (Story 5.5) a deleted one.
     private const string SelectBlocked =
-        """SELECT blocked_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id""";
+        """SELECT blocked_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id AND deleted_at IS NULL""";
 
-    // Story 5.4: the same, holding the row FOR SHARE until the transaction ends, right before a Session starts. A Block's
-    // UPDATE (FOR NO KEY UPDATE) conflicts with it, so the two serialise: the Block's revocation sees the new Session, or
-    // this read waits for the Block and sees blocked_at set. FOR SHARE needs gk_hosted's UPDATE on some column of "user",
-    // which it holds (email_verified_at and the terms columns).
-    private const string HoldBlocked =
-        """SELECT blocked_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id FOR SHARE""";
+    // Story 5.5: whether a refresh must be refused for the User: blocked, or deleted and not yet purged.
+    private const string SelectRefused =
+        """SELECT blocked_at IS NOT NULL OR deleted_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id""";
+
+    // Story 5.4: whether a User is blocked, holding the row FOR SHARE until the transaction ends, right before a Session
+    // starts. A Block's or (Story 5.5) a Delete's UPDATE (FOR NO KEY UPDATE) conflicts with it, so the two serialise: the
+    // revocation that follows sees the new Session, or this read waits and sees blocked_at or deleted_at set. FOR SHARE needs
+    // gk_hosted's UPDATE on some column of "user", which it holds (email_verified_at and the terms columns).
+    private const string HoldUser =
+        """SELECT blocked_at IS NOT NULL, deleted_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id FOR SHARE""";
+
+    // Story 5.5: only while unset, so a second Delete changes nothing. Only the column gk_admin may read and set is named.
+    private const string DeleteUser =
+        """
+        UPDATE "user" SET deleted_at = @now
+        WHERE tenant_id = @tenant_id AND id = @id AND deleted_at IS NULL
+        """;
 
     /// <summary>The longest PHC string a credential holds, as the table checks.</summary>
     private const int MaxHashLength = 512;
@@ -342,8 +357,9 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
                 ?? throw new InvalidOperationException("The User a sign-up created can't be read back.");
         }
 
-        // A sign-up never changes an account someone already holds: the caller only notifies its owner.
-        if (user.Value.Verified || user.Value.HasActive)
+        // A sign-up never changes an account someone already holds: the caller only notifies its owner. Story 5.5: nor one an
+        // Admin deleted, which holds its address until its purge; no notice reaches it, as its email reads as none.
+        if (user.Value.Verified || user.Value.HasActive || user.Value.Deleted)
         {
             return Registration.Existing(user.Value.Id);
         }
@@ -898,21 +914,54 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
     public Task<UserBlockStatus> UnblockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken) =>
         SetBlockedAsync(context, actor, userId, block: false, cancellationToken);
 
-    public async Task<bool> HoldUnblockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    public async Task<SessionHold> HoldForSessionAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         var tenantId = TenantOf(context);
         await using var command = context.CreateCommand();
-        command.CommandText = HoldBlocked;
+        command.CommandText = HoldUser;
         Add(command, "tenant_id", tenantId);
         Add(command, "id", userId);
-        return await command.ExecuteScalarAsync(cancellationToken) is false;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken) || reader.GetBoolean(1))
+        {
+            // Unknown, or deleted (Story 5.5): the same as no account, whether or not it was blocked too.
+            return SessionHold.Missing;
+        }
+
+        return reader.GetBoolean(0) ? SessionHold.Blocked : SessionHold.Allowed;
     }
 
-    internal static async Task<bool> IsBlockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    public async Task<bool> DeleteUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return await ReadBlockedAsync(context, TenantOf(context), userId, cancellationToken) ?? false;
+        ArgumentNullException.ThrowIfNull(actor);
+        var tenantId = TenantOf(context);
+
+        if (await ExecuteAsync(context, DeleteUser, cancellationToken, ("tenant_id", tenantId), ("id", userId), ("now", _time.GetUtcNow())) != 1)
+        {
+            // An unknown User, another Tenant's, or one deleted already: nothing was written.
+            return false;
+        }
+
+        // No detail: the Log keeps the record by internal reference only, never the email.
+        await _audit.AppendAsync(
+            context, new AuditEvent(IdentityEvents.UserDeleted.Code, actor, AuditTargetKind.User, userId), detail: null, cancellationToken);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a refresh must be refused for <paramref name="userId"/> (Stories 5.4 and 5.5): an Admin blocked it, or deleted
+    /// it and its purge hasn't removed it yet. False for an unknown User.
+    /// </summary>
+    internal static async Task<bool> IsBlockedOrDeletedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectRefused;
+        Add(command, "tenant_id", TenantOf(context));
+        Add(command, "id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
     private async Task<UserBlockStatus> SetBlockedAsync(
@@ -952,7 +1001,7 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         return await command.ExecuteScalarAsync(cancellationToken) is bool blocked ? blocked : null;
     }
 
-    private static async Task<(Guid Id, bool Verified, bool HasActive)?> FindUserAsync(
+    private static async Task<(Guid Id, bool Verified, bool HasActive, bool Deleted)?> FindUserAsync(
         CommandContext context, Guid tenantId, string email, CancellationToken cancellationToken)
     {
         await using var command = context.CreateCommand();
@@ -960,7 +1009,9 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         Add(command, "tenant_id", tenantId);
         Add(command, "email", email);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? (reader.GetGuid(0), reader.GetBoolean(1), reader.GetBoolean(2)) : null;
+        return await reader.ReadAsync(cancellationToken)
+            ? (reader.GetGuid(0), reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3))
+            : null;
     }
 
     private static Task<int> InsertHistoryAsync(

@@ -82,4 +82,15 @@ public static class IdentityEvents
         new AuditTypeCode("identity.user.unblocked"),
         "An Admin unblocked a User, who can sign in again. The Admin is Actor and the User the target.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when an Admin deletes a User (Story 5.5, FR-31, FR-48), in the same command that ends every Session and Token
+    /// Family of the User (<c>sessions.access.revoked</c>). The User is hidden at once; the <c>identity.user.purge</c>
+    /// Operation removes its rows. The Admin (or machine client) is Actor and the User the target; it holds no email, so the
+    /// Log keeps the record by internal reference only.
+    /// </summary>
+    public static readonly AuditEventDefinition UserDeleted = new(
+        new AuditTypeCode("identity.user.deleted"),
+        "An Admin deleted a User: hidden at once, every Session and Token Family of theirs ended, and their rows purged by an Operation. The Admin is Actor and the User the target; never the email.",
+        AuditOutcome.Success);
 }

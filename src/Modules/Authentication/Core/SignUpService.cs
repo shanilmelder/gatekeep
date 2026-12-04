@@ -255,7 +255,7 @@ internal sealed class SignUpService(
         // Session: the transaction stays at Registered, and its Continue answers Blocked account.
         if (await AuthenticateAsync(
                 context, tenantId, transaction.Id, registered.UserId, registered.CredentialId, connection.Id, presentedSession, cancellationToken)
-            is not ({ } session, var authenticatedVersion, var authenticatedUntil))
+            is not (_, { } session, var authenticatedVersion, var authenticatedUntil))
         {
             return new SignUpResult(SignUpStatus.Registered, [], stepVersion, expiresAt);
         }
@@ -306,11 +306,13 @@ internal sealed class SignUpService(
                 || (await _tenants.GetSignupSettingsAsync(context, tenantId, cancellationToken))?.EmailVerificationOff == true)
             && await _directory.FindDatabaseConnectionForApplicationAsync(context, transaction.ApplicationId, cancellationToken) is { Enabled: true } connection)
         {
-            if (await AuthenticateAsync(
-                    context, tenantId, transaction.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken)
-                is not ({ } session, var stepVersion, var expiresAt))
+            var authenticated = await AuthenticateAsync(
+                context, tenantId, transaction.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken);
+            if (authenticated is not (_, { } session, var stepVersion, var expiresAt))
             {
-                return new ContinuedSignUp(transaction.StepVersion, transaction.ExpiresAt, null, Blocked: true);
+                // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
+                return new ContinuedSignUp(
+                    transaction.StepVersion, transaction.ExpiresAt, null, Blocked: authenticated.Hold == SessionHold.Blocked);
             }
 
             return new ContinuedSignUp(stepVersion, expiresAt, session, Blocked: false);
@@ -347,11 +349,12 @@ internal sealed class SignUpService(
             && live.SignupCredentialId == credentialId
             && await _directory.FindDatabaseConnectionForApplicationAsync(context, live.ApplicationId, cancellationToken) is { Enabled: true } connection)
         {
-            if (await AuthenticateAsync(
-                    context, tenantId, live.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken)
-                is not ({ } session, var stepVersion, _))
+            var authenticated = await AuthenticateAsync(
+                context, tenantId, live.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken);
+            if (authenticated is not (_, { } session, var stepVersion, _))
             {
-                return new LinkVerification(true, null, Blocked: true);
+                // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
+                return new LinkVerification(true, null, Blocked: authenticated.Hold == SessionHold.Blocked);
             }
 
             return new LinkVerification(true, session, Blocked: false, stepVersion);
@@ -394,10 +397,11 @@ internal sealed class SignUpService(
 
     /// <summary>
     /// A Session for the User, through Sessions with <c>amr: ["pwd"]</c> and the database Connection, and the transaction's
-    /// <see cref="SignInSteps.Authenticated"/>, in one command. Story 5.4: null, starting nothing, for a User an Admin
-    /// blocked; the User's row is held until the caller's transaction ends, so a Block running meanwhile ends the Session.
+    /// <see cref="SignInSteps.Authenticated"/>, in one command. Story 5.4: no Session, starting nothing, for a User an Admin
+    /// blocked, or (Story 5.5) deleted, with the hold saying which; the User's row is held until the caller's transaction
+    /// ends, so a Block or Delete running meanwhile ends the Session.
     /// </summary>
-    private async Task<(StartedSession Session, int StepVersion, DateTimeOffset ExpiresAt)?> AuthenticateAsync(
+    private async Task<(SessionHold Hold, StartedSession? Session, int StepVersion, DateTimeOffset ExpiresAt)> AuthenticateAsync(
         CommandContext context,
         Guid tenantId,
         Guid transactionId,
@@ -407,9 +411,10 @@ internal sealed class SignUpService(
         Secret<string>? presentedSession,
         CancellationToken cancellationToken)
     {
-        if (!await _identity.HoldUnblockedAsync(context, userId, cancellationToken))
+        var hold = await _identity.HoldForSessionAsync(context, userId, cancellationToken);
+        if (hold != SessionHold.Allowed)
         {
-            return null;
+            return (hold, null, 0, default);
         }
 
         var session = await _sessions.StartOrRotateAsync(
@@ -429,7 +434,7 @@ internal sealed class SignUpService(
             ("user_id", userId),
             ("credential_id", credentialId),
             ("expires_at", expiresAt));
-        return (session, stepVersion, expiresAt);
+        return (SessionHold.Allowed, session, stepVersion, expiresAt);
     }
 
     /// <summary>The verification email, enqueued in the caller's command, with the link as the job's Transit-encrypted credential.</summary>

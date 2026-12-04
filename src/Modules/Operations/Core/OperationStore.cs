@@ -36,6 +36,7 @@ internal static class ProductionOperations
     /// success, its settings, and makes it active. <c>tenancy.tenant.delete</c> (Story 1.29) purges
     /// a deleting Tenant's data and destroys its keys, then, on success, marks it deleted.
     /// <c>directory.application.purge</c> (Story 3.5) removes the rows of a Tenant's deleted Applications from each owning module.
+    /// <c>identity.user.purge</c> (Story 5.5) removes the rows of a Tenant's deleted Users from each owning module.
     /// </summary>
     public static readonly OperationRegistry Registry = new(
     [
@@ -45,6 +46,7 @@ internal static class ProductionOperations
         TenantCreation.Definition,
         TenantDeletion.Definition,
         ApplicationPurge.Definition,
+        UserPurge.Definition,
     ]);
 }
 

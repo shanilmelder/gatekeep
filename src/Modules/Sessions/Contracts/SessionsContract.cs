@@ -90,6 +90,16 @@ public static class SessionsContract
         SessionsApplicationPurge.PurgeAsync(context, applicationIds, cancellationToken);
 
     /// <summary>
+    /// Sessions' purge of deleted Users (Story 5.5, AD-30): deletes the context Tenant's <c>token</c> and
+    /// <c>authorization</c> rows of <paramref name="userIds"/>' Sessions, and any whose subject is one of the Users'
+    /// <c>usr_</c> IDs, then those <c>user_session</c> rows. Identity names the deleted Users; an empty list deletes nothing.
+    /// A second run deletes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task PurgeUsersAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken) =>
+        SessionsUserPurge.PurgeAsync(context, userIds, cancellationToken);
+
+    /// <summary>
     /// Sessions' purge of expired state (Story 4.3, FR-8, AD-13): deletes the context Tenant's <c>token</c> rows whose
     /// <c>expiration_date</c> is at or before <paramref name="now"/>, then the <c>authorization</c> rows (Token Families)
     /// no token references, then the <c>user_session</c> rows that are over (ended, or idle or absolute expiry at or

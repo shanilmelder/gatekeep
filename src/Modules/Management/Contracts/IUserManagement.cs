@@ -160,6 +160,32 @@ public enum UserSessionRevokeStatus
     Forbidden,
 }
 
+/// <summary>How a User's deletion ended (Story 5.5).</summary>
+public enum UserDeleteStatus
+{
+    /// <summary>
+    /// The User is marked deleted, its Sessions and Token Families are ended and its event written in the Tenant context; the
+    /// result holds the purge Operation, started now in the Deployment context, or the active one for the Tenant (a failed
+    /// one reopened by a retry). The caller commits the Tenant context, then the Deployment one.
+    /// </summary>
+    Started,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was written.</summary>
+    Forbidden,
+
+    /// <summary>The path Tenant has no User by that ID: an unknown one, one already deleted and another Tenant's alike. Nothing was written.</summary>
+    NotFound,
+
+    /// <summary>
+    /// No purge Operation could be started or found: another kept winning the start and finishing before it was read. The
+    /// deletion is written but uncommitted; the caller commits nothing, and the route answers it as unavailable.
+    /// </summary>
+    PurgeNotStarted,
+}
+
+/// <summary>A User's deletion's result: the <c>identity.user.purge</c> Operation when <see cref="Status"/> is <see cref="UserDeleteStatus.Started"/>.</summary>
+public sealed record UserDeleteResult(UserDeleteStatus Status, ManagedOperation? Operation = null);
+
 /// <summary>
 /// A Tenant's Users (Stories 5.1 and 5.2, FR-30): listed, searched and viewed with <c>tenant.users.read</c>, in the path Tenant's own context,
 /// deciding the capability again (AD-5) from the grant the request checks read; created and sent a password setup link with
@@ -282,6 +308,32 @@ public interface IUserManagement
     /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
     Task<UserSessionRevokeStatus> RevokeSessionsAsync(
         CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes the path Tenant's User <paramref name="userId"/> (Story 5.5, FR-31, FR-48, AD-30) with
+    /// <c>tenant.users.manage</c>. In <paramref name="tenantContext"/>, the path Tenant's own: the capability, then the User's
+    /// deletion mark, so every read treats it as unknown at once; every Session and Token Family of the User ended through the
+    /// one revocation path with the reason <c>user_deleted</c> (<c>sessions.access.revoked</c>); and
+    /// <c>identity.user.deleted</c> by the caller. Then, in <paramref name="deploymentContext"/>, the Tenant's
+    /// <c>identity.user.purge</c> Operation is started; when one is already running for the Tenant, that one is returned, and
+    /// when one has failed, it is retried, which reopens only its failed steps. Its stage purges every deleted User of the
+    /// Tenant. The caller commits the Tenant context first and the Deployment one only once that has committed; a Deployment
+    /// context left uncommitted after that leaves the User deleted, hidden and revoked, and the next deletion's Operation
+    /// purges it. On any status but <see cref="UserDeleteStatus.Started"/> the caller commits neither. The Log's records are
+    /// never touched.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="tenantContext"/> isn't <paramref name="tenantId"/>'s, or <paramref name="deploymentContext"/> has a Tenant.
+    /// </exception>
+    [StateChanging]
+    Task<UserDeleteResult> DeleteAsync(
+        CommandContext tenantContext,
+        CommandContext deploymentContext,
         Principal principal,
         TenantRoleGrant? grant,
         Guid tenantId,
