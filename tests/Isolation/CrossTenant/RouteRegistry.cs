@@ -140,6 +140,13 @@ public static class RouteRegistry
         new("DELETE", "/api/v1/tenants/{tenantId}/apis/{apiId}/permissions/{value}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["apiId"] = "api_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["value"] = "cross:tenant" }),
         new("PUT", "/api/v1/tenants/{tenantId}/apis/{apiId}/grants/{applicationId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["apiId"] = "api_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["applicationId"] = "app_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, Body: """{"permissions":["cross:tenant"]}"""),
         new("DELETE", "/api/v1/tenants/{tenantId}/apis/{apiId}/grants/{applicationId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["apiId"] = "api_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["applicationId"] = "app_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+        new("GET", "/api/v1/tenants/{tenantId}/roles", CaseKind.TenantPath),
+        new("POST", "/api/v1/tenants/{tenantId}/roles", CaseKind.TenantPath, Body: """{"name":"Cross-Tenant","description":""}"""),
+        new("GET", "/api/v1/tenants/{tenantId}/roles/{roleId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+        new("PATCH", "/api/v1/tenants/{tenantId}/roles/{roleId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, Body: """{"name":"Cross-Tenant"}"""),
+        new("DELETE", "/api/v1/tenants/{tenantId}/roles/{roleId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+        new("POST", "/api/v1/tenants/{tenantId}/roles/{roleId}/permissions", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, Body: """{"api":"api_aaaaaaaaaaaaaaaaaaaaaaaaaa","value":"cross:tenant"}"""),
+        new("DELETE", "/api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["apiId"] = "api_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["value"] = "cross:tenant" }),
         new("POST", "/api/v1/tenants/{tenantId}/assertions", CaseKind.TenantPath, Body: """{"action":"tenant.label.manage","target":null}"""),
 
         // Program.cs's fallbacks.

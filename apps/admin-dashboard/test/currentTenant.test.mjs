@@ -71,6 +71,8 @@ describe('switching', () => {
     assert.equal(switchHref('/tenants/ten_a/applications', 'ten_c'), '/tenants/ten_c/applications');
     assert.equal(switchHref('/tenants/ten_a/applications/app_x', 'ten_c'), '/tenants/ten_c/applications');
     assert.equal(switchHref('/tenants/ten_a/apis/api_x', 'ten_c'), '/tenants/ten_c/apis');
+    assert.equal(switchHref('/tenants/ten_a/roles', 'ten_c'), '/tenants/ten_c/roles');
+    assert.equal(switchHref('/tenants/ten_a/roles/rol_x', 'ten_c'), '/tenants/ten_c/roles');
   });
 
   it('is always same-origin and path-absolute, with the ID encoded', () => {

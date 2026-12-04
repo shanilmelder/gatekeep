@@ -59,6 +59,11 @@ public enum PublicIdType
     /// Never its identifier, which is the audience a token names.
     /// </summary>
     Api,
+
+    /// <summary>
+    /// <c>rol_</c>: a Role, a bundle of a Tenant's API Permissions (Story 5.6), as <c>{roleId}</c> in a path.
+    /// </summary>
+    Role,
 }
 
 /// <summary>
@@ -90,6 +95,7 @@ public static class PublicId
         PublicIdType.Session => "ses",
         PublicIdType.ClientSecret => "sec",
         PublicIdType.Api => "api",
+        PublicIdType.Role => "rol",
         _ => throw new ArgumentOutOfRangeException(nameof(type)),
     };
 

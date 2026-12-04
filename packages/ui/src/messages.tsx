@@ -1165,6 +1165,68 @@ export interface Messages {
   userDeleteConfirm: string;
   userDeleted: string;
   userDeleteFailed: string;
+  /** Story 5.6: the Roles page, its Create role modal, and one Role's page with its Permissions and Delete role. */
+  rolesTitle: string;
+  rolesDescription: string;
+  rolesColumnRole: string;
+  rolesColumnDescription: string;
+  rolesColumnPermissions: string;
+  rolesEmpty: string;
+  rolesLoadMore: string;
+  createRole: string;
+  createRoleTitle: string;
+  createRoleName: string;
+  createRoleDescription: string;
+  createRoleSubmit: string;
+  createRoleNameRequired: string;
+  createRoleNameInvalid: string;
+  createRoleDescriptionInvalid: string;
+  createRoleNameTaken: string;
+  createRoleFailed: string;
+  createRoleCreated: string;
+  roleBreadcrumb: string;
+  roleBackToRoles: string;
+  roleDetailsTitle: string;
+  roleName: string;
+  roleDescription: string;
+  roleSave: string;
+  roleUpdated: string;
+  roleSaveFailed: string;
+  rolePermissionsTitle: string;
+  rolePermissionsEmpty: string;
+  rolePermissionsColumnApi: string;
+  rolePermissionsColumnValue: string;
+  rolePermissionsColumnDescription: string;
+  rolePermissionAdd: string;
+  rolePermissionAddTitle: string;
+  rolePermissionApi: string;
+  rolePermissionValue: string;
+  rolePermissionChooseApi: string;
+  rolePermissionChooseValue: string;
+  rolePermissionApiRequired: string;
+  rolePermissionValueRequired: string;
+  rolePermissionNoApis: string;
+  rolePermissionGoToApis: string;
+  rolePermissionAllHeld: string;
+  rolePermissionApisFailed: string;
+  rolePermissionTaken: string;
+  rolePermissionUnknown: string;
+  rolePermissionBuiltIn: string;
+  rolePermissionLimit: string;
+  rolePermissionAdded: string;
+  rolePermissionRemove: string;
+  /** Placeholders: {value}, {api}. */
+  rolePermissionRemoveLabel: string;
+  rolePermissionRemoved: string;
+  rolePermissionFailed: string;
+  roleActions: string;
+  roleDelete: string;
+  /** Placeholder: {name}. */
+  roleDeleteTitle: string;
+  roleDeleteBody: string;
+  roleDeleteConfirm: string;
+  roleDeleted: string;
+  roleDeleteFailed: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -1989,6 +2051,65 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   userDeleteConfirm: 'Delete user',
   userDeleted: 'User deleted',
   userDeleteFailed: "Couldn't delete the user.",
+  rolesTitle: 'Roles',
+  rolesDescription: 'Bundles of API permissions you assign to users.',
+  rolesColumnRole: 'Role',
+  rolesColumnDescription: 'Description',
+  rolesColumnPermissions: 'Permissions',
+  rolesEmpty: 'No roles yet',
+  rolesLoadMore: 'Load more',
+  createRole: 'Create role',
+  createRoleTitle: 'Create role',
+  createRoleName: 'Name',
+  createRoleDescription: 'Description',
+  createRoleSubmit: 'Create role',
+  createRoleNameRequired: 'Enter a name.',
+  createRoleNameInvalid: 'Use at most 100 characters, with no control characters.',
+  createRoleDescriptionInvalid: 'Use at most 200 characters, with no control characters.',
+  createRoleNameTaken: 'A role with this name already exists.',
+  createRoleFailed: "Couldn't create the role.",
+  createRoleCreated: 'Role created',
+  roleBreadcrumb: 'Breadcrumb',
+  roleBackToRoles: 'Back to roles',
+  roleDetailsTitle: 'Details',
+  roleName: 'Name',
+  roleDescription: 'Description',
+  roleSave: 'Save changes',
+  roleUpdated: 'Role updated',
+  roleSaveFailed: "Couldn't save the role.",
+  rolePermissionsTitle: 'Permissions',
+  rolePermissionsEmpty: 'No permissions yet',
+  rolePermissionsColumnApi: 'API',
+  rolePermissionsColumnValue: 'Permission',
+  rolePermissionsColumnDescription: 'Description',
+  rolePermissionAdd: 'Add permission',
+  rolePermissionAddTitle: 'Add permission',
+  rolePermissionApi: 'API',
+  rolePermissionValue: 'Permission',
+  rolePermissionChooseApi: 'Choose an API',
+  rolePermissionChooseValue: 'Choose a permission',
+  rolePermissionApiRequired: 'Choose an API.',
+  rolePermissionValueRequired: 'Choose a permission.',
+  rolePermissionNoApis: 'No API has permissions yet.',
+  rolePermissionGoToApis: 'Go to APIs',
+  rolePermissionAllHeld: 'This role already has every permission of this API.',
+  rolePermissionApisFailed: "Couldn't load the APIs.",
+  rolePermissionTaken: 'This role already has that permission.',
+  rolePermissionUnknown: 'That permission no longer exists. Choose another.',
+  rolePermissionBuiltIn: "The Gatekeep Management API's permissions can't be added to a role.",
+  rolePermissionLimit: 'This role already has 100 permissions. Remove one first.',
+  rolePermissionAdded: 'Permission added',
+  rolePermissionRemove: 'Remove',
+  rolePermissionRemoveLabel: 'Remove {value} of {api}',
+  rolePermissionRemoved: 'Permission removed',
+  rolePermissionFailed: "Couldn't change the permissions.",
+  roleActions: 'Actions',
+  roleDelete: 'Delete role',
+  roleDeleteTitle: 'Delete {name}?',
+  roleDeleteBody: 'Users with this role lose its permissions. This cannot be undone.',
+  roleDeleteConfirm: 'Delete role',
+  roleDeleted: 'Role deleted',
+  roleDeleteFailed: "Couldn't delete the role.",
 });
 
 /**

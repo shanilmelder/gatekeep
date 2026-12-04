@@ -38,6 +38,12 @@ internal static class TenantSeeds
         ("api_grant", (t, n) =>
             "INSERT INTO api_grant (tenant_id, api_id, application_id, value) " +
             $"VALUES ('{t}', '{n}', '{n}', 'seeded:read')"),
+        ("role", (t, n) =>
+            "INSERT INTO role (tenant_id, id, name, description, created_at) " +
+            $"VALUES ('{t}', '{n}', 'Seeded Role {n}', 'Seeded', now())"),
+        ("role_permission", (t, n) =>
+            "INSERT INTO role_permission (tenant_id, role_id, api_id, value) " +
+            $"VALUES ('{t}', '{n}', '{n}', 'seeded:read')"),
         ("tenant_attempt", (t, _) =>
             "INSERT INTO tenant_attempt (tenant_id, policy, subject_hash, window_start, attempts) " +
             $"VALUES ('{t}', 'authentication.token_request.tenant', sha256(convert_to('{t}', 'UTF8')), now(), 1) ON CONFLICT DO NOTHING"),

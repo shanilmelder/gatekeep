@@ -778,6 +778,58 @@ describe('api-client', () => {
     assert.equal(set.problem?.code, 'application_not_machine');
   });
 
+  it('lists, reads, creates, renames and deletes Roles with the cursor and IDs encoded, the page Tenant and the CSRF header (Story 5.6)', async () => {
+    const { calls, fetch } = fakeFetch(200, JSON.stringify({ roles: [], nextCursor: null }));
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    await client.listRoles('ten_a');
+    await client.listRoles('ten_a', 'rol_b/c');
+    await client.getRole('ten_a', 'rol_b/c');
+    await client.createRole('ten_a', { name: 'Support', description: 'Answers tickets' });
+    await client.updateRole('ten_a', 'rol_b/c', { name: 'Support desk' });
+    await client.deleteRole('ten_a', 'rol_b/c');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a/roles');
+    assert.equal(calls[0].init.method, 'GET');
+    assert.equal(calls[0].init.headers[CSRF_HEADER], undefined);
+    assert.equal(calls[1].input, '/api/v1/tenants/ten_a/roles?cursor=rol_b%2Fc');
+    assert.equal(calls[2].input, '/api/v1/tenants/ten_a/roles/rol_b%2Fc');
+    assert.equal(calls[2].init.method, 'GET');
+    assert.equal(calls[3].input, '/api/v1/tenants/ten_a/roles');
+    assert.equal(calls[3].init.method, 'POST');
+    assert.equal(calls[3].init.body, JSON.stringify({ name: 'Support', description: 'Answers tickets' }));
+    assert.equal(calls[3].init.headers[CSRF_HEADER], 'csrf-1');
+    assert.equal(calls[3].init.headers[TENANT_HEADER], 'ten_a');
+    assert.equal(calls[4].input, '/api/v1/tenants/ten_a/roles/rol_b%2Fc');
+    assert.equal(calls[4].init.method, 'PATCH');
+    assert.equal(calls[4].init.body, JSON.stringify({ name: 'Support desk' }));
+    assert.equal(calls[4].init.headers[CSRF_HEADER], 'csrf-1');
+    assert.equal(calls[4].init.headers[TENANT_HEADER], 'ten_a');
+    assert.equal(calls[5].input, '/api/v1/tenants/ten_a/roles/rol_b%2Fc');
+    assert.equal(calls[5].init.method, 'DELETE');
+    assert.equal(calls[5].init.body, undefined);
+    assert.equal(calls[5].init.headers[CSRF_HEADER], 'csrf-1');
+  });
+
+  it("adds and removes a Role's Permission with every ID and the value encoded, and reads a duplicate's code (Story 5.6)", async () => {
+    const { calls, fetch } = fakeFetch(409, JSON.stringify({ code: 'role_permission_taken', traceId: 't' }), 'application/problem+json');
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    const added = await client.addRolePermission('ten_a', 'rol_b', { api: 'api_c', value: 'orders:read' });
+    await client.removeRolePermission('ten_a', 'rol_b', 'api_c/d', 'orders:read');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a/roles/rol_b/permissions');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.body, JSON.stringify({ api: 'api_c', value: 'orders:read' }));
+    assert.equal(calls[0].init.headers[TENANT_HEADER], 'ten_a');
+    assert.equal(calls[1].input, '/api/v1/tenants/ten_a/roles/rol_b/permissions/api_c%2Fd/orders%3Aread');
+    assert.equal(calls[1].init.method, 'DELETE');
+    assert.equal(calls[1].init.body, undefined);
+    assert.equal(calls[1].init.headers[CSRF_HEADER], 'csrf-1');
+    assert.equal(added.ok, false);
+    assert.equal(added.problem?.code, 'role_permission_taken');
+  });
+
   it("reads, saves and removes a Tenant's email provider with its ID encoded, the page Tenant and the CSRF header on the writes", async () => {
     const provider = {
       configured: true,

@@ -263,6 +263,25 @@ public class CapabilityRuleTests
                 .Select(o => o.Key)
                 .Order(StringComparer.Ordinal));
 
+        // Story 5.6: every Role write is tenant.roles.manage, open to machine principals, with no fresh assertion; the reads
+        // are tenant.configuration.read. These are the only routes that declare tenant.roles.manage.
+        foreach (var (route, capability) in RoleRoutes)
+        {
+            Assert.Null(Fresh(operations[route]));
+            var role = operations[route].GetProperty("x-gatekeep-access");
+            Assert.Equal("capability", role.GetProperty("kind").GetString());
+            Assert.Equal(capability, role.GetProperty("capability").GetString());
+            Assert.True(role.GetProperty("machineAllowed").GetBoolean());
+            Assert.Equal("never", role.GetProperty("freshAssertion").GetString());
+        }
+
+        Assert.Equal(
+            RoleRoutes.Where(r => r.Capability == "tenant.roles.manage").Select(r => r.Route).Order(StringComparer.Ordinal),
+            operations
+                .Where(o => o.Value.GetProperty("x-gatekeep-access").TryGetProperty("capability", out var c) && c.GetString() == "tenant.roles.manage")
+                .Select(o => o.Key)
+                .Order(StringComparer.Ordinal));
+
         // Story 9.2: Rotate now is tenant.signing_keys.rotate, with no fresh assertion, and refused to machine principals.
         const string Rotate = "post /api/v1/tenants/{tenantId}/signing-keys/rotate";
         Assert.Null(Fresh(operations[Rotate]));
@@ -403,6 +422,17 @@ public class CapabilityRuleTests
         // Story 3.7: machine-to-machine grants, which never reach the built-in Management API (Epic 17's Owner flow).
         ("put /api/v1/tenants/{tenantId}/apis/{apiId}/grants/{applicationId}", "tenant.apis.manage"),
         ("delete /api/v1/tenants/{tenantId}/apis/{apiId}/grants/{applicationId}", "tenant.apis.manage"),
+    ];
+
+    private static readonly (string Route, string Capability)[] RoleRoutes =
+    [
+        ("get /api/v1/tenants/{tenantId}/roles", "tenant.configuration.read"),
+        ("post /api/v1/tenants/{tenantId}/roles", "tenant.roles.manage"),
+        ("get /api/v1/tenants/{tenantId}/roles/{roleId}", "tenant.configuration.read"),
+        ("patch /api/v1/tenants/{tenantId}/roles/{roleId}", "tenant.roles.manage"),
+        ("delete /api/v1/tenants/{tenantId}/roles/{roleId}", "tenant.roles.manage"),
+        ("post /api/v1/tenants/{tenantId}/roles/{roleId}/permissions", "tenant.roles.manage"),
+        ("delete /api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}", "tenant.roles.manage"),
     ];
 
     private static readonly string[] ClientSecretRoutes =

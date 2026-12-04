@@ -1618,8 +1618,9 @@ internal static class AdminApi
             .WithSummary("Remove one of an API's Permissions.")
             .WithDescription(
                 "Tenant Editors and Owners, and machine principals that hold tenant.apis.manage; no fresh assertion and no body. " +
-                "The value is the Permission's, such as invoices:read. It deletes the Permission and writes " +
-                "directory.api.permission_removed by the caller: 204. The built-in Management API's Permissions are fixed: 409 " +
+                "The value is the Permission's, such as invoices:read. It deletes every machine-to-machine grant of it and " +
+                "every Role's hold of it, then the Permission, and writes directory.api.permission_removed by the caller: 204. " +
+                "The built-in Management API's Permissions are fixed: 409 " +
                 "api_built_in. An apiId that isn't an api_ ID, names no API of this Tenant or another Tenant's, and a value the " +
                 "API has no Permission by, are the same 404 not_found. Nothing is written on any refusal.")
             .Produces(StatusCodes.Status204NoContent)
@@ -1675,6 +1676,156 @@ internal static class AdminApi
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
             .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/api/v1/tenants/{tenantId}/roles", static (HttpContext context, AdminApiServices services) => RolesApi.ListAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantConfigurationRead),
+                new QueryParameter(RolesApi.CursorQuery, "The previous page's nextCursor: a rol_ public ID."))
+            .WithName("ListRoles")
+            .WithTags(TenantTag)
+            .WithSummary("The path Tenant's Roles, by name, 50 a page.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope: no other Tenant's Role is ever listed. " +
+                "Each Role's ID, name, description, how many Permissions it holds and when it was created, ordered by name " +
+                "compared case-insensitively. nextCursor is the last Role's ID when another page follows, else null; pass it " +
+                "back as cursor. A cursor sent twice, empty or that isn't a rol_ ID is 400 invalid_request. A malformed, " +
+                "unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces<RoleListResponse>(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPost("/api/v1/tenants/{tenantId}/roles", static (HttpContext context, AdminApiServices services) => RolesApi.CreateAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantRolesManage),
+                new JsonRequestBody(typeof(CreateRoleRequest)))
+            .WithName("CreateRole")
+            .WithTags(TenantTag)
+            .WithSummary("Create a Role in the path Tenant, with a name and an optional description.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion. The name " +
+                "is trimmed, then 1 to 100 characters with no control character, and unique in the Tenant compared " +
+                "case-insensitively. The description is trimmed, then 0 to 200 characters with no control character, and may " +
+                "be left out. The Role starts with no Permission. In one transaction it writes the Role and " +
+                "directory.role.created by the caller. A body that isn't JSON, is over 4096 bytes, misses the name or has the " +
+                "wrong type is 400 role_invalid with no errors; an invalid name or description is 400 role_invalid with errors " +
+                "naming each field and reason invalid; a name another Role of this Tenant has is 409 role_name_taken. Nothing " +
+                "is written on any of them. The answer is the Role with its Permissions, and Location names it.")
+            .Produces<RoleDetailResponse>(StatusCodes.Status201Created)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/api/v1/tenants/{tenantId}/roles/{roleId}", static (HttpContext context, AdminApiServices services) => RolesApi.GetAsync(context, services))
+            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
+            .WithName("GetRole")
+            .WithTags(TenantTag)
+            .WithSummary("One of the path Tenant's Roles, with the Permissions it holds.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. The same fields as the list, and the " +
+                "Permissions it holds, ordered by API name then value, each with its API's ID, name and identifier and its " +
+                "value and description. A roleId that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's " +
+                "is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every " +
+                "Tenant capability refusal is.")
+            .Produces<RoleDetailResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPatch("/api/v1/tenants/{tenantId}/roles/{roleId}", static (HttpContext context, AdminApiServices services) => RolesApi.UpdateAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantRolesManage),
+                new JsonRequestBody(typeof(UpdateRoleRequest)))
+            .WithName("UpdateRole")
+            .WithTags(TenantTag)
+            .WithSummary("Rename a Role or change its description.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion. A field " +
+                "left out or null keeps its value; each one sent has the create's rules. A save that changes something writes " +
+                "the Role and directory.role.updated by the caller; one that changes nothing writes nothing and is 200. A body " +
+                "that isn't JSON, is over 4096 bytes or has the wrong type is 400 role_invalid with no errors; an invalid name " +
+                "or description is 400 role_invalid with errors naming each field; a name another Role of this Tenant has, " +
+                "compared case-insensitively, is 409 role_name_taken. The answer is the Role with its Permissions. A roleId " +
+                "that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's is the same 404 not_found.")
+            .Produces<RoleDetailResponse>(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapDelete("/api/v1/tenants/{tenantId}/roles/{roleId}", static (HttpContext context, AdminApiServices services) => RolesApi.DeleteAsync(context, services))
+            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantRolesManage))
+            .WithName("DeleteRole")
+            .WithTags(TenantTag)
+            .WithSummary("Delete a Role and every Permission it holds.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no " +
+                "body. In one transaction it deletes the Permissions the Role holds, then the Role, and writes " +
+                "directory.role.deleted by the caller: 204. A roleId that isn't a rol_ ID, names no Role of this Tenant or " +
+                "names another Tenant's is the same 404 not_found.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // The request checks' tenant_mismatch: every state-changing Tenant route declares it (AdminOpenApi).
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPost("/api/v1/tenants/{tenantId}/roles/{roleId}/permissions", static (HttpContext context, AdminApiServices services) => RolesApi.AddPermissionAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantRolesManage),
+                new JsonRequestBody(typeof(AddRolePermissionRequest)))
+            .WithName("AddRolePermission")
+            .WithTags(TenantTag)
+            .WithSummary("Add one of an API's Permissions to a Role.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion. The body " +
+                "names one of this Tenant's APIs by its api_ ID and one of its Permissions by value. It writes the Permission " +
+                "to the Role and directory.role.permission_added by the caller: 204. The built-in Management API's Permissions " +
+                "are never held by a Role: 409 api_built_in, before anything else about the value is checked. An API ID that " +
+                "isn't an api_ ID is 400 role_invalid with an error on api, reason invalid; an API this Tenant has none of, " +
+                "another Tenant's included, is 400 role_invalid with an error on api, reason permission_unknown; a value that " +
+                "isn't one of the API's Permissions is the same on value. A Permission the Role holds already is 409 " +
+                "role_permission_taken; a Role holding 100 Permissions is 400 role_invalid with an error on permissions, reason " +
+                "too_many. A body that isn't JSON, is over 4096 bytes or misses a field is 400 role_invalid with no errors. " +
+                "Nothing is written on any refusal. A roleId that isn't a rol_ ID, names no Role of this Tenant or names " +
+                "another Tenant's is the same 404 not_found.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapDelete("/api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}", static (HttpContext context, AdminApiServices services) => RolesApi.RemovePermissionAsync(context, services))
+            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantRolesManage))
+            .WithName("RemoveRolePermission")
+            .WithTags(TenantTag)
+            .WithSummary("Remove a Permission from a Role.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no " +
+                "body. The apiId is the Permission's API and the value its value, such as orders:read. It deletes the Role's " +
+                "hold of the Permission, never the Permission itself, and writes directory.role.permission_removed by the " +
+                "caller: 204. A roleId or apiId that isn't its kind of ID, names nothing of this Tenant or another Tenant's, " +
+                "and a Permission the Role doesn't hold, are the same 404 not_found. Nothing is written on any refusal.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // The request checks' tenant_mismatch: every state-changing Tenant route declares it (AdminOpenApi).
             .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 

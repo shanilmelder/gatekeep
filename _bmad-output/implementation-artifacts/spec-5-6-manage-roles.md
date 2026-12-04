@@ -2,7 +2,8 @@
 title: 'Story 5.6: Manage Roles'
 type: 'feature'
 created: '2026-12-04'
-status: 'ready-for-dev'
+baseline_revision: '5f0ae682687fa51e0162b8de66cf4aed77c81aa5'
+status: 'in-review'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

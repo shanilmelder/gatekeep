@@ -345,7 +345,8 @@ public interface IDirectory
     /// <summary>
     /// Removes the Permission <paramref name="value"/> from the context Tenant's API <paramref name="apiId"/> (Story 3.6),
     /// under the API's row lock, in the caller's transaction, and writes <c>directory.api.permission_removed</c> by
-    /// <paramref name="actor"/>. The built-in Management API's Permissions are fixed.
+    /// <paramref name="actor"/>. The built-in Management API's Permissions are fixed. Every grant of it (Story 3.7) and every
+    /// Role's hold of it (Story 5.6) go first, in the same command.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]
@@ -397,6 +398,80 @@ public interface IDirectory
     [StateChanging]
     Task<ApiGrantWrite> RemoveApiGrantAsync(
         CommandContext context, Actor actor, Guid apiId, Guid applicationId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One page of the context Tenant's Roles (Story 5.6): at most <paramref name="limit"/>, by name, compared
+    /// case-insensitively, then ID, after the Role <paramref name="after"/> when it is given, each with how many Permissions
+    /// it holds. It only reads.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<DirectoryRolePage> ListRolesPageAsync(CommandContext context, Guid? after, int limit, CancellationToken cancellationToken);
+
+    /// <summary>The context Tenant's Role <paramref name="id"/>, or null when it has none by that ID (Story 5.6). It only reads.</summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<DirectoryRole?> FindRoleAsync(CommandContext context, Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The Permissions the context Tenant's Role <paramref name="roleId"/> holds (Story 5.6), by API name, API ID, then
+    /// value, each with its API's name and identifier and its description. Empty for an unknown Role. It only reads.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<IReadOnlyList<DirectoryRolePermission>> ListRolePermissionsAsync(CommandContext context, Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes a Role (Story 5.6, FR-32): <paramref name="name"/> and <paramref name="description"/>, already trimmed, with
+    /// no Permission, and one <c>directory.role.created</c> by <paramref name="actor"/>, in the caller's context and only in
+    /// its Tenant. When another of the Tenant's Roles has that name, compared case-insensitively, it writes nothing and
+    /// returns <see cref="RoleWriteStatus.NameTaken"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    /// <exception cref="ArgumentException">The name or description breaks a rule of <see cref="DirectoryContract.CheckRole"/>. Nothing is written.</exception>
+    [StateChanging]
+    Task<RoleWrite> CreateRoleAsync(CommandContext context, Actor actor, string name, string description, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Changes the context Tenant's Role <paramref name="id"/>'s name and description to <paramref name="name"/> and
+    /// <paramref name="description"/>, each already trimmed, or left as it is when null (Story 5.6), under the row's lock,
+    /// in the caller's transaction. When something differs it writes the row and <c>directory.role.updated</c> by
+    /// <paramref name="actor"/>; when nothing does, nothing and no event. A name another Role has, compared
+    /// case-insensitively, writes nothing and returns <see cref="RoleWriteStatus.NameTaken"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    /// <exception cref="ArgumentException">The name or description breaks a rule of <see cref="DirectoryContract.CheckRole"/>. Nothing is written.</exception>
+    [StateChanging]
+    Task<RoleWrite> UpdateRoleAsync(
+        CommandContext context, Actor actor, Guid id, string? name, string? description, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes the context Tenant's Role <paramref name="id"/> (Story 5.6): first every Permission it holds, then the Role,
+    /// never by a cascade, and writes <c>directory.role.deleted</c> by <paramref name="actor"/>, in the caller's
+    /// transaction. Whether the Tenant had the Role.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<bool> DeleteRoleAsync(CommandContext context, Actor actor, Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Adds the Permission <paramref name="value"/> of the context Tenant's API <paramref name="apiId"/> to its Role
+    /// <paramref name="roleId"/> (Story 5.6), under the Role's and the API's row locks, in the caller's transaction, and
+    /// writes <c>directory.role.permission_added</c> by <paramref name="actor"/>. The built-in Management API is refused
+    /// before the value is looked at; an unknown API or value, a Permission the Role holds, or a Role already at
+    /// <see cref="Gatekeep.Kernel.Limits.SecurityLimits.MaxPermissionsPerRole"/> writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<RolePermissionWrite> AddRolePermissionAsync(
+        CommandContext context, Actor actor, Guid roleId, Guid apiId, string value, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the Permission <paramref name="value"/> of the API <paramref name="apiId"/> from the context Tenant's Role
+    /// <paramref name="roleId"/> (Story 5.6), in the caller's transaction, and writes <c>directory.role.permission_removed</c>
+    /// by <paramref name="actor"/>. A Role that doesn't hold it is <see cref="RolePermissionWriteStatus.NotFound"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<RolePermissionWrite> RemoveRolePermissionAsync(
+        CommandContext context, Actor actor, Guid roleId, Guid apiId, string value, CancellationToken cancellationToken);
 
     /// <summary>
     /// Makes sure the context's Tenant has its built-in Management API (Story 3.6, FR-16), named

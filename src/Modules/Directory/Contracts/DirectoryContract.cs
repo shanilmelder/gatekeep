@@ -161,6 +161,13 @@ public static class DirectoryContract
     public static bool IsPermissionValue(string? value) => ApiRules.ValidPermission(value);
 
     /// <summary>
+    /// Every problem with a Role's <paramref name="name"/> and <paramref name="description"/> (Story 5.6), each already
+    /// trimmed: the name 1 to 100 characters, the description 0 to 200, neither with a control character. A null field is
+    /// one a save leaves as it is, and isn't checked. Empty when the Role may be saved.
+    /// </summary>
+    public static IReadOnlyList<RoleFieldProblem> CheckRole(string? name, string? description) => RoleRules.Check(name, description);
+
+    /// <summary>
     /// Whether <paramref name="url"/> has a custom scheme, such as <c>com.example.app:/callback</c>: one that
     /// isn't <c>http</c> or <c>https</c> (Story 3.2). Only a <c>native</c> Application may register one, and
     /// a Prod Tenant's needs an acknowledgement.

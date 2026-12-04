@@ -217,4 +217,35 @@ public static class ManagementContract
 
     /// <summary>The most Permissions one API holds (Story 3.6).</summary>
     public const int MaxPermissionsPerApi = Gatekeep.Kernel.Limits.SecurityLimits.MaxPermissionsPerApi;
+
+    /// <summary>
+    /// A Tenant's Roles (Story 5.6), as <c>gk_admin</c>, in the path Tenant's own scope, over Directory's contract. Each
+    /// write's event goes through <paramref name="appender"/>.
+    /// </summary>
+    public static IRoleManagement CreateRoles(IAuditAppender appender)
+    {
+        ArgumentNullException.ThrowIfNull(appender);
+        return new RoleManagement(appender);
+    }
+
+    /// <summary>The fields a Role write's errors name (Story 5.6).</summary>
+    public static IReadOnlyList<string> RoleFields => Gatekeep.Modules.Directory.Contracts.RoleFields.All;
+
+    /// <summary>The reasons a Role write's errors give (Story 5.6).</summary>
+    public static IReadOnlyList<string> RoleReasons => Gatekeep.Modules.Directory.Contracts.RoleReasons.All;
+
+    /// <summary>The field a Role Permission add's API ID is refused under (Story 5.6).</summary>
+    public const string RoleApiField = Gatekeep.Modules.Directory.Contracts.RoleFields.Api;
+
+    /// <summary>The reason a malformed Role field is refused with (Story 5.6).</summary>
+    public const string RoleInvalidReason = Gatekeep.Modules.Directory.Contracts.RoleReasons.Invalid;
+
+    /// <summary>The longest Role name, after trimming (Story 5.6).</summary>
+    public const int MaxRoleNameLength = Gatekeep.Kernel.Limits.SecurityLimits.MaxRoleNameLength;
+
+    /// <summary>The longest Role description, after trimming (Story 5.6).</summary>
+    public const int MaxRoleDescriptionLength = Gatekeep.Kernel.Limits.SecurityLimits.MaxRoleDescriptionLength;
+
+    /// <summary>The most Permissions one Role holds (Story 5.6).</summary>
+    public const int MaxPermissionsPerRole = Gatekeep.Kernel.Limits.SecurityLimits.MaxPermissionsPerRole;
 }

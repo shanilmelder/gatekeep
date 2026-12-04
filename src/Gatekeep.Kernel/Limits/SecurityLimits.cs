@@ -294,6 +294,15 @@ public static class SecurityLimits
     /// <summary>The most Permissions one API holds: 200 (Story 3.6). Another is refused until one is removed.</summary>
     public const int MaxPermissionsPerApi = 200;
 
+    /// <summary>The most Permissions one Role holds: 100 (Story 5.6). Another is refused until one is removed.</summary>
+    public const int MaxPermissionsPerRole = 100;
+
+    /// <summary>The longest Role name, after trimming: 100 characters (Story 5.6), as the table checks.</summary>
+    public const int MaxRoleNameLength = 100;
+
+    /// <summary>The longest Role description, after trimming: 200 characters (Story 5.6), as the table checks. It may be empty.</summary>
+    public const int MaxRoleDescriptionLength = 200;
+
     /// <summary>The longest Permission description: 200 characters (Story 3.6), as the table checks. It may be empty.</summary>
     public const int MaxPermissionDescriptionLength = 200;
 

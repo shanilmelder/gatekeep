@@ -1,0 +1,107 @@
+using Gatekeep.Kernel.Identifiers;
+
+namespace Gatekeep.Modules.Directory.Contracts;
+
+/// <summary>
+/// One <c>role</c> row (Story 5.6, FR-32): a bundle of the Tenant's API Permissions that Story 5.7 assigns to Users. Its
+/// <paramref name="Name"/> is unique in the Tenant, compared case-insensitively; <paramref name="PermissionCount"/> is how
+/// many Permissions it holds.
+/// </summary>
+public sealed record DirectoryRole(Guid Id, string Name, string Description, int PermissionCount, DateTimeOffset CreatedAt)
+{
+    /// <summary>Its public ID: <c>rol_</c> and 26 base32 characters.</summary>
+    public string PublicId => Gatekeep.Kernel.Identifiers.PublicId.Format(PublicIdType.Role, Id);
+}
+
+/// <summary>
+/// One Permission a Role holds (Story 5.6): the API it is of, by ID, name and identifier, and the Permission's value and
+/// description.
+/// </summary>
+public sealed record DirectoryRolePermission(Guid ApiId, string ApiName, string ApiIdentifier, string Value, string Description);
+
+/// <summary>One page of a Tenant's Roles (Story 5.6), by name then ID, and the ID to pass as the next page's <c>after</c> when another page follows, else null.</summary>
+public sealed record DirectoryRolePage(IReadOnlyList<DirectoryRole> Roles, Guid? NextAfter);
+
+/// <summary>
+/// One problem with a Role write (Story 5.6): the <paramref name="Field"/> it is in (one of <see cref="RoleFields"/>) and
+/// the <paramref name="Reason"/> (one of <see cref="RoleReasons"/>).
+/// </summary>
+public sealed record RoleFieldProblem(string Field, string Reason);
+
+/// <summary>The fields a Role problem names, as the Admin API spells them (Story 5.6).</summary>
+public static class RoleFields
+{
+    public const string Name = "name";
+
+    public const string Description = "description";
+
+    /// <summary>A Permission add's API: its <c>api_</c> ID.</summary>
+    public const string Api = "api";
+
+    /// <summary>A Permission add's value: one of the API's Permissions.</summary>
+    public const string Value = "value";
+
+    /// <summary>The Role's Permissions as a whole: refused when the Role already holds the most.</summary>
+    public const string Permissions = "permissions";
+
+    public static readonly IReadOnlyList<string> All = [Name, Description, Api, Value, Permissions];
+}
+
+/// <summary>Why a Role field is refused (Story 5.6), as the Admin API spells it.</summary>
+public static class RoleReasons
+{
+    /// <summary>Malformed: empty, too long, a control character, or not the field's shape.</summary>
+    public const string Invalid = "invalid";
+
+    /// <summary>The Tenant has no API by that ID, or the API has no Permission by that value.</summary>
+    public const string PermissionUnknown = "permission_unknown";
+
+    /// <summary>The Role already holds <see cref="Gatekeep.Kernel.Limits.SecurityLimits.MaxPermissionsPerRole"/> Permissions.</summary>
+    public const string TooMany = "too_many";
+
+    public static readonly IReadOnlyList<string> All = [Invalid, PermissionUnknown, TooMany];
+}
+
+/// <summary>How a Role create or update ended (Story 5.6).</summary>
+public enum RoleWriteStatus
+{
+    /// <summary>Written, with its event.</summary>
+    Done,
+
+    /// <summary>Nothing to change: no write and no event.</summary>
+    Unchanged,
+
+    /// <summary>The Tenant has no Role by that ID. Nothing was written.</summary>
+    NotFound,
+
+    /// <summary>Another of the Tenant's Roles has that name, compared case-insensitively. Nothing was written.</summary>
+    NameTaken,
+}
+
+/// <summary>A Role create or update's result: the Role as it now stands when <see cref="Status"/> is done or unchanged.</summary>
+public sealed record RoleWrite(RoleWriteStatus Status, DirectoryRole? Role = null);
+
+/// <summary>How a Role's Permission add or removal ended (Story 5.6).</summary>
+public enum RolePermissionWriteStatus
+{
+    /// <summary>Written, with its event.</summary>
+    Done,
+
+    /// <summary>The Tenant has no Role by that ID, or for a removal the Role doesn't hold that Permission. Nothing was written.</summary>
+    NotFound,
+
+    /// <summary>The API is the built-in Management API, whose Permissions no Role holds. Nothing was written.</summary>
+    BuiltIn,
+
+    /// <summary>The Tenant has no API by that ID, or the API has no Permission by that value. Nothing was written.</summary>
+    PermissionUnknown,
+
+    /// <summary>The Role already holds that Permission. Nothing was written.</summary>
+    Taken,
+
+    /// <summary>The Role already holds <see cref="Gatekeep.Kernel.Limits.SecurityLimits.MaxPermissionsPerRole"/> Permissions. Nothing was written.</summary>
+    LimitReached,
+}
+
+/// <summary>A Role Permission write's result (Story 5.6): for <see cref="RolePermissionWriteStatus.PermissionUnknown"/>, the field that names nothing.</summary>
+public sealed record RolePermissionWrite(RolePermissionWriteStatus Status, string? Field = null);

@@ -14,7 +14,8 @@
 // Story 7.7 Deployment → Log, for deployment.log.read, which only the Deployment Owner holds; Story 4.4
 // Branding → Email provider, which any Tenant Role sees, read-only but for a Tenant Owner; Story 4.6 Authentication →
 // Database, which any Tenant Role sees, its password policy read-only but for a Tenant Owner; Story 5.1 User management →
-// Users, for tenant.users.read, which any Tenant Role holds.
+// Users, for tenant.users.read, which any Tenant Role holds; Story 5.6 User management → Roles, which any Tenant Role sees,
+// read-only but for Editors and Owners.
 
 import type { AdminNavGroupId, AdminNavItem, Messages } from '@gatekeep/ui/admin';
 import { apisPath } from './apis';
@@ -23,6 +24,7 @@ import { databasePath } from './database';
 import { emailProviderPath } from './emailProvider';
 import type { Capability } from './capabilities';
 import { DEPLOYMENT_LOGS_PATH } from './logs';
+import { rolesPath } from './roles';
 import { usersPath } from './users';
 
 type DeploymentCapability = Extract<Capability, `deployment.${string}`>;
@@ -67,6 +69,12 @@ export const NAV: readonly NavEntry[] = [
     label: 'usersTitle',
     href: usersPath,
     requires: 'tenant.users.read',
+  },
+  {
+    group: 'users',
+    label: 'rolesTitle',
+    href: rolesPath,
+    requires: 'tenant.configuration.read',
   },
   {
     group: 'monitoring',

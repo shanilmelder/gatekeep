@@ -813,6 +813,43 @@ public static class TableRegistry
                 [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id"])],
             },
             RowGuard),
+        // Story 5.6 (FR-32): each Tenant's Roles, bundles of its APIs' Permissions. Host.Admin creates and deletes them and
+        // changes only their name and description; a Tenant's purge deletes them, reading only tenant_id. Host.Hosted reads
+        // nothing yet (Story 5.7).
+        new(
+            "role",
+            TableClass.Tenant,
+            "Directory",
+            TableUse.Configuration,
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                [Admin] = [Select, Insert, Delete],
+                [Worker] = [Delete],
+            },
+            new Dictionary<string, IReadOnlyList<ColumnGrant>>
+            {
+                [Worker] = [new ColumnGrant(Select, ["tenant_id"])],
+                [Admin] = [new ColumnGrant(Update, ["name", "description"])],
+            },
+            RowGuard),
+        // Story 5.6: the Permissions a Role holds, one row per Permission, never one of the built-in Management API's.
+        // Host.Admin adds and removes them, never updates one; removing a Permission or a Role removes its rows first. A
+        // Tenant's purge deletes them before the rows they reference, reading only tenant_id.
+        new(
+            "role_permission",
+            TableClass.Tenant,
+            "Directory",
+            TableUse.Configuration,
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                [Admin] = [Select, Insert, Delete],
+                [Worker] = [Delete],
+            },
+            new Dictionary<string, IReadOnlyList<ColumnGrant>>
+            {
+                [Worker] = [new ColumnGrant(Select, ["tenant_id"])],
+            },
+            RowGuard),
         // Story 4.6 (FR-17, FR-18): each Tenant's one database Connection, its sign-up switch and its password policy.
         // Host.Admin reads it and changes only the switch and the policy; Host.Hosted reads it to sign Users up and in;
         // Host.Worker writes the default one at Tenant activation and in the hourly backfill, and purges it.

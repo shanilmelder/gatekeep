@@ -41,6 +41,9 @@ import { DEPLOYMENT_LOGS_PATH } from './logs';
 import { NAV, visibleItems } from './nav';
 import { NotFoundPage } from './NotFoundPage';
 import { createRenewal, type Renewal, type RenewalState } from './renewal';
+import { RoleDetailPage } from './RoleDetailPage';
+import { roleOfPath } from './roles';
+import { RolesPage } from './RolesPage';
 import { signInAgain } from './signInAgain';
 import { NEW_TENANT_PATH, TENANTS_PATH } from './tenants';
 import { SigningKeysPage } from './SigningKeysPage';
@@ -176,9 +179,9 @@ interface Mismatch {
 /**
  * A Tenant path's page (Story 1.28): the Tenant's landing, its settings, its Logs (Story 7.4), its
  * Signing keys (Story 9.1), its Users (Story 5.1) and one User (Story 5.2), its Applications and one Application (Story 3.1), its APIs and one API (Story 3.6), or its
- * Email provider (Story 4.4), or its Database Connection (Story 4.6).
+ * Email provider (Story 4.4), its Database Connection (Story 4.6), or its Roles and one Role (Story 5.6).
  */
-const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
+const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/roles(\/[^/]+)?|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
 
 /** The Deployment Log page's scope. LogsPage keys its reads on the scope's plain values, so any equal scope would do. */
 const DEPLOYMENT_SCOPE = { kind: 'deployment' } as const;
@@ -538,6 +541,7 @@ function ShellFrame({ adminId }: { adminId: string }) {
     const applicationId = applicationOfPath(answered.path);
     const apiId = apiOfPath(answered.path);
     const userId = userOfPath(answered.path);
+    const roleId = roleOfPath(answered.path);
     if (tenantId === null) page = <NotFoundPage />;
     else if (applicationId !== null)
       page = (
@@ -558,6 +562,9 @@ function ShellFrame({ adminId }: { adminId: string }) {
       ) : (
         <ForbiddenPage code="access_denied" traceId="" />
       );
+    // One Role's page (Story 5.6), then the Roles list: any Tenant Role reads them.
+    else if (roleId !== null) page = <RoleDetailPage key={`${tenantId} ${roleId}`} request={shellRequest} tenantId={tenantId} roleId={roleId} />;
+    else if (answered.path.endsWith('/roles')) page = <RolesPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
     // One API's page (Story 3.6), then the APIs list: any Tenant Role reads them.
     else if (apiId !== null) page = <ApiDetailPage key={`${tenantId} ${apiId}`} request={shellRequest} tenantId={tenantId} apiId={apiId} />;
     else if (answered.path.endsWith('/apis')) page = <ApisPage key={tenantId} request={shellRequest} tenantId={tenantId} />;

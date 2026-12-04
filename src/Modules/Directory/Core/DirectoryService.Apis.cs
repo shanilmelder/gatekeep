@@ -166,7 +166,8 @@ internal sealed partial class DirectoryService
         }
 
         // Story 3.7: its grants go with it, in this same command, never by a cascade; the foreign key refuses the
-        // Permission's delete while any is left. Under the API's lock, no grant of it can be added meanwhile.
+        // Permission's delete while any is left. Under the API's lock, no grant of it can be added meanwhile. Story 5.6:
+        // so do the Roles' holds of it, which a Role's add makes under the same lock.
         if (value is null || !await ApiRows.DeletePermissionAsync(context, apiId, value, cancellationToken))
         {
             return new PermissionWrite(PermissionWriteStatus.NotFound);
@@ -372,6 +373,10 @@ internal static class ApiRows
     private const string DeletePermissionGrants =
         "DELETE FROM api_grant WHERE tenant_id = @tenant_id AND api_id = @api_id AND value = @value";
 
+    // Story 5.6: and the Roles holding it, so role_permission's foreign key holds too.
+    private const string DeletePermissionRoles =
+        "DELETE FROM role_permission WHERE tenant_id = @tenant_id AND api_id = @api_id AND value = @value";
+
     private const string DeletePermission =
         "DELETE FROM permission WHERE tenant_id = @tenant_id AND api_id = @api_id AND value = @value";
 
@@ -495,16 +500,20 @@ internal static class ApiRows
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
-    /// <summary>Deletes the Permission and, first, every grant of it (Story 3.7). Whether the Permission was there.</summary>
+    /// <summary>
+    /// Deletes the Permission and, first, every grant of it (Story 3.7) and every Role's hold of it (Story 5.6). Whether the
+    /// Permission was there.
+    /// </summary>
     public static async Task<bool> DeletePermissionAsync(CommandContext context, Guid apiId, string value, CancellationToken cancellationToken)
     {
-        await using (var grants = context.CreateCommand())
+        foreach (var statement in new[] { DeletePermissionGrants, DeletePermissionRoles })
         {
-            grants.CommandText = DeletePermissionGrants;
-            DirectoryService.Add(grants, "tenant_id", TenantOf(context));
-            DirectoryService.Add(grants, "api_id", apiId);
-            DirectoryService.Add(grants, "value", value);
-            await grants.ExecuteNonQueryAsync(cancellationToken);
+            await using var children = context.CreateCommand();
+            children.CommandText = statement;
+            DirectoryService.Add(children, "tenant_id", TenantOf(context));
+            DirectoryService.Add(children, "api_id", apiId);
+            DirectoryService.Add(children, "value", value);
+            await children.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await using var command = context.CreateCommand();

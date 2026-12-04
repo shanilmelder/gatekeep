@@ -216,13 +216,13 @@ internal static class AdminOpenApi
                         "field",
                         [.. ManagementContract.ApplicationSettingsFields.Concat(ManagementContract.ApplicationLifetimeFields).Concat(ManagementContract.ApiFields)
                             .Concat(ManagementContract.EmailProviderFields).Concat(ManagementContract.ConnectionFields)
-                            .Concat(ManagementContract.UserFields).Distinct(StringComparer.Ordinal)]);
+                            .Concat(ManagementContract.UserFields).Concat(ManagementContract.RoleFields).Distinct(StringComparer.Ordinal)]);
                     Enumerate(
                         schema,
                         "reason",
                         [.. ManagementContract.ApplicationSettingsReasons.Concat(ManagementContract.ApplicationLifetimeReasons).Concat(ManagementContract.ApiReasons)
                             .Concat(ManagementContract.EmailProviderReasons).Concat(ManagementContract.ConnectionReasons)
-                            .Concat(ManagementContract.UserReasons).Distinct(StringComparer.Ordinal)]);
+                            .Concat(ManagementContract.UserReasons).Concat(ManagementContract.RoleReasons).Distinct(StringComparer.Ordinal)]);
                 }
                 else if (type == typeof(SetPasswordPolicyRequest) || type == typeof(PasswordPolicyResponse))
                 {
@@ -317,6 +317,46 @@ internal static class AdminOpenApi
                 else if (type == typeof(ApiResourceListResponse))
                 {
                     Bound(schema, "nextCursor", ApiIdPattern, maxLength: null);
+                }
+                else if (type == typeof(CreateRoleRequest) || type == typeof(UpdateRoleRequest))
+                {
+                    Bound(schema, "name", pattern: null, maxLength: ManagementContract.MaxRoleNameLength);
+                    Bound(schema, "description", pattern: null, maxLength: ManagementContract.MaxRoleDescriptionLength);
+                }
+                else if (type == typeof(AddRolePermissionRequest))
+                {
+                    // Feedback for clients: the server decides each field and names the one it refuses (Story 5.6).
+                    Bound(schema, "api", ApiIdPattern, maxLength: null);
+                    Bound(schema, "value", PermissionPattern, maxLength: null);
+                }
+                else if (type == typeof(RoleResponse))
+                {
+                    Bound(schema, "id", RoleIdPattern, maxLength: null);
+                    Bound(schema, "name", pattern: null, maxLength: ManagementContract.MaxRoleNameLength);
+                    Bound(schema, "description", pattern: null, maxLength: ManagementContract.MaxRoleDescriptionLength);
+                    Range(schema, "permissionCount", 0, ManagementContract.MaxPermissionsPerRole);
+                }
+                else if (type == typeof(RolePermissionApiResponse))
+                {
+                    Bound(schema, "id", ApiIdPattern, maxLength: null);
+                    Bound(schema, "name", pattern: null, maxLength: ManagementContract.MaxApiNameLength);
+                    Bound(schema, "identifier", pattern: null, maxLength: ManagementContract.MaxApiIdentifierLength);
+                }
+                else if (type == typeof(RolePermissionResponse))
+                {
+                    Bound(schema, "value", PermissionPattern, maxLength: null);
+                    Bound(schema, "description", pattern: null, maxLength: ManagementContract.MaxPermissionDescriptionLength);
+                }
+                else if (type == typeof(RoleDetailResponse))
+                {
+                    if (schema.Properties?.TryGetValue("permissions", out var held) == true && held is OpenApiSchema heldList)
+                    {
+                        heldList.MaxItems = ManagementContract.MaxPermissionsPerRole;
+                    }
+                }
+                else if (type == typeof(RoleListResponse))
+                {
+                    Bound(schema, "nextCursor", RoleIdPattern, maxLength: null);
                 }
                 else if (type == typeof(ApplicationSecretCreatedResponse))
                 {
@@ -669,6 +709,8 @@ internal static class AdminOpenApi
     private const string SessionIdPattern = "^ses_[a-z2-7]{25}[aeimquy4]$";
 
     private const string ApiIdPattern = "^api_[a-z2-7]{25}[aeimquy4]$";
+
+    private const string RoleIdPattern = "^rol_[a-z2-7]{25}[aeimquy4]$";
 
     /// <summary>A Permission's value (Story 3.6): <c>resource:action</c>, as Directory and the table check it.</summary>
     private const string PermissionPattern = "^[a-z0-9][a-z0-9_.-]{0,63}:[a-z0-9][a-z0-9_.-]{0,63}$";
