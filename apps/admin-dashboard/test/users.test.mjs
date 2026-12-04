@@ -1,6 +1,6 @@
 // Story 5.1: the Users field search's URL-to-query mapping, on users.ts. Story 5.2: the User detail's path, its
 // Sessions' method labels and the last login's relative time. Story 5.3: the Create user email's refusal reasons and when
-// Send verification shows. Node runs the TypeScript source directly, its types stripped. The browser tests (admin-users.spec.ts) drive the same module through the built dashboard; the
+// Send verification shows. Story 5.4: Blocked, the Actions menu's items and focus after a revoke. Node runs the TypeScript source directly, its types stripped. The browser tests (admin-users.spec.ts) drive the same module through the built dashboard; the
 // server's own checks are the Isolation tests'.
 
 import assert from 'node:assert/strict';
@@ -13,6 +13,7 @@ import {
   canSearch,
   canSendVerification,
   createUserReason,
+  focusAfterRevoke,
   isField,
   isFiltered,
   methodLabel,
@@ -21,6 +22,7 @@ import {
   searchOf,
   statusLabel,
   statusTone,
+  userActions,
   userOfPath,
   userPath,
   usersPath,
@@ -81,11 +83,13 @@ describe('Users field search', () => {
     assert.equal(isFiltered(searchOf({ field: 'email', value: 'a@b.test' })), true);
   });
 
-  it('tones Active on ok and Unverified on warn', () => {
+  it('tones Active on ok, Unverified on warn and Blocked on bad', () => {
     assert.equal(statusTone('active'), 'active');
     assert.equal(statusTone('unverified'), 'pending');
     assert.equal(statusLabel('active'), 'usersStatusActive');
     assert.equal(statusLabel('unverified'), 'usersStatusUnverified');
+    assert.equal(statusTone('blocked'), 'blocked');
+    assert.equal(statusLabel('blocked'), 'statusBlocked');
   });
 
   it("builds a Tenant's Users path with the ID encoded", () => {
@@ -145,5 +149,24 @@ describe('Create user and Send verification', () => {
     assert.equal(canSendVerification('active', true), false);
     assert.equal(canSendVerification('unverified', false), false);
     assert.equal(canSendVerification('active', false), false);
+  });
+});
+
+describe('Block, unblock and revoke', () => {
+  it('offers no action without tenant.users.manage', () => {
+    for (const status of ['active', 'unverified', 'blocked']) assert.deepEqual(userActions(status, false), []);
+  });
+
+  it('offers Send verification while unverified, then Block, or Unblock for a blocked User', () => {
+    assert.deepEqual(userActions('unverified', true), ['sendVerification', 'block']);
+    assert.deepEqual(userActions('active', true), ['block']);
+    assert.deepEqual(userActions('blocked', true), ['unblock']);
+  });
+
+  it('moves focus to the row taking the revoked one\'s place, the new last row, or the tab when none is left', () => {
+    assert.equal(focusAfterRevoke(0, 3), 0);
+    assert.equal(focusAfterRevoke(1, 3), 1);
+    assert.equal(focusAfterRevoke(2, 3), 1);
+    assert.equal(focusAfterRevoke(0, 1), null);
   });
 });

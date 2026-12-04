@@ -145,7 +145,8 @@ public class AdminApiRuleTests
         "authorization",
         new[]
         {
-            "gk_admin SELECT application_id,id,status,tenant_id",
+            // Story 5.4: and the Session a family belongs to, which the revocation path's Session and User scopes name.
+            "gk_admin SELECT application_id,id,status,tenant_id,user_session_id",
             "gk_admin UPDATE concurrency_token,status",
             "gk_hosted UPDATE concurrency_token,status",
             "gk_worker SELECT application_id,id,tenant_id,user_session_id",

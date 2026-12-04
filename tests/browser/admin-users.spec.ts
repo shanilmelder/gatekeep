@@ -39,7 +39,7 @@ interface User {
   id: string;
   email: string | null;
   connection: 'database' | null;
-  status: 'unverified' | 'active';
+  status: 'unverified' | 'active' | 'blocked';
   createdAt: string;
 }
 
@@ -188,7 +188,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
           if (value !== 'database') return problem(route, 400, 'invalid_request');
           list = list.filter((u) => u.connection === 'database');
         } else if (field === 'status') {
-          if (value !== 'active' && value !== 'unverified') return problem(route, 400, 'invalid_request');
+          if (value !== 'active' && value !== 'unverified' && value !== 'blocked') return problem(route, 400, 'invalid_request');
           list = list.filter((u) => u.status === value);
         } else if (field !== null) return problem(route, 400, 'invalid_request');
         const cursor = query.get('cursor');
@@ -407,6 +407,23 @@ test.describe('Users', () => {
     await expect(rows(page).last()).toContainText('user1@example.test');
   });
 
+  test('a blocked User shows a Blocked badge, and a Status search for blocked finds only it', async ({ page }) => {
+    const list = users(12).map((u, i) => (i === 1 ? { ...u, status: 'blocked' as const } : u));
+    const api = await answerApi(page, { users: list });
+    await openUsers(page);
+
+    const badge = rows(page).nth(1).locator('[data-badge="status"]');
+    await expect(badge).toHaveText('Blocked');
+    await expect(badge).toHaveAttribute('data-status', 'blocked');
+
+    await openUsers(page, `${USERS}?field=status&value=blocked`);
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).first()).toContainText('user11@example.test');
+    await expect(page.getByTestId('users-invalid')).toHaveCount(0);
+    expect(api.reads.at(-1)!.toString()).toBe('field=status&value=blocked');
+    expect(await axe(page)).toEqual([]);
+  });
+
   test('Load more keeps the search, and a failed one keeps the rows and offers Retry', async ({ page }) => {
     const many = users(60).map((u) => ({ ...u, status: 'active' as const }));
     const api = await answerApi(page, { users: many });
@@ -427,7 +444,7 @@ test.describe('Users', () => {
 
   test('a refused search shows its reference with no Retry, and a failed read offers Retry', async ({ page }) => {
     const api = await answerApi(page);
-    await openUsers(page, `${USERS}?field=status&value=blocked`);
+    await openUsers(page, `${USERS}?field=status&value=suspended`);
 
     const invalid = page.getByTestId('users-invalid');
     await expect(invalid).toContainText("That search isn't valid.");

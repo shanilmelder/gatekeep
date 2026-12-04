@@ -15,8 +15,9 @@ using Gatekeep.Modules.Sessions.Contracts;
 namespace Gatekeep.Modules.Management.Core;
 
 /// <summary>
-/// The Users page's list and search (Story 5.1), the User detail (Story 5.2), and Create user and Send verification (Story
-/// 5.3), over Identity's contract and, for a User's Sessions, Sessions', with the database Connection read through
+/// The Users page's list and search (Story 5.1), the User detail (Story 5.2), Create user and Send verification (Story
+/// 5.3), and Block, Unblock and the Session revokes (Story 5.4, through the one revocation path), over Identity's contract
+/// and, for a User's Sessions, Sessions', with the database Connection read through
 /// Directory's and the verification email queued through Operations': Host.Admin never reaches any of them itself. The
 /// capability is decided again here (AD-5).
 /// </summary>
@@ -25,6 +26,8 @@ internal sealed partial class UserManagement(IAuditAppender appender) : IUserMan
     private readonly IDirectory _directory = DirectoryContract.CreateDirectory(appender, TimeProvider.System);
 
     private readonly IIdentity _identity = IdentityContract.CreateIdentity(appender, TimeProvider.System);
+
+    private readonly ISessions _sessions = SessionsContract.CreateSessions(appender, TimeProvider.System);
 
     private readonly TimeProvider _time = TimeProvider.System;
 
@@ -58,7 +61,8 @@ internal sealed partial class UserManagement(IAuditAppender appender) : IUserMan
             search.Email,
             search.UserId,
             search.DatabaseConnection ? database : null,
-            search.Verified);
+            search.Verified,
+            search.Blocked);
         var page = await IdentityContract.ListUsersAsync(tenantContext, filter, database, after, limit, cancellationToken);
         return new UserPageResult(
             UserListStatus.Done,
@@ -97,7 +101,7 @@ internal sealed partial class UserManagement(IAuditAppender appender) : IUserMan
                 user.Verified,
                 sessions.LastLoginAt,
                 [.. sessions.Sessions.Select(s => new ManagedUserSession(
-                    s.StartedAt, s.AuthenticatedAt, s.Methods, ConnectionOf(s.ConnectionId, database), s.ExpiresAt))],
+                    s.Id, s.StartedAt, s.AuthenticatedAt, s.Methods, ConnectionOf(s.ConnectionId, database), s.ExpiresAt))],
                 sessions.MoreSessions));
     }
 
@@ -194,11 +198,134 @@ internal sealed partial class UserManagement(IAuditAppender appender) : IUserMan
         return UserVerificationStatus.Sent;
     }
 
+    public async Task<UserBlockActionStatus> BlockAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUsersManage, principal, grant, tenantId))
+        {
+            return UserBlockActionStatus.Forbidden;
+        }
+
+        var actor = ActorOf(principal);
+        switch (await _identity.BlockUserAsync(tenantContext, actor, userId, cancellationToken))
+        {
+            case UserBlockStatus.NotFound:
+                return UserBlockActionStatus.NotFound;
+            case UserBlockStatus.Unchanged:
+                return UserBlockActionStatus.AlreadyBlocked;
+        }
+
+        // FR-48: the one revocation path (AD-13), in the same command. It writes sessions.access.revoked by the same actor.
+        await _sessions.RevokeAccessAsync(
+            tenantContext, new RevocationScope.User(userId), exceptSessionId: null, RevocationReason.UserBlocked, actor, cancellationToken);
+        return UserBlockActionStatus.Done;
+    }
+
+    public async Task<UserBlockActionStatus> UnblockAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUsersManage, principal, grant, tenantId))
+        {
+            return UserBlockActionStatus.Forbidden;
+        }
+
+        return await _identity.UnblockUserAsync(tenantContext, ActorOf(principal), userId, cancellationToken) switch
+        {
+            UserBlockStatus.NotFound => UserBlockActionStatus.NotFound,
+            UserBlockStatus.Unchanged => UserBlockActionStatus.NotBlocked,
+            _ => UserBlockActionStatus.Done,
+        };
+    }
+
+    public async Task<UserSessionRevokeStatus> RevokeSessionAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        Guid sessionId,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUsersManage, principal, grant, tenantId))
+        {
+            return UserSessionRevokeStatus.Forbidden;
+        }
+
+        // Only a Session of this User, in this Tenant, that hasn't ended: any other ID is the same 404.
+        if (sessionId == Guid.Empty
+            || !await SessionsContract.IsOpenSessionOfUserAsync(tenantContext, sessionId, userId, cancellationToken))
+        {
+            return UserSessionRevokeStatus.NotFound;
+        }
+
+        await _sessions.RevokeAccessAsync(
+            tenantContext,
+            new RevocationScope.Session(sessionId),
+            exceptSessionId: null,
+            RevocationReason.AdminRevoke,
+            ActorOf(principal),
+            cancellationToken);
+        return UserSessionRevokeStatus.Done;
+    }
+
+    public async Task<UserSessionRevokeStatus> RevokeSessionsAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUsersManage, principal, grant, tenantId))
+        {
+            return UserSessionRevokeStatus.Forbidden;
+        }
+
+        if (userId == Guid.Empty || await IdentityContract.GetUserAsync(tenantContext, userId, null, cancellationToken) is null)
+        {
+            return UserSessionRevokeStatus.NotFound;
+        }
+
+        // Even with no live Session: the families of ended ones are revoked too, and the Log records the Admin's revoke.
+        await _sessions.RevokeAccessAsync(
+            tenantContext,
+            new RevocationScope.User(userId),
+            exceptSessionId: null,
+            RevocationReason.AdminRevoke,
+            ActorOf(principal),
+            cancellationToken);
+        return UserSessionRevokeStatus.Done;
+    }
+
     private static ManagedUser Managed(UserDirectoryEntry user, Guid? database) => new(
         user.Id,
         user.Email,
         ConnectionOf(user.ConnectionId, database),
-        user.Verified ? ManagementContract.UserStatusActive : ManagementContract.UserStatusUnverified,
+        user.Blocked ? ManagementContract.UserStatusBlocked
+            : user.Verified ? ManagementContract.UserStatusActive
+            : ManagementContract.UserStatusUnverified,
         user.CreatedAt);
 
     // v1's one Connection: database when it is the Tenant's database Connection, else none shown.

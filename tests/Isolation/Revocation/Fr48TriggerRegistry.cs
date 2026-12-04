@@ -74,9 +74,9 @@ public static class Fr48TriggerRegistry
         ["Recovery Codes regenerated"] = Fr48Trigger.Pending("16-6"),
         ["Recovery Code used"] = Fr48Trigger.Pending("6-8"),
         ["email change"] = Fr48Trigger.Pending("16-8"),
-        ["User blocked"] = Fr48Trigger.Pending("5-4"),
+        ["User blocked"] = Fr48Trigger.Covered("UserBlockApiTests.Blocking_ends_every_Session_and_Token_Family_of_the_User_and_names_the_Admin"),
         ["User deleted"] = Fr48Trigger.Pending("5-5"),
         ["Factor reset"] = Fr48Trigger.Pending("6-10"),
-        ["Admin revoke"] = Fr48Trigger.Pending("5-4"),
+        ["Admin revoke"] = Fr48Trigger.Covered("UserBlockApiTests.Revoking_one_Session_ends_it_and_its_Token_Family_and_spares_the_others"),
     };
 }

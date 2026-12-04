@@ -99,7 +99,7 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
     // Story 4.9: no lock, so a sign-in never waits on a sign-up for the same address. Only an active credential signs in.
     private const string SelectSignInAccount =
         """
-        SELECT u.id, c.id, c.password_hash, c.connection_id, u.email_verified_at
+        SELECT u.id, c.id, c.password_hash, c.connection_id, u.email_verified_at, u.blocked_at IS NOT NULL
         FROM "user" u
         LEFT JOIN password_credential c ON c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active'
         WHERE u.tenant_id = @tenant_id AND lower(u.email) = lower(@email)
@@ -259,6 +259,30 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
 
     private const string DeletePendingCredentials =
         "DELETE FROM password_credential WHERE tenant_id = @tenant_id AND user_id = @user_id AND status = 'pending'";
+
+    // Story 5.4: only while unset, so a second Block changes nothing. Only the columns gk_admin may read and set are named.
+    private const string BlockUser =
+        """
+        UPDATE "user" SET blocked_at = @now
+        WHERE tenant_id = @tenant_id AND id = @id AND blocked_at IS NULL
+        """;
+
+    private const string UnblockUser =
+        """
+        UPDATE "user" SET blocked_at = NULL
+        WHERE tenant_id = @tenant_id AND id = @id AND blocked_at IS NOT NULL
+        """;
+
+    // Story 5.4: whether a User is blocked; no row for an unknown one.
+    private const string SelectBlocked =
+        """SELECT blocked_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id""";
+
+    // Story 5.4: the same, holding the row FOR SHARE until the transaction ends, right before a Session starts. A Block's
+    // UPDATE (FOR NO KEY UPDATE) conflicts with it, so the two serialise: the Block's revocation sees the new Session, or
+    // this read waits for the Block and sees blocked_at set. FOR SHARE needs gk_hosted's UPDATE on some column of "user",
+    // which it holds (email_verified_at and the terms columns).
+    private const string HoldBlocked =
+        """SELECT blocked_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id FOR SHARE""";
 
     /// <summary>The longest PHC string a credential holds, as the table checks.</summary>
     private const int MaxHashLength = 512;
@@ -517,7 +541,8 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
             reader.IsDBNull(1) ? null : reader.GetGuid(1),
             reader.IsDBNull(2) ? null : reader.GetString(2),
             reader.IsDBNull(3) ? null : reader.GetGuid(3),
-            reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4));
+            reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4),
+            reader.GetBoolean(5));
     }
 
     public async Task<bool> UpdatePasswordHashAsync(
@@ -865,6 +890,66 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
             detail: null,
             cancellationToken);
         return true;
+    }
+
+    public Task<UserBlockStatus> BlockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken) =>
+        SetBlockedAsync(context, actor, userId, block: true, cancellationToken);
+
+    public Task<UserBlockStatus> UnblockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken) =>
+        SetBlockedAsync(context, actor, userId, block: false, cancellationToken);
+
+    public async Task<bool> HoldUnblockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = HoldBlocked;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is false;
+    }
+
+    internal static async Task<bool> IsBlockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return await ReadBlockedAsync(context, TenantOf(context), userId, cancellationToken) ?? false;
+    }
+
+    private async Task<UserBlockStatus> SetBlockedAsync(
+        CommandContext context, Actor actor, Guid userId, bool block, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(actor);
+        var tenantId = TenantOf(context);
+
+        var changed = block
+            ? await ExecuteAsync(context, BlockUser, cancellationToken, ("tenant_id", tenantId), ("id", userId), ("now", _time.GetUtcNow()))
+            : await ExecuteAsync(context, UnblockUser, cancellationToken, ("tenant_id", tenantId), ("id", userId));
+        if (changed != 1)
+        {
+            // Nothing was written: an unknown User, or one already in the state asked for.
+            return await ReadBlockedAsync(context, tenantId, userId, cancellationToken) is null
+                ? UserBlockStatus.NotFound
+                : UserBlockStatus.Unchanged;
+        }
+
+        await _audit.AppendAsync(
+            context,
+            new AuditEvent(
+                (block ? IdentityEvents.UserBlocked : IdentityEvents.UserUnblocked).Code, actor, AuditTargetKind.User, userId),
+            detail: null,
+            cancellationToken);
+        return UserBlockStatus.Done;
+    }
+
+    private static async Task<bool?> ReadBlockedAsync(
+        CommandContext context, Guid tenantId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectBlocked;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is bool blocked ? blocked : null;
     }
 
     private static async Task<(Guid Id, bool Verified, bool HasActive)?> FindUserAsync(

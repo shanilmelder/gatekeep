@@ -251,8 +251,15 @@ internal sealed class SignUpService(
             return new SignUpResult(SignUpStatus.Registered, [], stepVersion, expiresAt);
         }
 
-        var (session, authenticatedVersion, authenticatedUntil) = await AuthenticateAsync(
-            context, tenantId, transaction.Id, registered.UserId, registered.CredentialId, connection.Id, presentedSession, cancellationToken);
+        // Story 5.4: an unverified User an Admin blocked, signing up again on a Dev Tenant with verification off, gets no
+        // Session: the transaction stays at Registered, and its Continue answers Blocked account.
+        if (await AuthenticateAsync(
+                context, tenantId, transaction.Id, registered.UserId, registered.CredentialId, connection.Id, presentedSession, cancellationToken)
+            is not ({ } session, var authenticatedVersion, var authenticatedUntil))
+        {
+            return new SignUpResult(SignUpStatus.Registered, [], stepVersion, expiresAt);
+        }
+
         return new SignUpResult(SignUpStatus.Authenticated, [], authenticatedVersion, authenticatedUntil, session);
     }
 
@@ -299,12 +306,17 @@ internal sealed class SignUpService(
                 || (await _tenants.GetSignupSettingsAsync(context, tenantId, cancellationToken))?.EmailVerificationOff == true)
             && await _directory.FindDatabaseConnectionForApplicationAsync(context, transaction.ApplicationId, cancellationToken) is { Enabled: true } connection)
         {
-            var (session, stepVersion, expiresAt) = await AuthenticateAsync(
-                context, tenantId, transaction.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken);
-            return new ContinuedSignUp(stepVersion, expiresAt, session);
+            if (await AuthenticateAsync(
+                    context, tenantId, transaction.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken)
+                is not ({ } session, var stepVersion, var expiresAt))
+            {
+                return new ContinuedSignUp(transaction.StepVersion, transaction.ExpiresAt, null, Blocked: true);
+            }
+
+            return new ContinuedSignUp(stepVersion, expiresAt, session, Blocked: false);
         }
 
-        return new ContinuedSignUp(transaction.StepVersion, transaction.ExpiresAt, null);
+        return new ContinuedSignUp(transaction.StepVersion, transaction.ExpiresAt, null, Blocked: false);
     }
 
     public async Task<LinkVerification> VerifyLinkAsync(
@@ -321,7 +333,7 @@ internal sealed class SignUpService(
         var verification = await _identity.VerifyEmailAsync(context, token, cancellationToken);
         if (verification.Status == EmailVerificationStatus.Unusable)
         {
-            return new LinkVerification(false, null);
+            return new LinkVerification(false, null, Blocked: false);
         }
 
         // The same browser: the live transaction whose sign-up made the very credential this link activated. The email is
@@ -335,12 +347,17 @@ internal sealed class SignUpService(
             && live.SignupCredentialId == credentialId
             && await _directory.FindDatabaseConnectionForApplicationAsync(context, live.ApplicationId, cancellationToken) is { Enabled: true } connection)
         {
-            var (session, stepVersion, _) = await AuthenticateAsync(
-                context, tenantId, live.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken);
-            return new LinkVerification(true, session, stepVersion);
+            if (await AuthenticateAsync(
+                    context, tenantId, live.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken)
+                is not ({ } session, var stepVersion, _))
+            {
+                return new LinkVerification(true, null, Blocked: true);
+            }
+
+            return new LinkVerification(true, session, Blocked: false, stepVersion);
         }
 
-        return new LinkVerification(true, null);
+        return new LinkVerification(true, null, Blocked: false);
     }
 
     public async Task SendNewLinkAsync(CommandContext context, Secret<string> token, CancellationToken cancellationToken)
@@ -377,9 +394,10 @@ internal sealed class SignUpService(
 
     /// <summary>
     /// A Session for the User, through Sessions with <c>amr: ["pwd"]</c> and the database Connection, and the transaction's
-    /// <see cref="SignInSteps.Authenticated"/>, in one command.
+    /// <see cref="SignInSteps.Authenticated"/>, in one command. Story 5.4: null, starting nothing, for a User an Admin
+    /// blocked; the User's row is held until the caller's transaction ends, so a Block running meanwhile ends the Session.
     /// </summary>
-    private async Task<(StartedSession Session, int StepVersion, DateTimeOffset ExpiresAt)> AuthenticateAsync(
+    private async Task<(StartedSession Session, int StepVersion, DateTimeOffset ExpiresAt)?> AuthenticateAsync(
         CommandContext context,
         Guid tenantId,
         Guid transactionId,
@@ -389,6 +407,11 @@ internal sealed class SignUpService(
         Secret<string>? presentedSession,
         CancellationToken cancellationToken)
     {
+        if (!await _identity.HoldUnblockedAsync(context, userId, cancellationToken))
+        {
+            return null;
+        }
+
         var session = await _sessions.StartOrRotateAsync(
             context, new NewSession(userId, PasswordAmr, _time.GetUtcNow(), connectionId), presentedSession, cancellationToken);
         var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;

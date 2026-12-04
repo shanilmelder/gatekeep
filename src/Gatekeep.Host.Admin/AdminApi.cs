@@ -76,6 +76,9 @@ internal static class AdminApi
 
     private const string TenantTag = "Tenants";
 
+    /// <summary>The <c>{userId}</c> segment's description (Stories 5.2 to 5.4).</summary>
+    private const string UserIdDescription = "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters.";
+
     /// <summary>How long a claim's body may take to arrive. It is read before a slot is taken.</summary>
     private static readonly TimeSpan ClaimBodyDeadline = TimeSpan.FromSeconds(10);
 
@@ -1095,6 +1098,112 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
             .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
             // user_already_verified, user_has_password and the request checks' tenant_mismatch.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPost(
+                "/api/v1/tenants/{tenantId}/users/{userId}/block",
+                static (HttpContext context, AdminApiServices services) => UsersApi.BlockAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription))
+            .WithName("BlockUser")
+            .WithTags(TenantTag)
+            .WithSummary("Block one of the path Tenant's Users: it can't sign in, and every Session and refresh token of it ends.")
+            .WithDescription(
+                "Tenant Editors and Owners. It takes no body. In one transaction the User is marked blocked, " +
+                "identity.user.blocked is written by the caller, and every Session of the User ends and every Token Family " +
+                "anchored to its Sessions is revoked with its tokens, with the reason user_blocked and sessions.access.revoked " +
+                "by the caller. Access tokens already issued stay valid until they expire. A blocked User who signs in with the " +
+                "correct password sees Blocked account; a wrong one is the same failure as for any User. There is no " +
+                "self-service unlock: only Unblock ends it. 204 with no body. A userId that isn't a usr_ ID, names no User of " +
+                "this Tenant or names another Tenant's is the same 404 not_found. A User blocked already is 409 " +
+                "user_already_blocked, and nothing is written. A malformed, unknown or role-less Tenant, and a Viewer, is 403 " +
+                "access_denied, audited as every Tenant capability refusal is.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // user_already_blocked and the request checks' tenant_mismatch.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPost(
+                "/api/v1/tenants/{tenantId}/users/{userId}/unblock",
+                static (HttpContext context, AdminApiServices services) => UsersApi.UnblockAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription))
+            .WithName("UnblockUser")
+            .WithTags(TenantTag)
+            .WithSummary("Unblock one of the path Tenant's blocked Users, so it can sign in again.")
+            .WithDescription(
+                "Tenant Editors and Owners. It takes no body. In one transaction the User's block is cleared and " +
+                "identity.user.unblocked is written by the caller; nothing is revoked or restored, so the User signs in again. " +
+                "204 with no body. A userId that isn't a usr_ ID, names no User of this Tenant or names another Tenant's is the " +
+                "same 404 not_found. A User that isn't blocked is 409 user_not_blocked, and nothing is written. A malformed, " +
+                "unknown or role-less Tenant, and a Viewer, is 403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // user_not_blocked and the request checks' tenant_mismatch.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapDelete(
+                "/api/v1/tenants/{tenantId}/users/{userId}/sessions/{sessionId}",
+                static (HttpContext context, AdminApiServices services) => UsersApi.RevokeSessionAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription),
+                new PathParameter(
+                    UsersApi.SessionRouteValue,
+                    "The Session's public ID, as the User detail lists it: ses_ and 26 base32 characters, the sid its ID tokens carry."))
+            .WithName("RevokeUserSession")
+            .WithTags(TenantTag)
+            .WithSummary("Sign one of a User's Sessions out: the Session ends and its refresh tokens stop working.")
+            .WithDescription(
+                "Tenant Editors and Owners. It takes no body. In one transaction the Session ends and every Token Family " +
+                "anchored to it is revoked with its tokens, with the reason admin_revoke and sessions.access.revoked by the " +
+                "caller. The User's other Sessions are untouched, and access tokens already issued stay valid until they " +
+                "expire. 204 with no body. A userId or sessionId that is malformed, a User that isn't this Tenant's, and a " +
+                "Session that isn't that User's, has ended or is another Tenant's, are the same 404 not_found. A malformed, " +
+                "unknown or role-less Tenant, and a Viewer, is 403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // The request checks' tenant_mismatch, which every state-changing Tenant route declares.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapDelete(
+                "/api/v1/tenants/{tenantId}/users/{userId}/sessions",
+                static (HttpContext context, AdminApiServices services) => UsersApi.RevokeSessionsAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription))
+            .WithName("RevokeUserSessions")
+            .WithTags(TenantTag)
+            .WithSummary("Sign a User out everywhere: every Session ends and every refresh token stops working.")
+            .WithDescription(
+                "Tenant Editors and Owners. It takes no body. In one transaction every Session of the User ends and every Token " +
+                "Family anchored to its Sessions is revoked with its tokens, with the reason admin_revoke and " +
+                "sessions.access.revoked by the caller, even when the User has no live Session. Access tokens already issued " +
+                "stay valid until they expire. The User isn't blocked: it can sign in again. 204 with no body. A userId that " +
+                "isn't a usr_ ID, names no User of this Tenant or names another Tenant's is the same 404 not_found. A " +
+                "malformed, unknown or role-less Tenant, and a Viewer, is 403 access_denied, audited as every Tenant " +
+                "capability refusal is.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // The request checks' tenant_mismatch, which every state-changing Tenant route declares.
             .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 

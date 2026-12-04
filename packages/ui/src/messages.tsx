@@ -217,6 +217,9 @@ export interface Messages {
   /** The neutral link confirmation (Story 4.7): heading and body, the same whatever was sent. */
   linkSentTitle: string;
   linkSentBody: string;
+  /** Blocked account (Story 5.4): heading and body (placeholder {tenant}), with no action. */
+  blockedTitle: string;
+  blockedBody: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1128,6 +1131,32 @@ export interface Messages {
   userAlreadyVerified: string;
   userHasPassword: string;
   userSendVerificationFailed: string;
+  /** Story 5.4: the Actions menu's Block and Unblock, and revoking one or all of a User's Sessions. */
+  userActions: string;
+  userBlock: string;
+  userUnblock: string;
+  userBlockTitle: string;
+  userBlockBody: string;
+  userBlockConfirm: string;
+  userBlocked: string;
+  userUnblocked: string;
+  userAlreadyBlocked: string;
+  userNotBlocked: string;
+  userBlockFailed: string;
+  userUnblockFailed: string;
+  userSessionActions: string;
+  userSessionRevoke: string;
+  userSessionRevokeTitle: string;
+  userSessionRevokeBody: string;
+  userSessionRevokeConfirm: string;
+  userSessionRevoked: string;
+  userSessionRevokeFailed: string;
+  userSessionsRevokeAll: string;
+  userSessionsRevokeAllTitle: string;
+  userSessionsRevokeAllBody: string;
+  userSessionsRevokeAllConfirm: string;
+  userSessionsRevokedAll: string;
+  userSessionsRevokeAllFailed: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -1253,6 +1282,8 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   linkExpiredSendNew: 'Send a new link',
   linkSentTitle: 'Check your email',
   linkSentBody: "If an account exists for that email, we've sent a link.",
+  blockedTitle: 'Your account is blocked',
+  blockedBody: 'An administrator has suspended access. Contact your {tenant} admin or support for help.',
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',
@@ -1859,7 +1890,7 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   usersEmailHelper: 'The whole address, in any case.',
   usersUserHelper: 'A usr_ ID.',
   usersConnectionHelper: 'Enter database for the Username-Password connection.',
-  usersStatusHelper: 'Enter active or unverified.',
+  usersStatusHelper: 'Enter active, unverified or blocked.',
   usersValueRequired: 'Enter a value to search for.',
   usersSearch: 'Search',
   usersInvalid: "That search isn't valid. Check the value and try again.",
@@ -1913,11 +1944,36 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   createUserEmailTaken: 'A user with this email already exists in this tenant.',
   createUserFailed: "Couldn't create the user.",
   createUserCreated: 'User created',
-  userSendVerification: 'Send verification',
+  userSendVerification: 'Send verification email',
   userVerificationSent: 'Verification email sent',
   userAlreadyVerified: 'This user is already verified.',
   userHasPassword: 'This user already has a password.',
   userSendVerificationFailed: "Couldn't send the verification email.",
+  userActions: 'Actions',
+  userBlock: 'Block user',
+  userUnblock: 'Unblock user',
+  userBlockTitle: 'Block {email}?',
+  userBlockBody: 'The user will be signed out of all sessions and unable to log in until unblocked.',
+  userBlockConfirm: 'Block',
+  userBlocked: 'User blocked',
+  userUnblocked: 'User unblocked',
+  userAlreadyBlocked: 'This user is already blocked.',
+  userNotBlocked: "This user isn't blocked.",
+  userBlockFailed: "Couldn't block the user.",
+  userUnblockFailed: "Couldn't unblock the user.",
+  userSessionActions: 'Actions',
+  userSessionRevoke: 'Revoke',
+  userSessionRevokeTitle: 'Revoke this session?',
+  userSessionRevokeBody: 'The user is signed out of this session and its refresh tokens stop working.',
+  userSessionRevokeConfirm: 'Revoke',
+  userSessionRevoked: 'Session revoked',
+  userSessionRevokeFailed: "Couldn't revoke the session.",
+  userSessionsRevokeAll: 'Revoke all sessions',
+  userSessionsRevokeAllTitle: 'Revoke all sessions?',
+  userSessionsRevokeAllBody: 'The user is signed out everywhere and every refresh token stops working.',
+  userSessionsRevokeAllConfirm: 'Revoke all',
+  userSessionsRevokedAll: 'All sessions revoked',
+  userSessionsRevokeAllFailed: "Couldn't revoke the sessions.",
 });
 
 /**

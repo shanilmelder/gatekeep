@@ -65,6 +65,14 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         { TableRegistry.Worker, "UPDATE password_credential SET status = 'active'" },
         { TableRegistry.Worker, "UPDATE one_time_token SET used_at = now()" },
         { TableRegistry.Worker, "UPDATE \"user\" SET email_verified_at = now()" },
+        // Story 5.4: only gk_admin sets when a User was blocked; a Hosted request or a job can't block or unblock one. And
+        // gk_admin sets nothing else of a User.
+        { TableRegistry.Hosted, "UPDATE \"user\" SET blocked_at = now()" },
+        { TableRegistry.Hosted, "UPDATE \"user\" SET blocked_at = NULL" },
+        { TableRegistry.Worker, "UPDATE \"user\" SET blocked_at = now()" },
+        { TableRegistry.Admin, "UPDATE \"user\" SET email = 'x@example.com'" },
+        { TableRegistry.Admin, "UPDATE \"user\" SET created_by_admin_at = now()" },
+        { TableRegistry.Admin, "UPDATE \"user\" SET blocked_at = now(), email_verified_at = now()" },
     };
 
     [Theory]
@@ -212,6 +220,28 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{UserA}'"));
         Assert.Equal(4L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE tenant_id = '{TenantA}'"));
         Assert.Equal(0, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
+    }
+
+    /// <summary>
+    /// Story 5.4: a blocked User a sign-up made, unverified and holding nothing, is never purged, so its address can't sign
+    /// up again as a new User that isn't blocked. The same User unblocked is purged as any abandoned sign-up.
+    /// </summary>
+    [Fact]
+    public async Task The_purge_never_removes_a_blocked_User()
+    {
+        var database = await DatabaseAsync();
+        var superuser = postgres.SuperuserConnection(database);
+        var blocked = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            superuser,
+            $"INSERT INTO \"user\" (tenant_id, id, email, blocked_at) VALUES ('{TenantA}', '{blocked}', 'blocked@example.com', now())");
+
+        Assert.Equal(0, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
+        Assert.Equal(1L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{blocked}'"));
+
+        await PostgresFixture.ExecuteAsync(superuser, $"UPDATE \"user\" SET blocked_at = NULL WHERE id = '{blocked}'");
+        Assert.Equal(1, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
+        Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{blocked}'"));
     }
 
     /// <summary>Identity's expired-state purge (Story 4.7), by reflection: this project reaches Identity only through other modules.</summary>

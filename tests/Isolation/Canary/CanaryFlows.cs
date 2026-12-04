@@ -282,6 +282,11 @@ internal static class CanaryFlows
                 new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}"),
                 // Story 5.3: Send verification. Create user shares the list's route.
                 new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/verification"),
+                // Story 5.4: Block, Unblock and the Session revokes.
+                new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/block"),
+                new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/unblock"),
+                new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/sessions/{sessionId}"),
+                new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/sessions"),
             ],
             TenantUsersAsync),
         new(
@@ -1592,8 +1597,11 @@ internal static class CanaryFlows
     /// are scanned: no response holds the password, its stored hash, the link or the User's internal UUID. Failing,
     /// malformed searches and another Tenant's path (the audited 403) are sent first. Story 5.2: the link, opened in the
     /// browser that signed up, verifies the User and signs it in, so it has a live Session; the Viewer then opens the
-    /// User's detail, which must hold none of the above, nor the Session cookie, its <c>ses_</c> ID, its row UUID or its
-    /// identifier hash in hex or base64. Failing, a malformed and an unknown User ID (404) and another Tenant's path (403).
+    /// User's detail, which must hold none of the above, nor the Session cookie, its row UUID or its identifier hash in hex
+    /// or base64; since Story 5.4 it holds the Session's public <c>ses_</c> ID. Failing, a malformed and an unknown User ID
+    /// (404) and another Tenant's path (403). Story 5.4: an Editor revokes that Session by its <c>ses_</c> ID, revokes all,
+    /// blocks and unblocks the User; failing, an unknown Session (404), a second block (409) and an unblock of a User not
+    /// blocked (409). No response or log holds the identifier hash or the cookie.
     /// </summary>
     private static async Task TenantUsersAsync(CanaryFlowContext context, FlowRun run, bool failing)
     {
@@ -1636,7 +1644,7 @@ internal static class CanaryFlows
 
         if (failing)
         {
-            foreach (var query in new[] { "?field=name&value=x", "?value=x", "?field=status&value=blocked", "?field=user&value=abc", "?field=connection&value=google", "?cursor=abc" })
+            foreach (var query in new[] { "?field=name&value=x", "?value=x", "?field=status&value=suspended", "?field=user&value=abc", "?field=connection&value=google", "?cursor=abc" })
             {
                 using var malformed = await host.SendAsync(HttpMethod.Get, path + query, cookie);
                 run.Capture($"malformed users response {query}", await ResponseTextAsync(malformed));
@@ -1710,7 +1718,8 @@ internal static class CanaryFlows
             run.Capture("user detail response", text);
             Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
             Assert.Contains(publicId, text, StringComparison.Ordinal);
-            // The live Session is listed, by its times and method only.
+            // The live Session is listed, by its times, method and, since Story 5.4, its public ses_ ID for Revoke.
+            Assert.Contains(PublicId.Format(PublicIdType.Session, sessionId), text, StringComparison.Ordinal);
             Assert.Contains("\"methods\":[\"pwd\"]", text, StringComparison.Ordinal);
             foreach (var hidden in new[]
             {
@@ -1718,7 +1727,6 @@ internal static class CanaryFlows
                 userId.ToString("D"),
                 sessionId.ToString("D"),
                 sessionId.ToString("N"),
-                PublicId.Format(PublicIdType.Session, sessionId),
                 Convert.ToHexString(idHash),
                 Convert.ToBase64String(idHash),
                 Convert.ToBase64String(idHash).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
@@ -1818,11 +1826,80 @@ internal static class CanaryFlows
             Assert.Equal(HttpStatusCode.OK, createdDetail.StatusCode);
         }
 
+        // Story 5.4: the Editor revokes the signed-in User's Session by its ses_ ID, then all of them, then blocks and unblocks
+        // the User. Each is a 204 with no body.
+        var userPath = $"{path}/{publicId}";
+        var sessionPublicId = PublicId.Format(PublicIdType.Session, sessionId);
+        if (failing)
+        {
+            foreach (var id in new[] { "abc", PublicId.Format(PublicIdType.Session, Guid.CreateVersion7()), PublicId.Format(PublicIdType.User, userId) })
+            {
+                using var unknownSession = await host.SendAsync(HttpMethod.Delete, $"{userPath}/sessions/{id}", editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+                run.Capture($"unknown session revoke response {id}", await ResponseTextAsync(unknownSession));
+                Assert.Equal(HttpStatusCode.NotFound, unknownSession.StatusCode);
+            }
+
+            using var notBlocked = await host.SendAsync(HttpMethod.Post, $"{userPath}/unblock", editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("unblock of a User not blocked response", await ResponseTextAsync(notBlocked));
+            Assert.Equal(HttpStatusCode.Conflict, notBlocked.StatusCode);
+
+            // A Viewer can't revoke: the audited 403.
+            using var viewerRevoke = await host.SendAsync(HttpMethod.Delete, $"{userPath}/sessions/{sessionPublicId}", cookie, csrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("viewer session revoke response", await ResponseTextAsync(viewerRevoke));
+            Assert.Equal(HttpStatusCode.Forbidden, viewerRevoke.StatusCode);
+        }
+
+        foreach (var (method, route, name) in new[]
+        {
+            (HttpMethod.Delete, $"{userPath}/sessions/{sessionPublicId}", "session revoke"),
+            (HttpMethod.Delete, $"{userPath}/sessions", "revoke all sessions"),
+            (HttpMethod.Post, $"{userPath}/block", "block"),
+        })
+        {
+            using var done = await host.SendAsync(method, route, editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+            var text = await ResponseTextAsync(done);
+            run.Capture($"{name} response", text);
+            Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
+        }
+
+        if (failing)
+        {
+            using var again = await host.SendAsync(HttpMethod.Post, $"{userPath}/block", editor, editorCsrf, Admins.AdminHost.Origin, headers: page);
+            run.Capture("second block response", await ResponseTextAsync(again));
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        }
+
+        using (var blockedDetail = await host.SendAsync(HttpMethod.Get, userPath, cookie))
+        {
+            var text = await ResponseTextAsync(blockedDetail);
+            run.Capture("blocked user detail response", text);
+            Assert.Equal(HttpStatusCode.OK, blockedDetail.StatusCode);
+            Assert.Contains("\"status\":\"blocked\"", text, StringComparison.Ordinal);
+            Assert.Contains("\"sessions\":[]", text, StringComparison.Ordinal);
+        }
+
+        using (var blockedSearch = await host.SendAsync(HttpMethod.Get, path + "?field=status&value=blocked", cookie))
+        {
+            var text = await ResponseTextAsync(blockedSearch);
+            run.Capture("users response ?field=status&value=blocked", text);
+            Assert.Equal(HttpStatusCode.OK, blockedSearch.StatusCode);
+            Assert.Contains(publicId, text, StringComparison.Ordinal);
+        }
+
+        using (var unblocked = await host.SendAsync(HttpMethod.Post, $"{userPath}/unblock", editor, editorCsrf, Admins.AdminHost.Origin, headers: page))
+        {
+            run.Capture("unblock response", await ResponseTextAsync(unblocked));
+            Assert.Equal(HttpStatusCode.NoContent, unblocked.StatusCode);
+        }
+
         // The stored hashes, by design in their tables, are in nothing this flow answered or logged.
         foreach (var output in run.Outputs.Append(new CanarySource("Hosted log", captured.Text)))
         {
             foreach (var hidden in new[]
             {
+                Convert.ToHexString(idHash),
+                Convert.ToBase64String(idHash),
+                Convert.ToBase64String(idHash).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
                 setupHash,
                 Convert.ToHexString(setupLinkHash),
                 Convert.ToBase64String(setupLinkHash),

@@ -15,7 +15,7 @@ namespace Gatekeep.Tests.Isolation.Users;
 /// <summary>
 /// Story 5.2 (FR-30, AD-5) on the real Host.Admin and PostgreSQL: <c>GET /api/v1/tenants/{tenantId}/users/{userId}</c>.
 /// Every Tenant Role reads one of the path Tenant's Users with its last login and up to 50 live Sessions, newest first, in
-/// its own scope; the body holds exactly the named members at both levels and never a Session identifier or hash; a
+/// its own scope; the body holds exactly the named members at both levels, each Session's public ses_ ID (Story 5.4) but never its row ID or identifier hash; a
 /// malformed, unknown or other Tenant's ID is the same 404, and another Tenant's Admin is 403. One test or more per row of
 /// the story's I/O matrix; the canary row is <c>admin.tenant-users</c> in <c>CanaryFlows</c>.
 /// </summary>
@@ -24,7 +24,7 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
     private static readonly string[] Members =
         ["connection", "createdAt", "email", "emailVerified", "id", "lastLoginAt", "moreSessions", "sessions", "status"];
 
-    private static readonly string[] SessionMembers = ["authenticatedAt", "connection", "expiresAt", "methods", "startedAt"];
+    private static readonly string[] SessionMembers = ["authenticatedAt", "connection", "expiresAt", "id", "methods", "startedAt"];
 
     private const string Timestamp = @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$";
 
@@ -65,7 +65,9 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
         // The earlier of its idle and absolute expiry.
         Assert.Equal(Iso(session.IdleExpiresAt), only.GetProperty("expiresAt").GetString());
 
-        AssertNoSessionIdentifier(body, session);
+        // Story 5.4: its public ses_ ID, for Revoke, and never its row ID or its identifier's hash.
+        Assert.Equal(PublicId.Format(PublicIdType.Session, session.Id), only.GetProperty("id").GetString());
+        AssertNoSessionSecret(body, session);
         Assert.DoesNotContain(user.ToString("D"), body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(tenant.ToString("D"), body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(database.ToString("D"), body, StringComparison.OrdinalIgnoreCase);
@@ -138,7 +140,8 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
         Assert.Equal(Iso(now.AddMinutes(-2)), detail.GetProperty("lastLoginAt").GetString());
         foreach (var session in new[] { ended, idle, absolute })
         {
-            AssertNoSessionIdentifier(body, session);
+            AssertNoSessionSecret(body, session);
+            Assert.DoesNotContain(PublicId.Format(PublicIdType.Session, session.Id), body, StringComparison.Ordinal);
         }
 
         Assert.DoesNotContain("logout", body, StringComparison.OrdinalIgnoreCase);
@@ -170,6 +173,33 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
         Assert.True(detail.GetProperty("moreSessions").GetBoolean());
         Assert.Equal(Iso(start.AddMinutes(50)), detail.GetProperty("lastLoginAt").GetString());
         Assert.All(detail.GetProperty("sessions").EnumerateArray(), s => Assert.Equal(JsonValueKind.Null, s.GetProperty("connection").ValueKind));
+    }
+
+    /// <summary>
+    /// Story 5.4: two live Sessions started at the same instant are listed by their row ID, highest first, so the order is
+    /// stable from one read to the next and a revoked row's neighbour is always the same one.
+    /// </summary>
+    [Fact]
+    public async Task Live_Sessions_started_at_the_same_instant_are_listed_by_ID_highest_first()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host);
+        var user = await InsertUserAsync(host, tenant, "twins@b.test", verified: true, connection: null);
+        var started = DateTimeOffset.UtcNow.AddMinutes(-30);
+        var first = await InsertSessionAsync(host, tenant, user, started, TimeSpan.FromHours(4), TimeSpan.FromDays(1), createdAt: started);
+        var second = await InsertSessionAsync(host, tenant, user, started, TimeSpan.FromHours(4), TimeSpan.FromDays(1), createdAt: started);
+        Assert.Equal(first.CreatedAt, second.CreatedAt);
+        var (cookie, _, _) = await RoleSessionAsync(host, tenant, "viewer");
+
+        using var response = await host.SendAsync(HttpMethod.Get, UserPath(tenant, Public(user)), cookie);
+        var detail = Detail(response, await response.Content.ReadAsStringAsync(Cancellation));
+
+        // PostgreSQL orders a uuid by its bytes, as the ordinal order of its lower-case text.
+        var expected = new[] { first.Id, second.Id }
+            .OrderByDescending(id => id.ToString("D"), StringComparer.Ordinal)
+            .Select(id => PublicId.Format(PublicIdType.Session, id));
+        var listed = detail.GetProperty("sessions").EnumerateArray().Select(s => s.GetProperty("id").GetString()).ToList();
+        Assert.Equal(expected, listed);
     }
 
     [Fact]
@@ -272,14 +302,13 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
     }
 
     /// <summary>
-    /// gk_admin reads a Session's metadata but never its row ID, its identifier's hash or its end reason: the grant, not the
-    /// query, keeps them out.
+    /// gk_admin reads a Session's metadata and, since Story 5.4, its row ID for Revoke, but never its identifier's hash or its
+    /// end reason: the grant, not the query, keeps them out.
     /// </summary>
     [Theory]
-    [InlineData("id")]
     [InlineData("id_hash")]
     [InlineData("end_reason")]
-    public async Task Admin_cant_read_a_Sessions_ID_hash_or_end_reason(string column)
+    public async Task Admin_cant_read_a_Sessions_identifier_hash_or_end_reason(string column)
     {
         var database = await postgres.NewMigratedDatabaseAsync();
         var a = Guid.CreateVersion7();
@@ -345,12 +374,11 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
         return new InsertedSession(id, hash, created, idleAt <= absoluteAt ? idleAt : absoluteAt);
     }
 
-    private static void AssertNoSessionIdentifier(string body, InsertedSession session)
+    /// <summary>Story 5.4: a Session's public ses_ ID may show, but never its raw row ID or any encoding of its identifier's hash.</summary>
+    private static void AssertNoSessionSecret(string body, InsertedSession session)
     {
         Assert.DoesNotContain(session.Id.ToString("D"), body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(session.Id.ToString("N"), body, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(PublicId.Format(PublicIdType.Session, session.Id), body, StringComparison.Ordinal);
-        Assert.DoesNotContain("ses_", body, StringComparison.Ordinal);
         Assert.DoesNotContain(Convert.ToHexString(session.IdHash), body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(Convert.ToBase64String(session.IdHash), body, StringComparison.Ordinal);
         Assert.DoesNotContain(Convert.ToBase64String(session.IdHash).TrimEnd('=').Replace('+', '-').Replace('/', '_'), body, StringComparison.Ordinal);

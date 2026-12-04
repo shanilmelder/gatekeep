@@ -7,6 +7,8 @@
 //
 // Story 5.3 adds the Create user email's refusal reasons and when a User's page offers Send verification.
 //
+// Story 5.4 adds the Blocked status, the Actions menu's items and where focus goes after a Session is revoked.
+//
 // This module is plain TypeScript with type-only imports, so Node runs its tests directly (test/users.test.mjs).
 
 import type { UserResponse, UsersQuery } from '@gatekeep/api-client';
@@ -128,25 +130,32 @@ export function queryOf(search: UserSearch): UsersQuery {
   return { field, value: field === 'email' ? value : value.toLowerCase() };
 }
 
-/** A User's status as its badge tones it: Active on ok, Unverified on warn. A new status fails to compile until it has one. */
-export function statusTone(status: UserResponse['status']): 'active' | 'pending' {
+/**
+ * A User's status as its badge tones it: Active on ok, Unverified on warn, Blocked on bad (Story 5.4). A new status fails
+ * to compile until it has one.
+ */
+export function statusTone(status: UserResponse['status']): 'active' | 'pending' | 'blocked' {
   switch (status) {
     case 'active':
       return 'active';
     case 'unverified':
       return 'pending';
+    case 'blocked':
+      return 'blocked';
     default:
       return unknownStatus(status);
   }
 }
 
 /** The label key of a User's status. A new status fails to compile until it has one. */
-export function statusLabel(status: UserResponse['status']): 'usersStatusActive' | 'usersStatusUnverified' {
+export function statusLabel(status: UserResponse['status']): 'usersStatusActive' | 'usersStatusUnverified' | 'statusBlocked' {
   switch (status) {
     case 'active':
       return 'usersStatusActive';
     case 'unverified':
       return 'usersStatusUnverified';
+    case 'blocked':
+      return 'statusBlocked';
     default:
       return unknownStatus(status);
   }
@@ -166,6 +175,31 @@ export function createUserReason(reason: unknown): CreateUserReason {
  */
 export function canSendVerification(status: UserResponse['status'], canManage: boolean): boolean {
   return canManage && status === 'unverified';
+}
+
+/** One item of a User's Actions menu (Story 5.4), in the menu's order. */
+export type UserAction = 'sendVerification' | 'block' | 'unblock';
+
+/**
+ * The Actions menu's items for a User (Story 5.4): none without tenant.users.manage; otherwise Send verification email
+ * while unverified, then Block user, or Unblock user for a blocked User. The server decides each again.
+ */
+export function userActions(status: UserResponse['status'], canManage: boolean): UserAction[] {
+  if (!canManage) return [];
+  const actions: UserAction[] = [];
+  if (canSendVerification(status, canManage)) actions.push('sendVerification');
+  actions.push(status === 'blocked' ? 'unblock' : 'block');
+  return actions;
+}
+
+/**
+ * Where focus goes after a Session row at `index` of `count` is revoked and gone (Story 5.4): the row that takes its
+ * place, the new last row when it was the last, or null for the tab when none is left.
+ */
+export function focusAfterRevoke(index: number, count: number): number | null {
+  const left = count - 1;
+  if (left <= 0) return null;
+  return Math.min(index, left - 1);
 }
 
 function unknownStatus(status: never): never {

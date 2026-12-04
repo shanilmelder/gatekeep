@@ -472,6 +472,31 @@ describe('api-client', () => {
     }
   });
 
+  it("blocks, unblocks and revokes a User's Sessions, the IDs encoded, with the CSRF token and the page Tenant", async () => {
+    const { calls, fetch } = fakeFetch(204, '');
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    await client.blockUser('ten_a/b', 'usr_c?d');
+    await client.unblockUser('ten_a/b', 'usr_c?d');
+    await client.revokeUserSession('ten_a/b', 'usr_c?d', 'ses_e#f');
+    await client.revokeUserSessions('ten_a/b', 'usr_c?d');
+
+    assert.deepEqual(
+      calls.map((call) => [call.init.method, call.input]),
+      [
+        ['POST', '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd/block'],
+        ['POST', '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd/unblock'],
+        ['DELETE', '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd/sessions/ses_e%23f'],
+        ['DELETE', '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd/sessions'],
+      ],
+    );
+    for (const call of calls) {
+      assert.equal(call.init.body, undefined);
+      assert.equal(call.init.headers[CSRF_HEADER], 'csrf-1');
+      assert.equal(call.init.headers[TENANT_HEADER], 'ten_a');
+    }
+  });
+
   it("opens one Tenant Log event as a read, both IDs encoded", async () => {
     const event = { id: 'evt_a', occurredAt: '2026-11-14T09:30:00.000Z', type: 'a.b.c', outcome: 'success', summary: 'S', actor: { kind: 'system', id: null }, target: null, raw: null };
     const { calls, fetch } = fakeFetch(200, JSON.stringify(event));

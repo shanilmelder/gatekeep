@@ -362,6 +362,8 @@ internal static class AdminOpenApi
                 }
                 else if (type == typeof(UserSessionResponse))
                 {
+                    // Story 5.4: the Session's public ID, the sid its tokens carry; never its identifier or a hash.
+                    Bound(schema, "id", SessionIdPattern, maxLength: null);
                     Enumerate(schema, "connection", ManagementContract.UserConnections);
                 }
                 else if (type == typeof(ApiProblem))
@@ -663,6 +665,8 @@ internal static class AdminOpenApi
     private const string ClientSecretIdPattern = "^sec_[a-z2-7]{25}[aeimquy4]$";
 
     private const string UserIdPattern = "^usr_[a-z2-7]{25}[aeimquy4]$";
+
+    private const string SessionIdPattern = "^ses_[a-z2-7]{25}[aeimquy4]$";
 
     private const string ApiIdPattern = "^api_[a-z2-7]{25}[aeimquy4]$";
 

@@ -118,11 +118,18 @@ public sealed record SignUpResult(
     DateTimeOffset ExpiresAt,
     StartedSession? Session = null);
 
-/// <summary>"I've verified — continue" (Story 4.7): the transaction's step version and expiry, and the Session once the User's email is verified.</summary>
-public sealed record ContinuedSignUp(int StepVersion, DateTimeOffset ExpiresAt, StartedSession? Session);
+/// <summary>
+/// "I've verified — continue" (Story 4.7): the transaction's step version and expiry, and the Session once the User's email
+/// is verified. Story 5.4: <see cref="Blocked"/> when an Admin blocked the User meanwhile, with no Session.
+/// </summary>
+public sealed record ContinuedSignUp(int StepVersion, DateTimeOffset ExpiresAt, StartedSession? Session, bool Blocked);
 
-/// <summary>A verification link's use (Story 4.7): whether it verified, and the Session started when it was opened in the browser that signed up.</summary>
-public sealed record LinkVerification(bool Verified, StartedSession? Session, int? StepVersion = null);
+/// <summary>
+/// A verification link's use (Story 4.7): whether it verified, and the Session started when it was opened in the browser
+/// that signed up. Story 5.4: <see cref="Blocked"/> when that browser's User is blocked, so no Session started; the email
+/// is verified all the same.
+/// </summary>
+public sealed record LinkVerification(bool Verified, StartedSession? Session, bool Blocked, int? StepVersion = null);
 
 /// <summary>
 /// Sign-up and email verification through Hosted Login (Story 4.7, FR-17, FR-18), each call one command in the caller's
@@ -190,7 +197,8 @@ public interface ISignUp
     /// <summary>
     /// "I've verified — continue" for a registered transaction (Story 4.7): once the credential its sign-up made is active,
     /// its User's email verified by a link in this browser or another, a Session starts and
-    /// <see cref="SignInSteps.Authenticated"/> is recorded. Otherwise nothing changes, and the Session is null.
+    /// <see cref="SignInSteps.Authenticated"/> is recorded. Otherwise nothing changes, and the Session is null. Story 5.4:
+    /// a User an Admin blocked gets no Session, and <see cref="ContinuedSignUp.Blocked"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't registered. Nothing is kept.</exception>
     [StateChanging]
@@ -201,7 +209,8 @@ public interface ISignUp
     /// Opens a verification link (Story 4.7): Identity uses it once. When it verified, and <paramref name="transaction"/> is
     /// the live, registered transaction whose sign-up made the link's credential (the same browser), a Session starts and
     /// the transaction records <see cref="SignInSteps.Authenticated"/>. A malformed, foreign, unknown, expired or used link
-    /// changes nothing.
+    /// changes nothing. Story 5.4: for a User an Admin blocked, the link still verifies but no Session starts, and
+    /// <see cref="LinkVerification.Blocked"/> is set.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]

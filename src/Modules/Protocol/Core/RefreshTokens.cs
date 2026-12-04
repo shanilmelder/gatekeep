@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Gatekeep.Kernel.Limits;
+using Gatekeep.Modules.Identity.Contracts;
 using Gatekeep.Modules.Sessions.Contracts;
 using Microsoft.Extensions.Logging;
 using OpenIddict.Abstractions;
@@ -45,7 +46,8 @@ namespace Gatekeep.Modules.Protocol.Core;
 /// back. A refusal after that point must not leave the token usable, so <see cref="RefuseLateRefreshes"/>
 /// commits its burn through <c>FailureContext</c>. The only such refusal is a family found revoked after the
 /// redemption. With the share lock, <c>RevokeAccessAsync</c> can't revoke it there, so this stays a
-/// defensive refusal. Epic 5's blocked User belongs there too. A lost race needs no burn, since its
+/// defensive refusal. Story 5.4's blocked User is refused there too: a family still valid whose User is blocked
+/// is <c>invalid_grant</c>, its token burnt. A lost race needs no burn, since its
 /// revocation is kept. Any other failure after the redemption, such as a Transit or database outage, is not
 /// a refusal of the token: it rolls back, and the token stays usable.
 /// </para>
@@ -218,6 +220,8 @@ internal sealed class SignInRefresh(
 /// presented token's burn is committed after the rollback, so the token stays redeemed. With
 /// <see cref="SignInRefresh"/>'s share lock, <c>RevokeAccessAsync</c> can't get here, so this is defensive
 /// (see <see cref="RefreshTokens"/>).</item>
+/// <item>Its User must not be blocked (Story 5.4). A block revokes the User's families, so this too is defensive: a
+/// blocked User's refresh is <c>invalid_grant</c>, and its token burnt the same way.</item>
 /// </list>
 /// </summary>
 internal sealed class RefuseLateRefreshes(TokenRequestTransaction transaction, TokenEndpointServices services)
@@ -257,14 +261,19 @@ internal sealed class RefuseLateRefreshes(TokenRequestTransaction transaction, T
         var family = RefreshTokens.AuthorizationId(presented) is { } authorizationId
             ? await services.Sessions.FindFamilyAsync(transaction.Context, authorizationId, context.CancellationToken)
             : null;
-        if (family is { IsValid: true })
+        // Story 5.4: a blocked User's family is revoked by the block itself; one still valid here (a token issued in a race
+        // with the block) is refused all the same, and burnt.
+        var blocked = family is { IsValid: true }
+            && await IdentityContract.IsUserBlockedAsync(transaction.Context, family.UserId, context.CancellationToken);
+        if (family is { IsValid: true } && !blocked)
         {
             return;
         }
 
         // Redeemed, then refused: the burn is kept, so the token can't be used again (Story 2.2's carry-over).
         transaction.KeepOnFailure((log, cancellationToken) => services.Sessions.BurnRefreshTokenAsync(log, tokenId, cancellationToken));
-        services.Logger?.LogInformation("A refresh was refused: its Token Family was revoked while it ran.");
+        services.Logger?.LogInformation(
+            blocked ? "A refresh was refused: its User is blocked." : "A refresh was refused: its Token Family was revoked while it ran.");
         context.Reject(Errors.InvalidGrant, RefreshTokens.NoLongerValidDescription);
     }
 }

@@ -692,7 +692,8 @@ public sealed class SessionTablesTests(PostgresFixture postgres)
         foreach (var refused in new[]
         {
             $"UPDATE user_session SET idle_expires_at = now() WHERE tenant_id = '{TenantA}'",
-            $"SELECT id FROM user_session WHERE tenant_id = '{TenantA}'",
+            // Story 5.4: it reads a Session's public ID, never the identifier's hash.
+            $"SELECT id_hash FROM user_session WHERE tenant_id = '{TenantA}'",
             $"DELETE FROM user_session WHERE tenant_id = '{TenantA}'",
             $"""
             INSERT INTO user_session (tenant_id, id, user_id, id_hash, amr, auth_time, idle_expires_at, absolute_expires_at, created_at)

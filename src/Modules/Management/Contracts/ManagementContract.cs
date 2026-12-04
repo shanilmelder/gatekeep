@@ -142,9 +142,9 @@ public static class ManagementContract
     }
 
     /// <summary>
-    /// A Tenant's Users (Stories 5.1 to 5.3), as <c>gk_admin</c>, in the path Tenant's own scope, over Identity's contract, with
-    /// the database Connection read through Directory's. Create user and Send verification write their events through
-    /// <paramref name="appender"/>.
+    /// A Tenant's Users (Stories 5.1 to 5.4), as <c>gk_admin</c>, in the path Tenant's own scope, over Identity's contract, with
+    /// the database Connection read through Directory's and Sessions ended through Sessions'. Create user, Send verification,
+    /// Block, Unblock and the Session revokes write their events through <paramref name="appender"/>.
     /// </summary>
     public static IUserManagement CreateUsers(IAuditAppender appender)
     {
@@ -158,11 +158,14 @@ public static class ManagementContract
     /// <summary>A User whose email isn't verified (Story 5.1).</summary>
     public const string UserStatusUnverified = "unverified";
 
-    /// <summary>A User whose email is verified (Story 5.1). Story 5.4 adds <c>blocked</c>.</summary>
+    /// <summary>A User whose email is verified (Story 5.1).</summary>
     public const string UserStatusActive = "active";
 
-    /// <summary>A User's statuses (Story 5.1), in a fixed order.</summary>
-    public static IReadOnlyList<string> UserStatuses { get; } = [UserStatusUnverified, UserStatusActive];
+    /// <summary>A User an Admin blocked (Story 5.4): it wins over <c>unverified</c> and <c>active</c>.</summary>
+    public const string UserStatusBlocked = "blocked";
+
+    /// <summary>A User's statuses (Stories 5.1 and 5.4), in a fixed order.</summary>
+    public static IReadOnlyList<string> UserStatuses { get; } = [UserStatusUnverified, UserStatusActive, UserStatusBlocked];
 
     /// <summary>The Connection IDs a User can show or be searched by (Story 5.1): in v1 only <c>database</c>.</summary>
     public static IReadOnlyList<string> UserConnections { get; } = [DatabaseConnectionId];

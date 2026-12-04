@@ -1,5 +1,6 @@
 import { HostedPage, PASSWORD_MAX_LENGTH, formatMessage, useMessages, type Messages } from '@gatekeep/ui/hosted';
 import {
+  BlockedAccountScreen,
   EmailVerifiedScreen,
   ForgotPasswordScreen,
   GenericErrorScreen,
@@ -69,6 +70,8 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return formatMessage(messages.logoutTitle, { tenant: step.data.tenant });
     case 'logged_out':
       return messages.loggedOutTitle;
+    case 'blocked':
+      return messages.blockedTitle;
   }
 }
 
@@ -275,6 +278,9 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
     case 'logged_out':
       // Story 4.13: with a redirect the page is leaving for the Application by a top-level GET: nothing to show meanwhile.
       return step.data.redirectTo === null ? <LoggedOutScreen tenant={{ name: step.data.tenant }} /> : null;
+    case 'blocked':
+      // Story 5.4: no action; only the Tenant's Admin can unblock the User.
+      return <BlockedAccountScreen tenant={{ name: step.data.tenant }} />;
     case 'redirect':
       // The page is leaving by a top-level GET: nothing to show meanwhile.
       return null;

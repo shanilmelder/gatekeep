@@ -241,7 +241,7 @@ public sealed class UsersApiTests(PostgresFixture postgres)
         "field=email",
         "field=&value=",
         "field=email&value=",
-        "field=status&value=blocked",
+        "field=status&value=suspended",
         "field=status&value=Active",
         "field=user&value=abc",
         "field=user&value=app_aaaaaaaaaaaaaaaaaaaaaaaaaa",

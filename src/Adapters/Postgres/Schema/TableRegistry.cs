@@ -316,6 +316,8 @@ public static class TableRegistry
         // Story 5.1: the Users list, as gk_admin, reads only the ID, email, verification and creation time: no terms field.
         // Story 5.3: Create user, as gk_admin, inserts a User with only its ID, email, creation time and the Admin mark, which
         // the expired-state purge, as gk_worker, reads so it never deletes an Admin's User.
+        // Story 5.4: Block and Unblock, as gk_admin, read and set only when a User was blocked; gk_hosted and gk_worker never
+        // write it.
         new("user", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select],
@@ -328,11 +330,12 @@ public static class TableRegistry
                 new ColumnGrant(Update, ["email_verified_at", "terms_accepted_url", "terms_accepted_at"]),
             ],
             // Story 4.7: the expired-state purge also finds an abandoned, unverified sign-up's User.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at", "blocked_at"])],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_at"]),
+                new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_at", "blocked_at"]),
                 new ColumnGrant(Insert, ["tenant_id", "id", "email", "created_at", "created_by_admin_at"]),
+                new ColumnGrant(Update, ["blocked_at"]),
             ],
         }, RowGuard),
         // Story 4.6: a User's earlier password hashes, created empty. Host.Hosted keeps and reads them (Stories 4.7 and
@@ -383,7 +386,8 @@ public static class TableRegistry
         // Story 9.3: a Signing Key revocation, as gk_admin, may also end every Session of its Tenant by the
         // one revocation path, reading only the columns its WHERE names and setting only the end. Story 4.3:
         // the expired-state purge, as gk_worker, reads only whether a Session is over. Story 5.2: the User detail, as
-        // gk_admin, reads a User's Sessions' metadata, never the row ID, the identifier's hash or the end reason.
+        // gk_admin, reads a User's Sessions' metadata, never the identifier's hash or the end reason. Story 5.4: and the row ID,
+        // the public ses_ ID an Application already receives as sid, so an Admin can revoke one Session.
         new("user_session", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Update],
@@ -393,14 +397,15 @@ public static class TableRegistry
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "ended_at", "idle_expires_at", "absolute_expires_at"])],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "user_id", "amr", "auth_time", "connection_id", "idle_expires_at", "absolute_expires_at", "created_at", "ended_at"]),
+                new ColumnGrant(Select, ["tenant_id", "id", "user_id", "amr", "auth_time", "connection_id", "idle_expires_at", "absolute_expires_at", "created_at", "ended_at"]),
                 new ColumnGrant(Update, ["ended_at", "end_reason"]),
             ],
         }, RowGuard),
         // Story 2.8: neither ever names a Tenant's system Application. Story 2.9: gk_hosted updates
         // only the columns the Sessions stores and the one revocation path write. Story 3.5: an
         // Application's deletion, as gk_admin, revokes its families and tokens by that one path, reading
-        // only the columns its WHERE names; its purge, as gk_worker, deletes them by their Application.
+        // only the columns its WHERE names; its purge, as gk_worker, deletes them by their Application. Story 5.4: a block or an
+        // Admin revoke finds a Session's families by the same path, reading the Session they belong to.
         new("authorization", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert],
@@ -410,7 +415,7 @@ public static class TableRegistry
             [Hosted] = [new ColumnGrant(Update, AuthorizationUpdateColumns)],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "id", "application_id", "status"]),
+                new ColumnGrant(Select, ["tenant_id", "id", "application_id", "status", "user_session_id"]),
                 new ColumnGrant(Update, AuthorizationUpdateColumns),
             ],
             // Story 4.3: the expired-state purge also finds a family no token references and a Session no family anchors.

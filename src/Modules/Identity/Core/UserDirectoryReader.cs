@@ -8,7 +8,7 @@ namespace Gatekeep.Modules.Identity.Core;
 /// <summary>
 /// The Users list's read (Story 5.1, FR-30), in the caller's Tenant context, newest first by the UUIDv7 ID, keyset after the
 /// previous page's last. It reads only <c>"user"</c>'s <c>tenant_id</c>, <c>id</c>, <c>email</c>, <c>email_verified_at</c> and
-/// <c>created_at</c>, and <c>password_credential</c>'s <c>tenant_id</c>, <c>user_id</c> and <c>connection_id</c>: the columns
+/// <c>created_at</c> (and, from Story 5.4, <c>blocked_at</c>), and <c>password_credential</c>'s <c>tenant_id</c>, <c>user_id</c> and <c>connection_id</c>: the columns
 /// <c>gk_admin</c> is granted, never a hash, a status or a terms field. It writes nothing.
 /// </summary>
 internal static class UserDirectoryReader
@@ -17,7 +17,7 @@ internal static class UserDirectoryReader
     // row shows the Connection the Connection search matches it by.
     private const string Select =
         """
-        SELECT u.id, u.email, u.email_verified_at IS NOT NULL, u.created_at,
+        SELECT u.id, u.email, u.email_verified_at IS NOT NULL, u.created_at, u.blocked_at IS NOT NULL,
                (SELECT c.connection_id FROM password_credential c
                 WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id
                 ORDER BY c.connection_id = @preferred DESC, c.connection_id LIMIT 1)
@@ -37,9 +37,12 @@ internal static class UserDirectoryReader
                      WHERE c.tenant_id = u.tenant_id AND c.connection_id = @connection_id AND c.user_id = u.id)
         """;
 
-    private const string Verified = " AND u.email_verified_at IS NOT NULL";
+    // Story 5.4: a blocked User's status is blocked, whatever its verification, so it matches neither of these.
+    private const string Verified = " AND u.email_verified_at IS NOT NULL AND u.blocked_at IS NULL";
 
-    private const string Unverified = " AND u.email_verified_at IS NULL";
+    private const string Unverified = " AND u.email_verified_at IS NULL AND u.blocked_at IS NULL";
+
+    private const string Blocked = " AND u.blocked_at IS NOT NULL";
 
     private const string After = " AND u.id < @after";
 
@@ -83,6 +86,11 @@ internal static class UserDirectoryReader
             sql.Append(verified ? Verified : Unverified);
         }
 
+        if (filter.Blocked)
+        {
+            sql.Append(Blocked);
+        }
+
         if (after is { } cursor)
         {
             sql.Append(After);
@@ -102,9 +110,10 @@ internal static class UserDirectoryReader
                 users.Add(new UserDirectoryEntry(
                     reader.GetGuid(0),
                     reader.IsDBNull(1) ? null : reader.GetString(1),
-                    reader.IsDBNull(4) ? null : reader.GetGuid(4),
+                    reader.IsDBNull(5) ? null : reader.GetGuid(5),
                     reader.GetBoolean(2),
-                    reader.GetFieldValue<DateTimeOffset>(3)));
+                    reader.GetFieldValue<DateTimeOffset>(3),
+                    reader.GetBoolean(4)));
             }
         }
 

@@ -24,3 +24,5 @@ export { ResetPasswordScreen, type ResetPasswordScreenProps } from './ResetPassw
 export { LoggedOutScreen, type LoggedOutScreenProps } from './LoggedOutScreen';
 export { LogoutScreen, type LogoutScreenProps } from './LogoutScreen';
 export { StillSignedInScreen, type StillSignedInScreenProps } from './StillSignedInScreen';
+// Story 5.4: an Admin blocked the User.
+export { BlockedAccountScreen, type BlockedAccountScreenProps } from './BlockedAccountScreen';

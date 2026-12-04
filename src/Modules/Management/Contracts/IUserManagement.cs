@@ -28,12 +28,13 @@ public enum UserDetailStatus
 }
 
 /// <summary>
-/// One of a User's live Sessions as the User detail shows it (Story 5.2): when it started, when the User last
-/// authenticated in it, its authentication methods as stored, <c>database</c> when it was started through the Tenant's
-/// database Connection, else null, and when it expires, the earlier of its idle and absolute expiry. Never its ID, its
-/// identifier or a hash.
+/// One of a User's live Sessions as the User detail shows it (Story 5.2): its row ID (Story 5.4, shown as the public
+/// <c>ses_</c> ID), when it started, when the User last authenticated in it, its authentication methods as stored,
+/// <c>database</c> when it was started through the Tenant's database Connection, else null, and when it expires, the earlier
+/// of its idle and absolute expiry. Never its identifier or a hash.
 /// </summary>
 public sealed record ManagedUserSession(
+    Guid Id,
     DateTimeOffset StartedAt,
     DateTimeOffset AuthenticatedAt,
     IReadOnlyList<string> Methods,
@@ -58,13 +59,15 @@ public sealed record UserDetailResult(UserDetailStatus Status, ManagedUserDetail
 /// The one field a Users search filters by (Story 5.1, FR-30), as the request checks parsed it: at most one member is set,
 /// and none lists every User. <see cref="Email"/> matches exactly, ignoring case; <see cref="UserId"/> by ID;
 /// <see cref="DatabaseConnection"/> the Users holding a password on the Tenant's database Connection; <see cref="Verified"/>
-/// Users whose email is (true, <c>active</c>) or isn't (false, <c>unverified</c>) verified.
+/// Users not blocked whose email is (true, <c>active</c>) or isn't (false, <c>unverified</c>) verified; and
+/// <see cref="Blocked"/> (Story 5.4) the blocked Users.
 /// </summary>
 public sealed record UserSearch(
     string? Email = null,
     Guid? UserId = null,
     bool DatabaseConnection = false,
-    bool? Verified = null)
+    bool? Verified = null,
+    bool Blocked = false)
 {
     /// <summary>No filter: every User of the Tenant.</summary>
     public static UserSearch All { get; } = new();
@@ -72,7 +75,8 @@ public sealed record UserSearch(
 
 /// <summary>
 /// A User as the Users list shows it (Story 5.1): its ID, its email (null with none), <c>database</c> when it holds a
-/// password on the Tenant's database Connection, else null, <c>unverified</c> or <c>active</c>, and when it was created.
+/// password on the Tenant's database Connection, else null, <c>blocked</c> (Story 5.4, whatever its verification),
+/// <c>unverified</c> or <c>active</c>, and when it was created.
 /// Never a credential, hash, Session, token or terms field.
 /// </summary>
 public sealed record ManagedUser(Guid Id, string? Email, string? Connection, string Status, DateTimeOffset CreatedAt);
@@ -121,10 +125,46 @@ public enum UserVerificationStatus
     Forbidden,
 }
 
+/// <summary>How a Block or Unblock ended (Story 5.4).</summary>
+public enum UserBlockActionStatus
+{
+    /// <summary>Done: the User's block mark changed, with its event, and for a Block every Session and Token Family ended.</summary>
+    Done,
+
+    /// <summary>The path Tenant has no User by that ID: another Tenant's alike. Nothing was written.</summary>
+    NotFound,
+
+    /// <summary>A Block found the User blocked already. Nothing was written.</summary>
+    AlreadyBlocked,
+
+    /// <summary>An Unblock found the User not blocked. Nothing was written.</summary>
+    NotBlocked,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was read or written.</summary>
+    Forbidden,
+}
+
+/// <summary>How a revoke of one or all of a User's Sessions ended (Story 5.4).</summary>
+public enum UserSessionRevokeStatus
+{
+    /// <summary>Done: the Sessions ended and their Token Families were revoked, with the event.</summary>
+    Done,
+
+    /// <summary>
+    /// The path Tenant has no User by that ID, or (for one Session) no Session by that ID of this User that hasn't ended.
+    /// Nothing was written.
+    /// </summary>
+    NotFound,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was read or written.</summary>
+    Forbidden,
+}
+
 /// <summary>
 /// A Tenant's Users (Stories 5.1 and 5.2, FR-30): listed, searched and viewed with <c>tenant.users.read</c>, in the path Tenant's own context,
 /// deciding the capability again (AD-5) from the grant the request checks read; created and sent a password setup link with
-/// <c>tenant.users.manage</c> (Story 5.3, FR-31). Identity owns the rows; only credential-free columns are read.
+/// <c>tenant.users.manage</c> (Story 5.3, FR-31); and blocked, unblocked and signed out with it (Story 5.4, FR-31, FR-48).
+/// Identity owns the rows; only credential-free columns are read.
 /// </summary>
 public interface IUserManagement
 {
@@ -184,6 +224,64 @@ public interface IUserManagement
     Task<UserVerificationStatus> SendVerificationAsync(
         CommandContext tenantContext,
         IKeyCustody? custody,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Blocks the path Tenant's User <paramref name="userId"/> (Story 5.4, FR-31, FR-48), in one command: its block mark is
+    /// set, <c>identity.user.blocked</c> written by the caller, and every Session and Token Family of the User ended through
+    /// the one revocation path with the reason <c>user_blocked</c>, which writes <c>sessions.access.revoked</c>. Access tokens
+    /// stay valid until they expire. A User blocked already is <see cref="UserBlockActionStatus.AlreadyBlocked"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserBlockActionStatus> BlockAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Unblocks the path Tenant's User <paramref name="userId"/> (Story 5.4): its block mark is cleared and
+    /// <c>identity.user.unblocked</c> written by the caller. Nothing is revoked. A User not blocked is
+    /// <see cref="UserBlockActionStatus.NotBlocked"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserBlockActionStatus> UnblockAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Ends one Session of the path Tenant's User <paramref name="userId"/> (Story 5.4, FR-48) and revokes its Token Families,
+    /// through the one revocation path with the reason <c>admin_revoke</c>, by the caller. The User's other Sessions stay.
+    /// A Session that isn't the User's, has ended, or is unknown is <see cref="UserSessionRevokeStatus.NotFound"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserSessionRevokeStatus> RevokeSessionAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        Guid sessionId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Ends every Session of the path Tenant's User <paramref name="userId"/> (Story 5.4, FR-48) and revokes every Token Family
+    /// anchored to them, through the one revocation path with the reason <c>admin_revoke</c>, by the caller. It runs, and
+    /// writes its event, even when the User has no live Session.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserSessionRevokeStatus> RevokeSessionsAsync(
+        CommandContext tenantContext,
         Principal principal,
         TenantRoleGrant? grant,
         Guid tenantId,

@@ -262,6 +262,12 @@ internal static class AdminResponses
     /// </summary>
     public const string UserHasPassword = "user_has_password";
 
+    /// <summary>A Block of a User who is blocked already (Story 5.4). Nothing was written.</summary>
+    public const string UserAlreadyBlocked = "user_already_blocked";
+
+    /// <summary>An Unblock of a User who isn't blocked (Story 5.4). Nothing was written.</summary>
+    public const string UserNotBlocked = "user_not_blocked";
+
     /// <summary>
     /// An object the path Tenant has none of by that ID (Story 3.1): unknown, malformed, another Tenant's and
     /// the hidden system Application alike, so nothing says which.
@@ -340,6 +346,8 @@ internal static class AdminResponses
         UserEmailTaken,
         UserAlreadyVerified,
         UserHasPassword,
+        UserAlreadyBlocked,
+        UserNotBlocked,
     ];
 
     /// <summary>The Session cookie, expired: sent with a sign-out and a 401 for a stale cookie.</summary>

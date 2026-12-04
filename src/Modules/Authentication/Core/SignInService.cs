@@ -125,7 +125,7 @@ internal sealed class SignInService(
             }
 
             matched = await PasswordHasher.VerifyAsync(password, against) && stored is not null;
-            if (matched && verified && PasswordHasher.NeedsRehash(stored!))
+            if (matched && verified && account?.Blocked != true && PasswordHasher.NeedsRehash(stored!))
             {
                 upgraded = await PasswordHasher.HashAsync(password);
             }
@@ -136,7 +136,14 @@ internal sealed class SignInService(
             return new SignInResult(SignInStatus.Incorrect, transaction.StepVersion, transaction.ExpiresAt, FailedUserId: account?.UserId);
         }
 
-        var userId = account!.UserId;
+        // Story 5.4: a blocked User learns it only after the correct password, before anything else, verification included.
+        // No Session, code or step: the transaction stays at the Password step, and nothing is written.
+        if (account!.Blocked)
+        {
+            return new SignInResult(SignInStatus.Blocked, transaction.StepVersion, transaction.ExpiresAt);
+        }
+
+        var userId = account.UserId;
         var credentialId = account.CredentialId!.Value;
         var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
 
@@ -167,6 +174,13 @@ internal sealed class SignInService(
         if (upgraded is not null)
         {
             _ = await _identity.UpdatePasswordHashAsync(context, credentialId, stored!, upgraded, cancellationToken);
+        }
+
+        // Story 5.4: read again, holding the User's row until the Session is kept, so a Block that ran after the read above
+        // either waits and then ends this Session, or finished first and is seen here. The caller keeps nothing on Blocked.
+        if (!await _identity.HoldUnblockedAsync(context, userId, cancellationToken))
+        {
+            return new SignInResult(SignInStatus.Blocked, transaction.StepVersion, transaction.ExpiresAt);
         }
 
         var session = await _sessions.StartOrRotateAsync(

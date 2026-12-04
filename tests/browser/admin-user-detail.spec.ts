@@ -6,12 +6,20 @@
 // tenant.users.manage and only for an unverified User, its toast, and a 409's banner saying why. The path and label
 // helpers are apps/admin-dashboard/test/users.test.mjs's; the server's read, shape, send and Tenant isolation are
 // tests/Isolation/Users/UserDetailApiTests.cs's and UserCreateApiTests.cs's.
+//
+// Story 5.4: the Actions menu, only with tenant.users.manage: Send verification email while unverified, then Block user
+// behind its destructive modal, or Unblock user at once, each with its toast and the User read again, and the Blocked
+// badge; a 409 for a User already blocked as a banner; each Session row's Revoke, its row gone with focus on the next
+// one, and Revoke all sessions; a Viewer sees none of them. The server's side is UserBlockApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { watchCsp } from './csp-watch';
 
 const SESSION = '/api/v1/deployment/session';
+const BEGIN = '/api/v1/deployment/signin';
+const COMPLETE = '/api/v1/deployment/signin/complete';
 const CAPABILITIES = '/api/v1/deployment/capabilities';
 const MY_TENANTS = '/api/v1/deployment/my-tenants';
 const CSRF = 'W'.repeat(43);
@@ -38,6 +46,7 @@ const NEW = `usr_${'n'.repeat(25)}a`;
 const BUSY = `usr_${'b'.repeat(25)}a`;
 
 interface Session {
+  id: string;
   startedAt: string;
   authenticatedAt: string;
   methods: string[];
@@ -50,7 +59,7 @@ interface Detail {
   email: string | null;
   emailVerified: boolean;
   connection: 'database' | null;
-  status: 'unverified' | 'active';
+  status: 'unverified' | 'active' | 'blocked';
   createdAt: string;
   lastLoginAt: string | null;
   sessions: Session[];
@@ -60,8 +69,13 @@ interface Detail {
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const hoursAhead = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
+const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
+
+/** The nth Session's `ses_` ID: unique for any n under 1024. */
+const sessionId = (n: number) => `ses_${BASE32[n % 32]}${BASE32[Math.floor(n / 32) % 32]}${'s'.repeat(23)}a`;
+
 function session(n: number, methods = ['pwd']): Session {
-  return { startedAt: minutesAgo(n + 1), authenticatedAt: minutesAgo(n + 1), methods, connection: 'database', expiresAt: hoursAhead(72) };
+  return { id: sessionId(n), startedAt: minutesAgo(n + 1), authenticatedAt: minutesAgo(n + 1), methods, connection: 'database', expiresAt: hoursAhead(72) };
 }
 
 const DETAILS: Record<string, Detail> = {
@@ -110,6 +124,17 @@ interface State {
   userAnswer: ((route: Route) => Promise<void>) | null;
   /** Answers a Send verification before the default 202, such as a 409. */
   sendAnswer: ((route: Route) => Promise<void>) | null;
+  /** Answers a block, unblock or revoke before the default 204, such as a 409 or a 503. */
+  actionAnswer: ((route: Route) => Promise<void>) | null;
+  /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
+  expired: boolean;
+}
+
+interface Action {
+  method: string;
+  path: string;
+  body: string | null;
+  headers: Record<string, string>;
 }
 
 interface Send {
@@ -123,22 +148,47 @@ interface Api {
   reads: string[];
   /** Each Send verification, as sent. */
   sends: Send[];
+  /** Each block, unblock and Session revoke, as sent. */
+  actions: Action[];
+  /** Every sign-in completion, the renewal's. */
+  completes: () => number;
   state: State;
 }
 
 /**
  * The Admin API for an Admin of TENANT: the Users list holds the three Users above, and each one's detail. Send
- * verification is a 202 for any of them unless `state.sendAnswer` says otherwise.
+ * verification is a 202 for any of them unless `state.sendAnswer` says otherwise. Block, unblock and the Session
+ * revokes are a 204 that changes this test's own copy of the Users, as the server would, unless `state.actionAnswer`
+ * says otherwise.
  */
 async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api> {
   const reads: string[] = [];
   const sends: Send[] = [];
-  const state: State = { tenantCapabilities: VIEWER, userAnswer: null, sendAnswer: null, ...initial };
+  const actions: Action[] = [];
+  const details: Record<string, Detail> = structuredClone(DETAILS);
+  let completes = 0;
+  const state: State = { tenantCapabilities: VIEWER, userAnswer: null, sendAnswer: null, actionAnswer: null, expired: false, ...initial };
 
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
     async (route) => {
-      const { pathname } = new URL(route.request().url());
+      const url = new URL(route.request().url());
+      const { pathname } = url;
+      if (pathname === BEGIN) {
+        return json(route, 200, {
+          challenge: randomBytes(32).toString('base64url'),
+          rpId: url.hostname,
+          timeout: 300000,
+          userVerification: 'required',
+          allowCredentials: [],
+        });
+      }
+      if (pathname === COMPLETE) {
+        completes += 1;
+        state.expired = false;
+        return json(route, 200, { adminId: ADMIN_ID, csrfToken: CSRF, setupComplete: true });
+      }
+      if (state.expired) return route.fulfill({ status: 401 });
       if (pathname === SESSION) {
         return json(route, 200, {
           adminId: ADMIN_ID,
@@ -155,7 +205,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
       if (pathname === `/api/v1/tenants/${TENANT}/capabilities`) return json(route, 200, { capabilities: state.tenantCapabilities });
       if (pathname === `/api/v1/tenants/${TENANT}/label`) return json(route, 200, { label: 'dev', status: 'active' });
       if (pathname === USERS_API) {
-        const list = Object.values(DETAILS).map(({ id, email, connection, status, createdAt }) => ({ id, email, connection, status, createdAt }));
+        const list = Object.values(details).map(({ id, email, connection, status, createdAt }) => ({ id, email, connection, status, createdAt }));
         return json(route, 200, { users: list, nextCursor: null });
       }
       if (pathname.startsWith(`${USERS_API}/`) && pathname.endsWith('/verification') && route.request().method() === 'POST') {
@@ -163,18 +213,73 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
         if (state.sendAnswer) return state.sendAnswer(route);
         return json(route, 202, {});
       }
+      const action = /^\/api\/v1\/tenants\/[^/]+\/users\/([^/]+)\/(block|unblock|sessions)(?:\/([^/]+))?$/.exec(pathname);
+      const method = route.request().method();
+      if (action && (method === 'POST' || method === 'DELETE')) {
+        actions.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
+        if (state.actionAnswer) return state.actionAnswer(route);
+        const detail = details[decodeURIComponent(action[1]!)];
+        if (!detail) return problem(route, 404, 'not_found');
+        const [, , what, session] = action;
+        if (what === 'block') {
+          if (detail.status === 'blocked') return problem(route, 409, 'user_already_blocked');
+          detail.status = 'blocked';
+          detail.sessions = [];
+          detail.moreSessions = false;
+        } else if (what === 'unblock') {
+          if (detail.status !== 'blocked') return problem(route, 409, 'user_not_blocked');
+          detail.status = detail.emailVerified ? 'active' : 'unverified';
+        } else if (session !== undefined) {
+          const id = decodeURIComponent(session);
+          if (!detail.sessions.some((s) => s.id === id)) return problem(route, 404, 'not_found');
+          detail.sessions = detail.sessions.filter((s) => s.id !== id);
+        } else {
+          detail.sessions = [];
+          detail.moreSessions = false;
+        }
+        return route.fulfill({ status: 204 });
+      }
       if (pathname.startsWith(`${USERS_API}/`)) {
         const id = decodeURIComponent(pathname.slice(USERS_API.length + 1));
         reads.push(id);
         if (state.userAnswer) return state.userAnswer(route);
-        const detail = DETAILS[id];
+        const detail = details[id];
         return detail ? json(route, 200, detail) : problem(route, 404, 'not_found');
       }
       return route.fulfill({ status: 404 });
     },
   );
 
-  return { reads, sends, state };
+  return { reads, sends, actions, completes: () => completes, state };
+}
+
+/** A virtual CTAP2 authenticator holding the Admin's resident credential, so the shell's renewal completes by itself. */
+async function authenticator(page: Page, rpId: string) {
+  const cdp: CDPSession = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  await cdp.send('WebAuthn.addCredential', {
+    authenticatorId,
+    credential: {
+      credentialId: randomBytes(32).toString('base64'),
+      isResidentCredential: true,
+      rpId,
+      privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      userHandle: randomBytes(64).toString('base64'),
+      signCount: 0,
+    },
+  });
+}
+
+const SIGNED_IN_AGAIN = "You're signed in again, but nothing was changed. Confirm to try again.";
+
+/** Opens the User's Actions menu and picks one of its items by name. */
+async function pickAction(page: Page, name: string) {
+  await page.getByTestId('user-actions').getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name }).click();
 }
 
 /** Axe on the page, with DESIGN.md's one contrast exception, table heads, as admin-users.spec.ts runs it. */
@@ -346,32 +451,35 @@ test.describe('User detail', () => {
     await expect(page.getByTestId('tenant-view-only')).toHaveCount(0);
   });
 
-  test('Send verification shows only to an Editor, only for an unverified User, and toasts when sent', async ({ page }) => {
+  test('Send verification email is in the Actions menu only for an Editor, only for an unverified User, and toasts when sent', async ({ page }) => {
     const api = await answerApi(page);
-    const send = page.getByTestId('user-send-verification');
+    const menu = page.getByTestId('user-actions');
 
-    // A Viewer: no button, even for an unverified User.
+    // A Viewer: no menu, even for an unverified User.
     await openUser(page, NEW);
     await expect(title(page)).toHaveText('new@example.test');
-    await expect(send).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Send verification' })).toHaveCount(0);
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /send verification/i })).toHaveCount(0);
 
-    // An Editor: none for an active User.
+    // An Editor: an active User's menu holds Block user only.
     api.state.tenantCapabilities = EDITOR;
     await openUser(page, MAYA);
     await expect(title(page)).toHaveText('maya@example.test');
-    await expect(send).toHaveCount(0);
+    await menu.getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Block user']);
+    await page.keyboard.press('Escape');
 
     await openUser(page, NEW);
     await expect(title(page)).toHaveText('new@example.test');
-    await expect(send).toHaveText('Send verification');
-    // Still no later-story actions.
-    await expect(page.getByRole('button', { name: /actions|block|delete|revoke|sign out|roles/i })).toHaveCount(0);
-    expect(await axe(page), 'button').toEqual([]);
+    await menu.getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Send verification email', 'Block user']);
+    // No Delete, Roles or Impersonate.
+    await expect(page.getByRole('menuitem', { name: /delete|roles|impersonate/i })).toHaveCount(0);
+    expect(await axe(page), 'menu').toEqual([]);
 
-    await send.click();
+    await page.getByRole('menuitem', { name: 'Send verification email' }).click();
     await expect(page.getByTestId('toast')).toHaveText('Verification email sent');
-    await expect(page.getByTestId('user-send-verification-failed')).toHaveCount(0);
+    await expect(page.getByTestId('user-action-failed')).toHaveCount(0);
     expect(api.sends).toHaveLength(1);
     expect(api.sends[0]!.path).toBe(`${USERS_API}/${NEW}/verification`);
     expect(api.sends[0]!.body).toBeNull();
@@ -382,25 +490,25 @@ test.describe('User detail', () => {
   test('a 409 is a banner saying why: already verified, or already has a password', async ({ page }) => {
     const api = await answerApi(page, { tenantCapabilities: EDITOR });
     await openUser(page, NEW);
-    const send = page.getByTestId('user-send-verification');
-    const banner = page.getByTestId('user-send-verification-failed');
+    const send = () => pickAction(page, 'Send verification email');
+    const banner = page.getByTestId('user-action-failed');
 
     api.state.sendAnswer = (route) => problem(route, 409, 'user_already_verified');
-    await send.click();
+    await send();
     await expect(banner).toHaveText('This user is already verified.');
     await expect(page.getByTestId('toast')).toHaveCount(0);
     expect(await axe(page), 'already verified').toEqual([]);
 
     api.state.sendAnswer = (route) => problem(route, 409, 'user_has_password');
-    await send.click();
+    await send();
     await expect(banner).toHaveText('This user already has a password.');
 
     // Any other failure names its reference; a later send that works clears the banner.
     api.state.sendAnswer = (route) => route.fulfill({ status: 503 });
-    await send.click();
+    await send();
     await expect(banner).toContainText("Couldn't send the verification email.");
     api.state.sendAnswer = null;
-    await send.click();
+    await send();
     await expect(page.getByTestId('toast')).toHaveText('Verification email sent');
     await expect(banner).toHaveCount(0);
   });
@@ -411,12 +519,231 @@ test.describe('User detail', () => {
     await expect(title(page)).toHaveText('new@example.test');
 
     api.state.sendAnswer = (route) => problem(route, 404, 'not_found');
-    await page.getByTestId('user-send-verification').click();
+    await pickAction(page, 'Send verification email');
 
     await expect(page.getByTestId('user-not-found')).toContainText('This no longer exists.');
-    await expect(page.getByTestId('user-send-verification')).toHaveCount(0);
+    await expect(page.getByTestId('user-actions')).toHaveCount(0);
     await expect(page.getByTestId('toast')).toHaveCount(0);
     expect(api.sends).toHaveLength(1);
+  });
+
+  test('Block user confirms first, blocks once, toasts, and shows the User Blocked with no Sessions', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+
+    await pickAction(page, 'Block user');
+    const modal = page.getByTestId('block-user');
+    await expect(modal.getByRole('heading')).toHaveText('Block maya@example.test?');
+    await expect(modal).toContainText('The user will be signed out of all sessions and unable to log in until unblocked.');
+
+    // Cancel sends nothing.
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modal).toBeHidden();
+    expect(api.actions).toEqual([]);
+
+    await pickAction(page, 'Block user');
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('toast')).toHaveText('User blocked');
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+    await expect(page.getByTestId('user-detail-status')).toHaveText('Blocked');
+    expect(api.actions).toHaveLength(1);
+    expect(api.actions[0]!.method).toBe('POST');
+    expect(api.actions[0]!.path).toBe(`${USERS_API}/${MAYA}/block`);
+    expect(api.actions[0]!.body).toBeNull();
+    expect(api.actions[0]!.headers['x-gatekeep-csrf']).toBe(CSRF);
+    expect(api.actions[0]!.headers['x-gatekeep-tenant']).toBe(TENANT);
+    // Read again after the block.
+    expect(api.reads).toEqual([MAYA, MAYA]);
+
+    await tab(page, 'Sessions & devices').click();
+    await expect(page.getByTestId('user-sessions')).toContainText('No active sessions');
+    await expect(page.getByTestId('user-sessions-revoke-all')).toHaveCount(0);
+
+    // A blocked User's menu offers Unblock user only.
+    await page.getByTestId('user-actions').getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Unblock user']);
+  });
+
+  test('Unblock user runs at once, toasts, and shows the User Active again', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Block user');
+    await page.getByTestId('block-user').getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+
+    await pickAction(page, 'Unblock user');
+    await expect(page.getByTestId('toast').last()).toHaveText('User unblocked');
+    await expect(page.getByTestId('user-status')).toHaveText('Active');
+    expect(api.actions.map((action) => action.path)).toEqual([`${USERS_API}/${MAYA}/block`, `${USERS_API}/${MAYA}/unblock`]);
+  });
+
+  test('a 409 for a User already blocked is a banner, and the page reads the User again', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+
+    api.state.actionAnswer = (route) => problem(route, 409, 'user_already_blocked');
+    await pickAction(page, 'Block user');
+    await page.getByTestId('block-user').getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('block-user')).toBeHidden();
+    await expect(page.getByTestId('user-action-failed')).toHaveText('This user is already blocked.');
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    await expect.poll(() => api.reads.length).toBe(2);
+    expect(await axe(page), 'already blocked').toEqual([]);
+  });
+
+  test('a refused block stays in its modal: 403, 401 and any other failure with its reference', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Block user');
+    const modal = page.getByTestId('block-user');
+    const failed = page.getByTestId('block-user-failed');
+
+    api.state.actionAnswer = (route) => problem(route, 403, 'access_denied');
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(failed).toHaveText("You can't do this in this session.");
+    await expect(modal).toBeVisible();
+
+    api.state.actionAnswer = (route) => problem(route, 503, 'unavailable');
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(failed).toContainText("Couldn't block the user.");
+    await expect(failed).toContainText(TRACE);
+    expect(await axe(page), 'failure').toEqual([]);
+
+    // The 409 tenant_mismatch is the shell's: the modal closes with nothing more.
+    api.state.actionAnswer = (route) => problem(route, 409, 'tenant_mismatch');
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(modal).toBeHidden();
+    await expect(page.getByTestId('user-action-failed')).toHaveCount(0);
+    await expect(page.getByTestId('user-status')).toHaveText('Active');
+  });
+
+  test('Revoke takes a Session row away after its modal, toasts, and moves focus to the next row', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA, '?tab=sessions');
+    await expect(sessionRows(page)).toHaveCount(2);
+    await expect(sessionsTable(page).getByRole('columnheader')).toHaveText(['Signed in', 'Started', 'Method', 'Connection', 'Expires', 'Actions']);
+
+    await sessionRows(page).first().getByRole('button', { name: 'Revoke' }).click();
+    const modal = page.getByTestId('revoke-session');
+    await expect(modal.getByRole('heading')).toHaveText('Revoke this session?');
+    await expect(modal).toContainText('The user is signed out of this session and its refresh tokens stop working.');
+    await modal.getByRole('button', { name: 'Revoke', exact: true }).click();
+
+    await expect(page.getByTestId('toast')).toHaveText('Session revoked');
+    await expect(sessionRows(page)).toHaveCount(1);
+    await expect(sessionRows(page).first().getByRole('button', { name: 'Revoke' })).toBeFocused();
+    expect(api.actions).toHaveLength(1);
+    expect(api.actions[0]!.method).toBe('DELETE');
+    expect(api.actions[0]!.path).toBe(`${USERS_API}/${MAYA}/sessions/${sessionId(1)}`);
+    expect(api.actions[0]!.headers['x-gatekeep-csrf']).toBe(CSRF);
+
+    // The last row gone, focus goes to the tab.
+    await sessionRows(page).first().getByRole('button', { name: 'Revoke' }).click();
+    await modal.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await expect(page.getByTestId('user-sessions')).toContainText('No active sessions');
+    await expect(tab(page, 'Sessions & devices')).toBeFocused();
+  });
+
+  test('Revoke all sessions confirms first, revokes once, and toasts', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, BUSY, '?tab=sessions');
+    await expect(sessionRows(page)).toHaveCount(50);
+
+    await page.getByTestId('user-sessions-revoke-all').click();
+    const modal = page.getByTestId('revoke-sessions');
+    await expect(modal.getByRole('heading')).toHaveText('Revoke all sessions?');
+    await expect(modal).toContainText('The user is signed out everywhere and every refresh token stops working.');
+    await modal.getByRole('button', { name: 'Revoke all', exact: true }).click();
+
+    await expect(page.getByTestId('toast')).toHaveText('All sessions revoked');
+    await expect(page.getByTestId('user-sessions')).toContainText('No active sessions');
+    await expect(page.getByTestId('user-sessions-more')).toHaveCount(0);
+    expect(api.actions.map((action) => [action.method, action.path])).toEqual([['DELETE', `${USERS_API}/${BUSY}/sessions`]]);
+  });
+
+  test("a 401 the renewal answered keeps Block's modal open, and Unblock says so in a banner, never resending", async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Block user');
+    const modal = page.getByTestId('block-user');
+
+    // A 401: the shell's renewal signs the Admin in again, and the block isn't sent again.
+    api.state.expired = true;
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect.poll(() => api.completes()).toBe(1);
+    await expect(page.getByTestId('block-user-failed')).toHaveText(SIGNED_IN_AGAIN);
+    await expect(modal).toBeVisible();
+    expect(api.actions).toEqual([]);
+    await expect(page.getByTestId('user-status')).toHaveText('Active');
+
+    // Confirmed again, it blocks.
+    await modal.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+
+    api.state.expired = true;
+    await pickAction(page, 'Unblock user');
+    await expect.poll(() => api.completes()).toBe(2);
+    await expect(page.getByTestId('user-action-failed')).toHaveText(SIGNED_IN_AGAIN);
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+    expect(api.actions.map((action) => action.path)).toEqual([`${USERS_API}/${MAYA}/block`]);
+  });
+
+  test("Unblock's 409 for a User not blocked is a banner with no toast and a read again; any other failure carries its reference", async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Block user');
+    await page.getByTestId('block-user').getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+    await expect.poll(() => api.reads.length).toBe(2);
+
+    api.state.actionAnswer = (route) => problem(route, 409, 'user_not_blocked');
+    await pickAction(page, 'Unblock user');
+    await expect(page.getByTestId('user-action-failed')).toHaveText("This user isn't blocked.");
+    await expect(page.getByTestId('toast').filter({ hasText: 'User unblocked' })).toHaveCount(0);
+    await expect.poll(() => api.reads.length).toBe(3);
+
+    api.state.actionAnswer = (route) => problem(route, 503, 'unavailable');
+    await pickAction(page, 'Unblock user');
+    const failed = page.getByTestId('user-action-failed');
+    await expect(failed).toContainText("Couldn't unblock the user.");
+    await expect(failed).toContainText(TRACE);
+    await expect(page.getByTestId('toast').filter({ hasText: 'User unblocked' })).toHaveCount(0);
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+  });
+
+  test("Revoke's 404, a Session already ended, takes its row away with no toast; any other failure stays in the modal", async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA, '?tab=sessions');
+    await expect(sessionRows(page)).toHaveCount(2);
+    const modal = page.getByTestId('revoke-session');
+
+    api.state.actionAnswer = (route) => problem(route, 404, 'not_found');
+    await sessionRows(page).first().getByRole('button', { name: 'Revoke' }).click();
+    await modal.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await expect(modal).toBeHidden();
+    await expect(sessionRows(page)).toHaveCount(1);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    await expect(page.getByTestId('user-action-failed')).toHaveCount(0);
+
+    api.state.actionAnswer = (route) => problem(route, 503, 'unavailable');
+    await sessionRows(page).first().getByRole('button', { name: 'Revoke' }).click();
+    await modal.getByRole('button', { name: 'Revoke', exact: true }).click();
+    const failed = page.getByTestId('revoke-session-failed');
+    await expect(failed).toContainText("Couldn't revoke the session.");
+    await expect(failed).toContainText(TRACE);
+    await expect(modal).toBeVisible();
+    await expect(sessionRows(page)).toHaveCount(1);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+  });
+
+  test('a Viewer sees no Actions menu, no Revoke and no Revoke all', async ({ page }) => {
+    await answerApi(page);
+    await openUser(page, MAYA, '?tab=sessions');
+    await expect(sessionRows(page)).toHaveCount(2);
+    await expect(page.getByTestId('user-actions')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /revoke|block/i })).toHaveCount(0);
   });
 
   test('without tenant.users.read the page is forbidden and reads nothing', async ({ page }) => {
@@ -453,16 +780,36 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   }
 
-  test(`axe finds no violations in Send verification, ${scheme}: the button and a 409's banner`, async ({ page }) => {
+  test(`axe finds no violations in the Actions menu, ${scheme}: the menu and a 409's banner`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     const api = await answerApi(page, { tenantCapabilities: EDITOR });
     await openUser(page, NEW);
-    await expect(page.getByTestId('user-send-verification')).toBeVisible();
-    expect(await axe(page), 'button').toEqual([]);
+    await expect(page.getByTestId('user-actions')).toBeVisible();
+    expect(await axe(page), 'menu').toEqual([]);
 
     api.state.sendAnswer = (route) => problem(route, 409, 'user_has_password');
-    await page.getByTestId('user-send-verification').click();
-    await expect(page.getByTestId('user-send-verification-failed')).toHaveText('This user already has a password.');
+    await pickAction(page, 'Send verification email');
+    await expect(page.getByTestId('user-action-failed')).toHaveText('This user already has a password.');
     expect(await axe(page), 'banner').toEqual([]);
+  });
+
+  test(`axe finds no violations in Block user and Revoke, ${scheme}: the modals, the Blocked badge and the Revoke column`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA, '?tab=sessions');
+    await expect(sessionRows(page)).toHaveCount(2);
+    expect(await axe(page), 'revoke column').toEqual([]);
+
+    await sessionRows(page).first().getByRole('button', { name: 'Revoke' }).click();
+    await expect(page.getByTestId('revoke-session')).toBeVisible();
+    expect(await axe(page), 'revoke modal').toEqual([]);
+    await page.keyboard.press('Escape');
+
+    await pickAction(page, 'Block user');
+    await expect(page.getByTestId('block-user')).toBeVisible();
+    expect(await axe(page), 'block modal').toEqual([]);
+    await page.getByTestId('block-user').getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(page.getByTestId('user-status')).toHaveText('Blocked');
+    expect(await axe(page), 'blocked').toEqual([]);
   });
 }
