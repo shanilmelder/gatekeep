@@ -953,7 +953,7 @@ public sealed class UserDeleteSignInTests(PostgresFixture postgres, OpenBaoFixtu
             sent.Dispose();
         }
 
-        var link = host.Jobs.LastLink();
+        var link = kind == "verification" ? host.Jobs.LastLink() : host.Jobs.ResetLinksFor(user)[^1];
         await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE id = '{user}'");
         var credentials = await flow.Database.ScalarAsync<string>(
             $"SELECT coalesce(string_agg(to_jsonb(c)::text, ',' ORDER BY c.id), '') FROM password_credential c WHERE user_id = '{user}'");

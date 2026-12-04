@@ -134,7 +134,7 @@ public sealed class DatabaseConnectionTests(PostgresFixture postgres)
         { TableRegistry.Worker, "UPDATE connection SET signup_enabled = false" },
         // The purge reads only the column its WHERE names: never a hash.
         { TableRegistry.Worker, "SELECT password_hash FROM password_history" },
-        { TableRegistry.Worker, "SELECT user_id FROM password_history" },
+        // Story 5.5: the User purge deletes by user_id, so the Worker may read that column, still never the hash.
     };
 
     [Theory]

@@ -904,7 +904,7 @@ test.describe('User detail', () => {
     expect(api.deletes).toEqual([]);
   });
 
-  test('a 409 tenant_mismatch on Delete user closes the modal with no failure banner and no toast, and the page stays', async ({ page }) => {
+  test('a 409 tenant_mismatch on Delete user leaves the modal to the shell banner: no failure banner, no toast, and the page stays', async ({ page }) => {
     const api = await answerApi(page, { tenantCapabilities: EDITOR });
     await openUser(page, MAYA);
     api.state.deleteAnswer = (route) => problem(route, 409, 'tenant_mismatch');
@@ -915,7 +915,9 @@ test.describe('User detail', () => {
     await modal.getByRole('button', { name: 'Delete user' }).click();
 
     await expect.poll(() => api.deletes.length).toBe(1);
-    await expect(modal).toBeHidden();
+    // As DeleteApplicationModal: the shell's banner names both Tenants, and the modal stays for Cancel.
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Delete user' })).toBeEnabled();
     await expect(page.getByTestId('delete-user-failed')).toHaveCount(0);
     await expect(page.getByTestId('toast')).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}$`));
