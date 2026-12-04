@@ -140,6 +140,11 @@ export interface LoggedOutData {
   redirectTo: string | null;
 }
 
+/** Blocked account's props (Story 5.4): the Tenant's name only. It has no action. */
+export interface BlockedData {
+  tenant: string;
+}
+
 /** A redirect's props (Story 4.2): the same-origin path the client opens with a top-level GET. */
 export interface RedirectData {
   tenant: string;
@@ -171,6 +176,7 @@ export type Step = StepMeta &
     | { step: 'password_changed'; data: PasswordChangedData }
     | { step: 'logout'; data: LogoutData }
     | { step: 'logged_out'; data: LoggedOutData }
+    | { step: 'blocked'; data: BlockedData }
   );
 
 type StepName = Step['step'];
@@ -396,6 +402,11 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     return tenant === undefined || idTokenHint === undefined || postLogoutRedirectUri === undefined || state === undefined || clientId === undefined || meta.csrfToken === null
       ? undefined
       : { tenant, idTokenHint, postLogoutRedirectUri, state, clientId };
+  },
+  // Story 5.4: no action, so no CSRF token or life is needed.
+  blocked: (data) => {
+    const tenant = text(data.tenant);
+    return tenant === undefined ? undefined : { tenant };
   },
   logged_out: (data) => {
     const tenant = text(data.tenant);

@@ -57,12 +57,22 @@ public static class SessionsContract
     /// The User detail's Sessions (Story 5.2, FR-30): <paramref name="userId"/>'s live Sessions in the context Tenant (not
     /// ended, and within both expiries at <paramref name="now"/>), at most <paramref name="limit"/>, newest first, whether
     /// more exist, and its last login, the latest <c>auth_time</c> of any of its Session rows, ended ones included. It reads
-    /// only the columns <c>gk_admin</c> is granted, never a Session's ID or identifier hash, and writes nothing.
+    /// only the columns <c>gk_admin</c> is granted, never a Session's identifier hash, and writes nothing. Story 5.4: each
+    /// entry carries its row ID, newest first with the ID breaking ties.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     public static Task<UserSessionDirectory> ListUserSessionsAsync(
         CommandContext context, Guid userId, DateTimeOffset now, int limit, CancellationToken cancellationToken) =>
         SessionDirectoryReader.ReadAsync(context, userId, now, limit, cancellationToken);
+
+    /// <summary>
+    /// Whether <paramref name="sessionId"/> is a Session of <paramref name="userId"/> in the context Tenant that hasn't ended
+    /// (Story 5.4): the one an Admin may revoke. It reads only the ID, User and end, and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task<bool> IsOpenSessionOfUserAsync(
+        CommandContext context, Guid sessionId, Guid userId, CancellationToken cancellationToken) =>
+        SessionDirectoryReader.IsOpenSessionOfAsync(context, sessionId, userId, cancellationToken);
 
     /// <summary>
     /// Sessions' Tenant purge (Story 1.29, AD-30): deletes the context Tenant's <c>token</c>, then

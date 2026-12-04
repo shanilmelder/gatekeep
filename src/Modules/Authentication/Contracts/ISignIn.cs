@@ -24,6 +24,12 @@ public enum SignInStatus
     /// <see cref="SignInSteps.Registered"/> and a new verification link went out by email.
     /// </summary>
     VerificationRequired,
+
+    /// <summary>
+    /// The correct password of a User an Admin blocked (Story 5.4), decided before <see cref="VerificationRequired"/>: no
+    /// Session, no step and nothing written. A wrong password for a blocked User is <see cref="Incorrect"/>, as for any User.
+    /// </summary>
+    Blocked,
 }
 
 /// <summary>
@@ -54,6 +60,7 @@ public interface ISignIn
     /// Connection, rotating the live one <paramref name="presentedSession"/> names for the same User, records
     /// <see cref="SignInSteps.Authenticated"/> and writes <c>authentication.signin.succeeded</c>. That of an unverified
     /// User records <see cref="SignInSteps.Registered"/> with the User and credential, and sends a new verification link.
+    /// That of a blocked User (Story 5.4) is <see cref="SignInStatus.Blocked"/>, checked first, writing nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the Password step. Nothing is kept.</exception>
     [StateChanging]

@@ -368,6 +368,11 @@ public class CapabilityRuleTests
         // Story 5.3: create a User, and send it a link to set its password.
         ("post /api/v1/tenants/{tenantId}/users", "tenant.users.manage", true),
         ("post /api/v1/tenants/{tenantId}/users/{userId}/verification", "tenant.users.manage", true),
+        // Story 5.4: block and unblock a User, and revoke one of its Sessions or all of them.
+        ("post /api/v1/tenants/{tenantId}/users/{userId}/block", "tenant.users.manage", true),
+        ("post /api/v1/tenants/{tenantId}/users/{userId}/unblock", "tenant.users.manage", true),
+        ("delete /api/v1/tenants/{tenantId}/users/{userId}/sessions/{sessionId}", "tenant.users.manage", true),
+        ("delete /api/v1/tenants/{tenantId}/users/{userId}/sessions", "tenant.users.manage", true),
     ];
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] ConnectionRoutes =

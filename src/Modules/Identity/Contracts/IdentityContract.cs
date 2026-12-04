@@ -45,6 +45,14 @@ public static class IdentityContract
         UserDirectoryReader.GetAsync(context, userId, preferredConnectionId, cancellationToken);
 
     /// <summary>
+    /// Whether <paramref name="userId"/> is a User of the context Tenant an Admin blocked (Story 5.4): false for an unknown
+    /// one. A refresh refuses a blocked User's token by it. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't a Tenant's.</exception>
+    public static Task<bool> IsUserBlockedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken) =>
+        IdentityService.IsBlockedAsync(context, userId, cancellationToken);
+
+    /// <summary>
     /// Users, their password credentials and their verification links (Story 4.7), with every event through
     /// <paramref name="audit"/> and every time from <paramref name="time"/>.
     /// </summary>

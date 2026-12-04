@@ -27,14 +27,16 @@ public sealed record Registration(RegisteredUser? Registered, Guid? ExistingUser
 /// <summary>
 /// A User as password sign-in reads it (Story 4.9), by address: its ID, its <c>active</c> password credential's ID, PHC
 /// string and Connection, or null for each when it has none (a <c>pending</c> one never signs in), and when its email was
-/// verified, or null. Times are in UTC.
+/// verified, or null. Times are in UTC. Story 5.4: and whether an Admin has blocked it, which sign-in tells only after a
+/// correct password.
 /// </summary>
 public sealed record SignInAccount(
     Guid UserId,
     Guid? CredentialId,
     string? PasswordHash,
     Guid? ConnectionId,
-    DateTimeOffset? EmailVerifiedAt);
+    DateTimeOffset? EmailVerifiedAt,
+    bool Blocked = false);
 
 /// <summary>A password credential as sign-up reads it back (Story 4.7): its User, whether it is active, and whether the User's email is verified.</summary>
 public sealed record CredentialState(Guid UserId, bool Active, bool UserVerified);
@@ -121,6 +123,19 @@ public sealed record AccountSetupLink(
     /// active password.
     /// </summary>
     public bool IsUsableAt(DateTimeOffset now) => UsedAt is null && ExpiresAt > now && !UserVerified && !HasActivePassword;
+}
+
+/// <summary>How an Admin's Block or Unblock ended in Identity (Story 5.4).</summary>
+public enum UserBlockStatus
+{
+    /// <summary>The User's <c>blocked_at</c> was set, or cleared, and the event written.</summary>
+    Done,
+
+    /// <summary>The context Tenant has no User by that ID: nothing written.</summary>
+    NotFound,
+
+    /// <summary>A Block found the User blocked already, or an Unblock found it not blocked: nothing written.</summary>
+    Unchanged,
 }
 
 /// <summary>What using a verification link came to (Story 4.7).</summary>
@@ -323,4 +338,25 @@ public interface IIdentity
     [StateChanging]
     Task<bool> CompleteAccountSetupAsync(
         CommandContext context, AccountSetupLink link, Guid connectionId, string passwordHash, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Blocks <paramref name="userId"/> as an Admin asked (Story 5.4, FR-31): its <c>blocked_at</c> is set to now, only while
+    /// it is unset, writing <see cref="IdentityEvents.UserBlocked"/> by <paramref name="actor"/>, the User as target. An unknown
+    /// User, or another Tenant's, is <see cref="UserBlockStatus.NotFound"/>; one blocked already
+    /// <see cref="UserBlockStatus.Unchanged"/>; each writing nothing. The caller ends the User's access in the same command.
+    /// It reads and sets only the columns <c>gk_admin</c> is granted.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<UserBlockStatus> BlockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Unblocks <paramref name="userId"/> (Story 5.4): its <c>blocked_at</c> is cleared, only while it is set, writing
+    /// <see cref="IdentityEvents.UserUnblocked"/> by <paramref name="actor"/>, the User as target. An unknown User, or another
+    /// Tenant's, is <see cref="UserBlockStatus.NotFound"/>; one not blocked <see cref="UserBlockStatus.Unchanged"/>; each
+    /// writing nothing. Nothing is revoked.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<UserBlockStatus> UnblockUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
 }

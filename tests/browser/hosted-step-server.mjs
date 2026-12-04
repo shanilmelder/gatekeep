@@ -75,6 +75,9 @@
 //   confirmation that differs gets Set password with password_mismatch, "aaaaaaaaaaaa" Set password naming the classes
 //   rule, anything else Password changed with setup and "You can close this page.".
 //
+// Story 5.4: blocked is Blocked account, with no action. POST /login/api/password with BLOCKED_PASSWORD answers it, as
+// Host.Hosted does for the correct password of a blocked User.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -182,6 +185,9 @@ export const PASSWORD_CSRF = 'fixture-csrf-password';
 
 /** Story 4.9: the password the stubbed Log in accepts. */
 export const CORRECT_PASSWORD = 'Correct-Horse-7battery';
+
+/** Story 5.4: the password the stubbed Log in answers Blocked account for: a blocked User's correct one. */
+export const BLOCKED_PASSWORD = 'Blocked-Horse-7battery';
 
 /** Story 4.9: an address too long for one line of the identifier chip at 320px. */
 export const LONG_EMAIL = 'a.very.long.first.name.and.a.very.long.last.name.for.wrapping@subdomain.northwind-example.com';
@@ -320,6 +326,9 @@ const loggedOut = (redirectTo = null) => ({
   csrfToken: null,
 });
 
+/** Story 5.4: Blocked account, with no transaction step and no CSRF token. */
+const blocked = { step: 'blocked', stepVersion: 1, expiresInSeconds: null, data: { tenant: 'Northwind' }, csrfToken: null };
+
 /** Each fixture's data block text, before escaping; null leaves the block out. */
 const fixtures = {
   login: JSON.stringify(login()),
@@ -351,6 +360,7 @@ const fixtures = {
   password_changed_close: JSON.stringify(passwordChanged('close')),
   set_password: JSON.stringify(setPassword()),
   setup_link_expired: JSON.stringify(setupLinkExpired),
+  blocked: JSON.stringify(blocked),
   logout: JSON.stringify(logout()),
   logout_redirect: JSON.stringify(logout(ID_TOKEN_HINT, APP_LOGOUT_URL, LOGOUT_STATE)),
   logged_out: JSON.stringify(loggedOut()),
@@ -421,6 +431,7 @@ function answer(pathname, body, csrf) {
     case '/login/api/verification/new-link':
       return linkSent;
     case '/login/api/password':
+      if (body.password === BLOCKED_PASSWORD) return blocked;
       return body.password === CORRECT_PASSWORD
         ? { step: 'redirect', stepVersion: 3, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
         : password('known@example.com', 'incorrect');
@@ -488,7 +499,7 @@ const OK_FIXTURES = new Set([
   'login', 'login_kept', 'login_signup', 'signup', 'signup_excellent', 'signup_terms', 'signup_terms_late', 'verify_email',
   'email_verified_app', 'email_verified_close', 'link_expired', 'link_sent', 'password', 'password_long',
   'forgot_password', 'reset_link_sent', 'reset_password', 'reset_link_expired', 'password_changed_login', 'password_changed_close',
-  'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired',
+  'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };

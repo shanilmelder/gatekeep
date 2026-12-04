@@ -64,4 +64,22 @@ public static class IdentityEvents
         new AuditTypeCode("identity.user.password_set"),
         "A User set their first password with an Admin's link, which verified their email. The User is Actor and target.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when an Admin blocks a User (Story 5.4, FR-31, FR-48), in the same command that ends every Session and Token
+    /// Family of the User (<c>sessions.access.revoked</c>). The Admin (or machine client) is Actor and the User the target.
+    /// </summary>
+    public static readonly AuditEventDefinition UserBlocked = new(
+        new AuditTypeCode("identity.user.blocked"),
+        "An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target.",
+        AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when an Admin unblocks a User (Story 5.4): the User can sign in again. Nothing is revoked. The Admin (or machine
+    /// client) is Actor and the User the target.
+    /// </summary>
+    public static readonly AuditEventDefinition UserUnblocked = new(
+        new AuditTypeCode("identity.user.unblocked"),
+        "An Admin unblocked a User, who can sign in again. The Admin is Actor and the User the target.",
+        AuditOutcome.Success);
 }

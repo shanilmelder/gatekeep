@@ -1,12 +1,14 @@
 namespace Gatekeep.Modules.Sessions.Contracts;
 
 /// <summary>
-/// One of a User's live Sessions as the User detail shows it (Story 5.2, FR-30): when it started, when the User last
-/// authenticated in it, how (its <c>amr</c>, as stored), the Connection it was started through (null for none), and when it
-/// expires, the earlier of its idle and absolute expiry. Times are in UTC. Never its ID, its identifier or the
-/// identifier's hash: the read selects none.
+/// One of a User's live Sessions as the User detail shows it (Story 5.2, FR-30): its row ID (Story 5.4: the public
+/// <c>ses_</c> ID every Application already receives as <c>sid</c>, so an Admin can revoke that one), when it started, when
+/// the User last authenticated in it, how (its <c>amr</c>, as stored), the Connection it was started through (null for none),
+/// and when it expires, the earlier of its idle and absolute expiry. Times are in UTC. Never its identifier or the
+/// identifier's hash: the read selects neither.
 /// </summary>
 public sealed record UserSessionEntry(
+    Guid Id,
     DateTimeOffset StartedAt,
     DateTimeOffset AuthenticatedAt,
     IReadOnlyList<string> Methods,

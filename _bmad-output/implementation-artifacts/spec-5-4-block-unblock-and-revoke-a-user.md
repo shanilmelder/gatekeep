@@ -2,7 +2,8 @@
 title: 'Story 5.4: Block, unblock and revoke a User'
 type: 'feature'
 created: '2026-12-04'
-status: 'ready-for-dev'
+baseline_revision: 'cb8c86c9a1e932ed131c6ce76c328d6fcdf3b8ed'
+status: 'in-review'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

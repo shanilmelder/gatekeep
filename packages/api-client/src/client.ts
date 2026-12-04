@@ -510,6 +510,36 @@ export function createApiClient(options: ApiClientOptions = {}) {
         `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/verification` as '/api/v1/tenants/{tenantId}/users/{userId}/verification',
         'post',
       ),
+    /**
+     * Blocks a User (Story 5.4): it can't sign in, and every one of its Sessions ends. A 204. Editors and Owners only. A
+     * User already blocked is 409 `user_already_blocked`. Both IDs go into the path encoded.
+     */
+    blockUser: (tenantId: string, userId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/block` as '/api/v1/tenants/{tenantId}/users/{userId}/block',
+        'post',
+      ),
+    /** Unblocks a User (Story 5.4): a 204. Editors and Owners only. A User not blocked is 409 `user_not_blocked`. */
+    unblockUser: (tenantId: string, userId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/unblock` as '/api/v1/tenants/{tenantId}/users/{userId}/unblock',
+        'post',
+      ),
+    /**
+     * Revokes one of a User's live Sessions by its `ses_` ID (Story 5.4): a 204. Editors and Owners only. Any other ID is a
+     * 404 `not_found`. All three IDs go into the path encoded.
+     */
+    revokeUserSession: (tenantId: string, userId: string, sessionId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionId)}` as '/api/v1/tenants/{tenantId}/users/{userId}/sessions/{sessionId}',
+        'delete',
+      ),
+    /** Revokes every one of a User's Sessions (Story 5.4): a 204, even with none. Editors and Owners only. */
+    revokeUserSessions: (tenantId: string, userId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/sessions` as '/api/v1/tenants/{tenantId}/users/{userId}/sessions',
+        'delete',
+      ),
     /** One of the Tenant's Applications by its `app_` ID, which goes into the path encoded. Any other is a 404 `not_found`. */
     getApplication: (tenantId: string, applicationId: string) =>
       request(

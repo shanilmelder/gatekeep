@@ -147,6 +147,13 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
             null);
 
     /// <summary>
+    /// Blocked account (Story 5.4): an Admin blocked the User, shown only after the correct password. No action, no
+    /// transaction step and no CSRF token: only an Admin's Unblock ends it.
+    /// </summary>
+    public static StepResponse Blocked(string tenant) =>
+        new(StepNames.Blocked, 1, null, new BlockedData(tenant), null);
+
+    /// <summary>
     /// The logout confirmation (Story 4.13): "Log out of {Tenant}?", for a browser with a live Session. It carries the
     /// end-session request's own parameters, which "Log out" posts back so the redirect is decided again, and the
     /// Session-bound logout CSRF token. It has no transaction, so no version or life.
@@ -213,6 +220,9 @@ public static class StepNames
 
     /// <summary>A usable account setup link's page (Story 5.3): Reset password's screen with its setup copy.</summary>
     public const string SetPassword = "set_password";
+
+    /// <summary>Blocked account, after the correct password of a User an Admin blocked (Story 5.4).</summary>
+    public const string Blocked = "blocked";
 
     /// <summary>The logout confirmation, "Log out of {Tenant}?" (Story 4.13).</summary>
     public const string Logout = "logout";
@@ -353,6 +363,9 @@ public sealed record LogoutData(string Tenant, string? IdTokenHint, string? Post
 
 /// <summary>A completed logout's props (Story 4.13): the redirect target the server decided, or null for "You're logged out.".</summary>
 public sealed record LoggedOutData(string Tenant, string? RedirectTo);
+
+/// <summary>Blocked account's props (Story 5.4): the Tenant's display name only.</summary>
+public sealed record BlockedData(string Tenant);
 
 /// <summary>A redirect's props (Story 4.2): the Tenant's display name and the same-origin path the client goes to.</summary>
 public sealed record RedirectData(string Tenant, string Location);

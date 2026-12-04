@@ -65,6 +65,14 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         { TableRegistry.Worker, "UPDATE password_credential SET status = 'active'" },
         { TableRegistry.Worker, "UPDATE one_time_token SET used_at = now()" },
         { TableRegistry.Worker, "UPDATE \"user\" SET email_verified_at = now()" },
+        // Story 5.4: only gk_admin sets when a User was blocked; a Hosted request or a job can't block or unblock one. And
+        // gk_admin sets nothing else of a User.
+        { TableRegistry.Hosted, "UPDATE \"user\" SET blocked_at = now()" },
+        { TableRegistry.Hosted, "UPDATE \"user\" SET blocked_at = NULL" },
+        { TableRegistry.Worker, "UPDATE \"user\" SET blocked_at = now()" },
+        { TableRegistry.Admin, "UPDATE \"user\" SET email = 'x@example.com'" },
+        { TableRegistry.Admin, "UPDATE \"user\" SET created_by_admin_at = now()" },
+        { TableRegistry.Admin, "UPDATE \"user\" SET blocked_at = now(), email_verified_at = now()" },
     };
 
     [Theory]

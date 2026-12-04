@@ -1124,7 +1124,8 @@ internal static partial class LoginEndpoints
     /// <summary>
     /// "Log in" at the Password step (Story 4.9): counted per source then per Tenant before any lookup or hash, then one
     /// Argon2id verification, whatever the account. The correct password of a verified User gets the redirect, with its
-    /// Session; of an unverified one, Email verification required. Anything else gets the Password step with
+    /// Session; of an unverified one, Email verification required; of a blocked one (Story 5.4), Blocked account, writing
+    /// nothing. Anything else gets the Password step with
     /// <c>incorrect</c>, alike for every account, writing nothing but the counters and <c>authentication.signin.failed</c>,
     /// kept through its own scope. A full hashing budget, or no enabled database Connection, gets Generic error
     /// <c>temporarily_unavailable</c>, writing nothing.
@@ -1193,6 +1194,12 @@ internal static partial class LoginEndpoints
                         SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
                         SignInCsrf.Derive(binding),
                         transaction.Identifier));
+                return;
+
+            case SignInStatus.Blocked:
+                // Story 5.4: only after the correct password. Nothing was written: the scope is undone with the request, and
+                // the transaction stays at the Password step.
+                await login.AnswerAsync(StatusCodes.Status200OK, StepResponse.Blocked(login.Tenant.Name));
                 return;
 
             case SignInStatus.Incorrect:

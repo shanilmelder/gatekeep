@@ -125,7 +125,7 @@ internal sealed class SignInService(
             }
 
             matched = await PasswordHasher.VerifyAsync(password, against) && stored is not null;
-            if (matched && verified && PasswordHasher.NeedsRehash(stored!))
+            if (matched && verified && account?.Blocked != true && PasswordHasher.NeedsRehash(stored!))
             {
                 upgraded = await PasswordHasher.HashAsync(password);
             }
@@ -136,7 +136,14 @@ internal sealed class SignInService(
             return new SignInResult(SignInStatus.Incorrect, transaction.StepVersion, transaction.ExpiresAt, FailedUserId: account?.UserId);
         }
 
-        var userId = account!.UserId;
+        // Story 5.4: a blocked User learns it only after the correct password, before anything else, verification included.
+        // No Session, code or step: the transaction stays at the Password step, and nothing is written.
+        if (account!.Blocked)
+        {
+            return new SignInResult(SignInStatus.Blocked, transaction.StepVersion, transaction.ExpiresAt);
+        }
+
+        var userId = account.UserId;
         var credentialId = account.CredentialId!.Value;
         var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
 

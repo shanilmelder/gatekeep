@@ -1,4 +1,4 @@
-import type { UserDetailResponse, UserSessionResponse } from '@gatekeep/api-client';
+import type { ApiResult, UserDetailResponse, UserSessionResponse } from '@gatekeep/api-client';
 import {
   Banner,
   Button,
@@ -6,6 +6,7 @@ import {
   DataTable,
   EmptyState,
   ErrorReference,
+  Menu,
   SectionPage,
   SkeletonRows,
   StatusBadge,
@@ -13,16 +14,18 @@ import {
   useMessages,
   useToast,
   type DataTableColumn,
+  type MenuItem,
 } from '@gatekeep/ui/admin';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { navigate } from '../navigation';
 import { api } from '../session';
 import { day, failureOf } from './ApplicationsPage';
+import { BlockUserModal, UserActionModal, userActionOutcome, type UserActionEnd } from './BlockUserModal';
 import { useCapabilities } from './capabilities';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UserDetailPage.module.css';
-import { ago, canSendVerification, methodLabel, statusLabel, statusTone, usersPath } from './users';
+import { ago, focusAfterRevoke, methodLabel, statusLabel, statusTone, userActions, usersPath } from './users';
 
 type Messages = ReturnType<typeof useMessages>;
 
@@ -35,13 +38,18 @@ type Load =
   | { kind: 'forbidden'; failure: Failure }
   | { kind: 'failed'; failure: Failure };
 
-/** Why the last Send verification sent nothing, shown as a banner until the next press. */
-type SendRefusal =
+/**
+ * Why the last action on the page changed nothing, shown as a banner until the next one: Send verification's refusals
+ * (Story 5.3), a User already blocked or not blocked (Story 5.4), and any action's 401, 403 or failure, with its text.
+ */
+type Notice =
   | { kind: 'alreadyVerified' }
   | { kind: 'hasPassword' }
+  | { kind: 'alreadyBlocked' }
+  | { kind: 'notBlocked' }
   | { kind: 'forbidden' }
   | { kind: 'signedInAgain' }
-  | { kind: 'failed'; failure: Failure }
+  | { kind: 'failed'; text: string; failure: Failure }
   | null;
 
 const MOMENT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -66,13 +74,17 @@ function methodsText(methods: readonly string[], messages: Messages): string {
     .join(', ');
 }
 
-/** A Send verification refusal's words. */
-function refusalText(kind: Exclude<NonNullable<SendRefusal>['kind'], 'failed'>, messages: Messages): string {
+/** A notice's words, but a failure's, which carries its own. */
+function noticeText(kind: Exclude<NonNullable<Notice>['kind'], 'failed'>, messages: Messages): string {
   switch (kind) {
     case 'alreadyVerified':
       return messages.userAlreadyVerified;
     case 'hasPassword':
       return messages.userHasPassword;
+    case 'alreadyBlocked':
+      return messages.userAlreadyBlocked;
+    case 'notBlocked':
+      return messages.userNotBlocked;
     case 'forbidden':
       return messages.actionForbidden;
     case 'signedInAgain':
@@ -80,8 +92,8 @@ function refusalText(kind: Exclude<NonNullable<SendRefusal>['kind'], 'failed'>, 
   }
 }
 
-/** A Session row: the server sends no Session identifier, so its place in the list keys it. */
-type SessionRow = UserSessionResponse & { position: number };
+/** The Session a Revoke opened the modal for, and its row's place, for where focus goes once it is gone. */
+type RevokeTarget = { id: string; index: number };
 
 export interface UserDetailPageProps {
   request: ShellRequest;
@@ -96,13 +108,19 @@ export interface UserDetailPageProps {
  * email as the title with its status badge, whether it is verified, and a stat strip of the last login and the sign-up
  * date. Then the URL-addressable tabs: Details, the Profile card, every missing value "—"; and Sessions & devices, the
  * User's live Sessions as a table, "No active sessions" when there are none, and a note when only the 50 most recent are
- * shown. No Actions menu, Block, Delete, Revoke or Sign out everywhere (Stories 5.4 and 5.5), and no Roles, MFA or
- * History tab. A 404 is "This no longer exists." with a link back to Users, a 403 the forbidden page, and any other
- * failure a banner with Retry. Viewers see the same page under the view-only banner.
+ * shown. No Delete, Roles, Impersonate or Sign out everywhere, and no MFA or History tab. A 404 is "This no longer
+ * exists." with a link back to Users, a 403 the forbidden page, and any other failure a banner with Retry. Viewers see
+ * the same page under the view-only banner, with no action at all.
  *
- * Story 5.3 adds Send verification in the header, only with tenant.users.manage and only for an unverified User: it
- * emails the User a link to set its own password, and says so in a toast. A 409 for a User already verified, or one
- * that already has a password, is a banner saying which; a 404 is the User gone.
+ * Story 5.3 adds Send verification: it emails an unverified User a link to set its own password, and says so in a
+ * toast. A 409 for a User already verified, or one that already has a password, is a banner saying which; a 404 is the
+ * User gone.
+ *
+ * Story 5.4 puts it in an Actions menu, shown only with tenant.users.manage: Send verification email while unverified,
+ * then Block user, which confirms first, or Unblock user, which runs at once. Each toasts and reads the User again. A
+ * Blocked status badge. On Sessions & devices, each row's Revoke and, under the table, Revoke all sessions, each after
+ * a confirmation: a revoked row disappears, with focus on the row taking its place or the tab. Errors as
+ * DeleteApplicationModal handles them; a User already blocked or not blocked is a banner, and the page reads it again.
  */
 export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProps) {
   const messages = useMessages();
@@ -112,68 +130,159 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   const canManage = has('tenant.users.manage');
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [sending, setSending] = useState(false);
-  const [sendRefusal, setSendRefusal] = useState<SendRefusal>(null);
+  // A read after an action: the page stays as it is until the answer arrives, and its notice stays.
+  const [reread, setReread] = useState(0);
+  const quiet = useRef(false);
+  const [notice, setNotice] = useState<Notice>(null);
+  const [blocking, setBlocking] = useState(false);
+  const [revoking, setRevoking] = useState<RevokeTarget | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
+  // Where focus goes when the Revoke that opened the modal is gone with its row.
+  const focusAfter = useRef<number | null>(null);
   // Set at once, before React re-renders, so a second press sends nothing.
   const inFlight = useRef(false);
 
-  // Another User, or the same one read again, starts with no refusal showing.
+  // Another User, or the same one read again by Retry, starts with no notice showing.
   useEffect(() => {
-    setSendRefusal(null);
+    setNotice(null);
   }, [tenantId, userId, attempt]);
 
-  async function sendVerification() {
-    if (inFlight.current) return;
+  function readAgain() {
+    quiet.current = true;
+    setReread((n) => n + 1);
+  }
+
+  /** Runs one of the menu's direct actions once, and returns how it ended, or nothing for a press while one runs. */
+  async function direct(call: () => Promise<ApiResult<unknown>>) {
+    if (inFlight.current) return undefined;
     inFlight.current = true;
-    setSending(true);
-    setSendRefusal(null);
-    let result;
+    setNotice(null);
+    let answer;
     try {
-      result = await request('post', () => api.sendUserVerification(tenantId, userId));
+      answer = await request('post', call);
     } catch {
-      result = null;
+      answer = null;
     }
     inFlight.current = false;
-    setSending(false);
+    return answer;
+  }
 
-    if (result?.ok && result.status === 202) {
+  async function sendVerification() {
+    const answer = await direct(() => api.sendUserVerification(tenantId, userId));
+    if (answer === undefined) return;
+    if (answer?.ok && answer.status === 202) {
       toast(messages.userVerificationSent);
       return;
     }
-    if (result === null) {
-      setSendRefusal({ kind: 'failed', failure: { code: 'unavailable', traceId: '' } });
+    const problem = answer && !answer.ok ? answer.problem : null;
+    if (answer?.status === 409 && problem?.code === 'user_already_verified') {
+      setNotice({ kind: 'alreadyVerified' });
       return;
     }
-    if (result.status === 401) {
-      // The renewal brought the Admin back and didn't send it again.
-      setSendRefusal({ kind: 'signedInAgain' });
+    if (answer?.status === 409 && problem?.code === 'user_has_password') {
+      setNotice({ kind: 'hasPassword' });
       return;
     }
-    const problem = result.ok ? null : result.problem;
-    // The shell's banner names both Tenants: nothing was sent.
-    if (result.status === 409 && problem?.code === 'tenant_mismatch') return;
-    if (result.status === 409 && problem?.code === 'user_already_verified') {
-      setSendRefusal({ kind: 'alreadyVerified' });
+    const outcome = userActionOutcome(answer);
+    // A 202 was the only success, so a 204 is a failure here too.
+    if (outcome.kind === 'done') setNotice({ kind: 'failed', text: messages.userSendVerificationFailed, failure: failureOf(answer) });
+    else refuse(outcome, messages.userSendVerificationFailed);
+  }
+
+  async function unblock() {
+    const answer = await direct(() => api.unblockUser(tenantId, userId));
+    if (answer === undefined) return;
+    const outcome = userActionOutcome(answer);
+    if (outcome.kind === 'done') {
+      toast(messages.userUnblocked);
+      readAgain();
       return;
     }
-    if (result.status === 409 && problem?.code === 'user_has_password') {
-      setSendRefusal({ kind: 'hasPassword' });
+    refuse(outcome, messages.userUnblockFailed);
+  }
+
+  /** An action that didn't end as asked: the page shows why, or reads the User again for one already changed. */
+  function refuse(outcome: ReturnType<typeof userActionOutcome>, failedText: string) {
+    switch (outcome.kind) {
+      case 'done':
+        return;
+      case 'gone':
+        setLoad({ kind: 'notFound' });
+        return;
+      case 'mismatch':
+        // The shell's banner names both Tenants: nothing changed.
+        return;
+      case 'alreadyBlocked':
+      case 'notBlocked':
+        setNotice({ kind: outcome.kind });
+        readAgain();
+        return;
+      case 'signedInAgain':
+      case 'forbidden':
+        setNotice({ kind: outcome.kind });
+        return;
+      case 'failed':
+        setNotice({ kind: 'failed', text: failedText, failure: outcome.failure });
+    }
+  }
+
+  function blocked(end: UserActionEnd) {
+    setBlocking(false);
+    if (end.kind === 'done') {
+      toast(messages.userBlocked);
+      readAgain();
       return;
     }
-    if (result.status === 404) {
-      setLoad({ kind: 'notFound' });
+    refuse(end, messages.userBlockFailed);
+  }
+
+  /** Takes a revoked, or already ended, Session's row away, and moves focus as it goes. */
+  function dropSession(target: RevokeTarget) {
+    setLoad((current) => {
+      if (current.kind !== 'ready') return current;
+      const sessions = current.user.sessions;
+      focusAfter.current = focusAfterRevoke(target.index, sessions.length);
+      return { kind: 'ready', user: { ...current.user, sessions: sessions.filter((session) => session.id !== target.id) } };
+    });
+  }
+
+  function revoked(end: UserActionEnd) {
+    const target = revoking;
+    if (target === null) return;
+    // A 404 is a Session that already ended, by sign-out or an earlier answer that didn't arrive: its row goes too.
+    if (end.kind === 'done' || end.kind === 'gone') {
+      dropSession(target);
+      if (end.kind === 'done') toast(messages.userSessionRevoked);
+    }
+    setRevoking(null);
+    if (end.kind !== 'done' && end.kind !== 'gone') refuse(end, messages.userSessionRevokeFailed);
+  }
+
+  function revokedAll(end: UserActionEnd) {
+    setRevokingAll(false);
+    if (end.kind === 'done') {
+      setLoad((current) => (current.kind === 'ready' ? { kind: 'ready', user: { ...current.user, sessions: [], moreSessions: false } } : current));
+      toast(messages.userSessionsRevokedAll);
+      readAgain();
       return;
     }
-    if (result.status === 403) {
-      setSendRefusal({ kind: 'forbidden' });
-      return;
+    refuse(end, messages.userSessionsRevokeAllFailed);
+  }
+
+  /** The element focus goes to once a revoked row is gone: the row now in its place, or the selected tab. */
+  function afterRevokeFocus(): HTMLElement | null {
+    const index = focusAfter.current;
+    if (index !== null) {
+      const revoke = document.querySelectorAll<HTMLElement>('[data-testid="user-session-revoke"]')[index];
+      if (revoke) return revoke;
     }
-    setSendRefusal({ kind: 'failed', failure: failureOf(result) });
+    return document.querySelector<HTMLElement>('[data-testid="user-page"] [role="tab"][aria-selected="true"]');
   }
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoad({ kind: 'loading' });
+    if (quiet.current) quiet.current = false;
+    else setLoad({ kind: 'loading' });
 
     void (async () => {
       let result;
@@ -192,7 +301,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
     })();
 
     return () => controller.abort();
-  }, [request, tenantId, userId, attempt]);
+  }, [request, tenantId, userId, attempt, reread]);
 
   if (load.kind === 'forbidden') return <ForbiddenPage code={load.failure.code} traceId={load.failure.traceId} />;
 
@@ -284,13 +393,44 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
     [messages.userLastLogin, ready.lastLoginAt ? moment(ready.lastLoginAt) : '—', 'user-detail-last-login'],
   ];
 
-  const columns: DataTableColumn<SessionRow>[] = [
+  const columns: DataTableColumn<UserSessionResponse>[] = [
     { key: 'signedIn', header: messages.userSessionSignedIn, rowHeader: true, cell: (row) => moment(row.authenticatedAt) },
     { key: 'started', header: messages.userSessionStarted, cell: (row) => moment(row.startedAt) },
     { key: 'method', header: messages.userSessionMethod, cell: (row) => methodsText(row.methods, messages) },
     { key: 'connection', header: messages.userSessionConnection, cell: (row) => connectionText(row.connection, messages) },
     { key: 'expires', header: messages.userSessionExpires, cell: (row) => moment(row.expiresAt) },
   ];
+  if (canManage) {
+    columns.push({
+      key: 'actions',
+      header: messages.userSessionActions,
+      cell: (row) => (
+        <Button
+          size="sm"
+          onClick={() => setRevoking({ id: row.id, index: ready.sessions.findIndex((session) => session.id === row.id) })}
+          data-testid="user-session-revoke"
+        >
+          {messages.userSessionRevoke}
+        </Button>
+      ),
+    });
+  }
+
+  const actionLabels = {
+    sendVerification: messages.userSendVerification,
+    block: messages.userBlock,
+    unblock: messages.userUnblock,
+  } as const;
+  const actions: MenuItem[] = userActions(ready.status, canManage).map((action) => ({
+    key: action,
+    label: actionLabels[action],
+    tone: action === 'block' ? ('destructive' as const) : undefined,
+    onSelect: () => {
+      if (action === 'sendVerification') void sendVerification();
+      else if (action === 'block') setBlocking(true);
+      else void unblock();
+    },
+  }));
 
   return (
     <SectionPage
@@ -309,24 +449,22 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
         </span>
       }
       actions={
-        canSendVerification(ready.status, canManage) ? (
-          <Button variant="primary" pending={sending} onClick={() => void sendVerification()} data-testid="user-send-verification">
-            {messages.userSendVerification}
-          </Button>
+        actions.length > 0 ? (
+          <Menu label={messages.userActions} items={actions} variant="secondary" align="end" data-testid="user-actions" />
         ) : undefined
       }
       data-testid="user-page"
     >
       {banner}
-      {sendRefusal !== null && (
-        <Banner tone="bad" className={styles.wide} data-testid="user-send-verification-failed">
-          {sendRefusal.kind === 'failed' ? (
+      {notice !== null && (
+        <Banner tone="bad" className={styles.wide} data-testid="user-action-failed">
+          {notice.kind === 'failed' ? (
             <>
-              <p>{messages.userSendVerificationFailed}</p>
-              <ErrorReference code={sendRefusal.failure.code || 'unavailable'} traceId={sendRefusal.failure.traceId} />
+              <p>{notice.text}</p>
+              <ErrorReference code={notice.failure.code || 'unavailable'} traceId={notice.failure.traceId} />
             </>
           ) : (
-            refusalText(sendRefusal.kind, messages)
+            noticeText(notice.kind, messages)
           )}
         </Banner>
       )}
@@ -376,8 +514,8 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
                     caption={messages.userSessionsCaption}
                     hideCaption
                     columns={columns}
-                    rows={ready.sessions.map((session, position) => ({ ...session, position }))}
-                    rowKey={(row) => String(row.position)}
+                    rows={ready.sessions}
+                    rowKey={(row) => row.id}
                     pageSize={Math.max(ready.sessions.length, 1)}
                     empty={<EmptyState message={messages.userSessionsEmpty} />}
                   />
@@ -386,12 +524,57 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
                       {messages.userSessionsMore}
                     </p>
                   )}
+                  {canManage && ready.sessions.length > 0 && (
+                    <div>
+                      <Button onClick={() => setRevokingAll(true)} data-testid="user-sessions-revoke-all">
+                        {messages.userSessionsRevokeAll}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ),
             },
           ]}
         />
       </div>
+      <BlockUserModal
+        user={blocking ? { id: ready.id, email: ready.email ?? null } : null}
+        request={request}
+        tenantId={tenantId}
+        send={api.blockUser}
+        onClose={() => setBlocking(false)}
+        onEnd={blocked}
+      />
+      <UserActionModal
+        open={revoking !== null}
+        subject={revoking?.id ?? null}
+        title={messages.userSessionRevokeTitle}
+        body={messages.userSessionRevokeBody}
+        confirmLabel={messages.userSessionRevokeConfirm}
+        failedText={messages.userSessionRevokeFailed}
+        request={request}
+        method="delete"
+        send={() => api.revokeUserSession(tenantId, userId, revoking!.id)}
+        onClose={() => setRevoking(null)}
+        onEnd={revoked}
+        fallbackFocus={afterRevokeFocus}
+        data-testid="revoke-session"
+      />
+      <UserActionModal
+        open={revokingAll}
+        subject={revokingAll ? userId : null}
+        title={messages.userSessionsRevokeAllTitle}
+        body={messages.userSessionsRevokeAllBody}
+        confirmLabel={messages.userSessionsRevokeAllConfirm}
+        failedText={messages.userSessionsRevokeAllFailed}
+        request={request}
+        method="delete"
+        send={() => api.revokeUserSessions(tenantId, userId)}
+        onClose={() => setRevokingAll(false)}
+        onEnd={revokedAll}
+        fallbackFocus={() => document.querySelector<HTMLElement>('[data-testid="user-page"] [role="tab"][aria-selected="true"]')}
+        data-testid="revoke-sessions"
+      />
     </SectionPage>
   );
 }

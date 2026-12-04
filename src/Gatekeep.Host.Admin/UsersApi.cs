@@ -30,7 +30,7 @@ public sealed class UserResponse
     /// <summary><c>database</c> when it holds a password on the Tenant's database Connection, else null.</summary>
     public required string? Connection { get; init; }
 
-    /// <summary><c>unverified</c> (its email isn't verified) or <c>active</c>.</summary>
+    /// <summary><c>blocked</c> (an Admin blocked it, Story 5.4), else <c>unverified</c> (its email isn't verified) or <c>active</c>.</summary>
     public required string Status { get; init; }
 
     /// <summary>When it was created, ISO 8601 in UTC.</summary>
@@ -47,11 +47,17 @@ public sealed class UserListResponse
 }
 
 /// <summary>
-/// One of a User's live Sessions as the User detail shows it (Story 5.2). Never its <c>ses_</c> ID, row ID, identifier,
-/// hash or end reason.
+/// One of a User's live Sessions as the User detail shows it (Story 5.2). Never its identifier (the session cookie's value),
+/// its hash or its end reason.
 /// </summary>
 public sealed class UserSessionResponse
 {
+    /// <summary>
+    /// Its public ID, <c>ses_</c> and 26 base32 characters (Story 5.4): the <c>sid</c> its ID tokens carry, never the session
+    /// cookie's value. Revoke one Session by it.
+    /// </summary>
+    public required string Id { get; init; }
+
     /// <summary>When the Session started, ISO 8601 in UTC.</summary>
     public required string StartedAt { get; init; }
 
@@ -86,7 +92,7 @@ public sealed class UserDetailResponse
     /// <summary><c>database</c> when it holds a password on the Tenant's database Connection, else null.</summary>
     public required string? Connection { get; init; }
 
-    /// <summary><c>unverified</c> (its email isn't verified) or <c>active</c>.</summary>
+    /// <summary><c>blocked</c> (an Admin blocked it, Story 5.4), else <c>unverified</c> (its email isn't verified) or <c>active</c>.</summary>
     public required string Status { get; init; }
 
     /// <summary>When it was created, ISO 8601 in UTC.</summary>
@@ -123,6 +129,9 @@ internal static partial class UsersApi
 
     /// <summary>The route value naming one User: its <c>usr_</c> ID.</summary>
     public const string UserRouteValue = "userId";
+
+    /// <summary>The route value naming one of a User's Sessions: its <c>ses_</c> ID (Story 5.4).</summary>
+    public const string SessionRouteValue = "sessionId";
 
     /// <summary>The most live Sessions a User detail lists (Story 5.2).</summary>
     public const int SessionLimit = 50;
@@ -351,6 +360,169 @@ internal static partial class UsersApi
     }
 
     /// <summary>
+    /// Block (Story 5.4, FR-31, FR-48): the User's block mark, its event, and the end of every Session and Token Family of the
+    /// User through the one revocation path, in one transaction in the path Tenant's own scope; 204. A User blocked already
+    /// is 409 <c>user_already_blocked</c>. A malformed ID is the same 404 as an unknown one, or another Tenant's.
+    /// </summary>
+    public static Task BlockAsync(HttpContext context, AdminApiServices services) =>
+        BlockOrUnblockAsync(context, services, block: true);
+
+    /// <summary>
+    /// Unblock (Story 5.4): the User's block mark cleared and its event, in one transaction; 204. Nothing is revoked. A User
+    /// not blocked is 409 <c>user_not_blocked</c>.
+    /// </summary>
+    public static Task UnblockAsync(HttpContext context, AdminApiServices services) =>
+        BlockOrUnblockAsync(context, services, block: false);
+
+    /// <summary>
+    /// Revoke one Session (Story 5.4, FR-48): the Session named by its <c>ses_</c> ID ends and its Token Families are revoked
+    /// through the one revocation path, in one transaction; 204. A malformed ID, or one that isn't a Session of this User
+    /// that hasn't ended, in this Tenant, is 404.
+    /// </summary>
+    public static async Task RevokeSessionAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        // Malformed IDs name nothing: the same 404 as unknown ones, after the capability, before the database.
+        if (!PublicId.TryParse(PublicIdType.User, context.GetRouteValue(UserRouteValue) as string, out var userId)
+            || !PublicId.TryParse(PublicIdType.Session, context.GetRouteValue(SessionRouteValue) as string, out var sessionId))
+        {
+            await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+            return;
+        }
+
+        await RevokeAsync(
+            context,
+            (scope, ct) => services.Users.RevokeSessionAsync(
+                scope, AdminRequestChecks.Principal(context), path.Grant, path.TenantId, userId, sessionId, ct),
+            services,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Revoke all Sessions (Story 5.4, FR-48): every Session of the User ends and every Token Family anchored to them is
+    /// revoked through the one revocation path, in one transaction; 204, even with no live Session.
+    /// </summary>
+    public static async Task RevokeSessionsAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        if (!PublicId.TryParse(PublicIdType.User, context.GetRouteValue(UserRouteValue) as string, out var userId))
+        {
+            await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+            return;
+        }
+
+        await RevokeAsync(
+            context,
+            (scope, ct) => services.Users.RevokeSessionsAsync(
+                scope, AdminRequestChecks.Principal(context), path.Grant, path.TenantId, userId, ct),
+            services,
+            cancellationToken);
+    }
+
+    private static async Task BlockOrUnblockAsync(HttpContext context, AdminApiServices services, bool block)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        // A malformed ID names no User: the same 404 as an unknown one, after the capability, before the database.
+        if (!PublicId.TryParse(PublicIdType.User, context.GetRouteValue(UserRouteValue) as string, out var userId))
+        {
+            await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+            return;
+        }
+
+        UserBlockActionStatus status;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            var principal = AdminRequestChecks.Principal(context);
+            status = block
+                ? await services.Users.BlockAsync(scope.CreateCommandContext(), principal, path.Grant, path.TenantId, userId, cancellationToken)
+                : await services.Users.UnblockAsync(scope.CreateCommandContext(), principal, path.Grant, path.TenantId, userId, cancellationToken);
+
+            if (status == UserBlockActionStatus.Done)
+            {
+                // The mark, its event and (for a Block) the revocation are written: a client gone now mustn't undo them.
+                await scope.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        switch (status)
+        {
+            case UserBlockActionStatus.Done:
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+                return;
+
+            case UserBlockActionStatus.NotFound:
+                await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+                return;
+
+            case UserBlockActionStatus.AlreadyBlocked:
+                await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.UserAlreadyBlocked);
+                return;
+
+            case UserBlockActionStatus.NotBlocked:
+                await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.UserNotBlocked);
+                return;
+
+            default:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+        }
+    }
+
+    private static async Task RevokeAsync(
+        HttpContext context,
+        Func<CommandContext, CancellationToken, Task<UserSessionRevokeStatus>> revoke,
+        AdminApiServices services,
+        CancellationToken cancellationToken)
+    {
+        UserSessionRevokeStatus status;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            status = await revoke(scope.CreateCommandContext(), cancellationToken);
+
+            if (status == UserSessionRevokeStatus.Done)
+            {
+                // The Sessions' ends, the revoked families and the event are written: a client gone now mustn't undo them.
+                await scope.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        switch (status)
+        {
+            case UserSessionRevokeStatus.Done:
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+                return;
+
+            case UserSessionRevokeStatus.NotFound:
+                await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+                return;
+
+            default:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+        }
+    }
+
+    /// <summary>
     /// The search a query string names: <c>field</c> and <c>value</c> both or neither, each at most once and non-empty, and
     /// a <c>usr_</c> cursor at most once. False when any of it is malformed.
     /// </summary>
@@ -393,6 +565,7 @@ internal static partial class UsersApi
             {
                 ManagementContract.UserStatusUnverified => new UserSearch(Verified: false),
                 ManagementContract.UserStatusActive => new UserSearch(Verified: true),
+                ManagementContract.UserStatusBlocked => new UserSearch(Blocked: true),
                 _ => null,
             },
             _ => null,
@@ -427,6 +600,7 @@ internal static partial class UsersApi
         LastLoginAt = detail.LastLoginAt is { } last ? ApplicationsApi.Timestamp(last) : null,
         Sessions = [.. detail.Sessions.Select(s => new UserSessionResponse
         {
+            Id = PublicId.Format(PublicIdType.Session, s.Id),
             StartedAt = ApplicationsApi.Timestamp(s.StartedAt),
             AuthenticatedAt = ApplicationsApi.Timestamp(s.AuthenticatedAt),
             Methods = s.Methods,
