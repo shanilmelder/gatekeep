@@ -25,6 +25,7 @@ internal static class StoredKinds
         "user" => AuditTargetKind.User,
         "client" => AuditTargetKind.Client,
         "api" => AuditTargetKind.Api,
+        "role" => AuditTargetKind.Role,
         _ => throw new InvalidOperationException("An audit event has an unknown target kind."),
     };
 }

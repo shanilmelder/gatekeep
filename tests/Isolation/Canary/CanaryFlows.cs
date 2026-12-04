@@ -591,6 +591,32 @@ internal static class CanaryFlows
             + "held or returned; refusals are logged by fixed code only, never a value.",
             "Story 3.7 build review",
             new DateOnly(2026, 11, 14)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/roles"),
+            "The list reads the path Tenant's Roles' IDs, names, descriptions and Permission counts; the create takes a name and "
+            + "a description only, writes the row and an ID-only event. A Role holds no credential, and refusals are logged by "
+            + "fixed code only, never the name or description.",
+            "Story 5.6 build review",
+            new DateOnly(2026, 12, 4)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/roles/{roleId}"),
+            "The read has no body and writes nothing; the rename takes a name and a description only; the deletion has no body. "
+            + "Each write changes Role rows and writes an ID-only event. Answers carry the Role and its Permissions' API IDs, "
+            + "names, identifiers, values and descriptions, never a credential; refusals are logged by fixed code only.",
+            "Story 5.6 build review",
+            new DateOnly(2026, 12, 4)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/roles/{roleId}/permissions"),
+            "The add takes an API ID and a resource:action value only, writes one row and an ID-only event, and answers 204. "
+            + "Refusals are logged by fixed code only, never the value.",
+            "Story 5.6 build review",
+            new DateOnly(2026, 12, 4)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}"),
+            "The removal has no body: it deletes one row and writes an ID-only event, answering 204. Refusals are logged by "
+            + "fixed code only, never the value.",
+            "Story 5.6 build review",
+            new DateOnly(2026, 12, 4)),
     ];
 
     /// <summary>Every production surface: the job and Operation registries, the Cli's commands and the hosts.</summary>

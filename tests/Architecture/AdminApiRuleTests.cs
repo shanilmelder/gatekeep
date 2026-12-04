@@ -191,6 +191,16 @@ public class AdminApiRuleTests
         "api_grant",
         new[] { "gk_admin DELETE", "gk_admin INSERT", "gk_admin SELECT", "gk_hosted SELECT", "gk_worker DELETE" },
         new[] { "gk_worker SELECT application_id,tenant_id" })]
+    // Story 5.6: gk_admin creates, renames and deletes Roles and adds and removes their Permissions, never updating one;
+    // gk_worker only purges, reading tenant_id; gk_hosted reads nothing until Story 5.7.
+    [InlineData(
+        "role",
+        new[] { "gk_admin DELETE", "gk_admin INSERT", "gk_admin SELECT", "gk_worker DELETE" },
+        new[] { "gk_admin UPDATE description,name", "gk_worker SELECT tenant_id" })]
+    [InlineData(
+        "role_permission",
+        new[] { "gk_admin DELETE", "gk_admin INSERT", "gk_admin SELECT", "gk_worker DELETE" },
+        new[] { "gk_worker SELECT tenant_id" })]
     public void Registry_holds_APIs_and_Permissions_to_their_grants(string table, string[] grants, string[] columns)
     {
         var entry = Entry(table);

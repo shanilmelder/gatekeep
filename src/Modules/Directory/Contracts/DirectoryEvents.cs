@@ -104,6 +104,36 @@ public static class DirectoryEvents
         "A machine-to-machine Application's authorization on an API was removed: its next token for the API carries no Permission. Names the API only. Removing a grant that doesn't exist writes no event.",
         AuditOutcome.Success);
 
+    /// <summary>Written when an Editor, Owner or machine client creates a Role (Story 5.6, FR-32). The target is the Role.</summary>
+    public static readonly AuditEventDefinition RoleCreated = new(
+        new AuditTypeCode("directory.role.created"),
+        "A Role was created. Names the Role only.",
+        AuditOutcome.Success);
+
+    /// <summary>Written when a Role's name or description changes (Story 5.6). A save that changes nothing writes no event. The target is the Role.</summary>
+    public static readonly AuditEventDefinition RoleUpdated = new(
+        new AuditTypeCode("directory.role.updated"),
+        "A Role's name or description was changed. Names the Role only. A save that changes nothing writes no event.",
+        AuditOutcome.Success);
+
+    /// <summary>Written when a Role is deleted, with every Permission it held (Story 5.6). The target is the Role.</summary>
+    public static readonly AuditEventDefinition RoleDeleted = new(
+        new AuditTypeCode("directory.role.deleted"),
+        "A Role was deleted, with every Permission it held. Names the Role only.",
+        AuditOutcome.Success);
+
+    /// <summary>Written when one of an API's Permissions is added to a Role (Story 5.6). The target is the Role.</summary>
+    public static readonly AuditEventDefinition RolePermissionAdded = new(
+        new AuditTypeCode("directory.role.permission_added"),
+        "One of an API's Permissions was added to a Role. Names the Role only.",
+        AuditOutcome.Success);
+
+    /// <summary>Written when a Permission is removed from a Role (Story 5.6). The target is the Role.</summary>
+    public static readonly AuditEventDefinition RolePermissionRemoved = new(
+        new AuditTypeCode("directory.role.permission_removed"),
+        "A Permission was removed from a Role, or from its API while the Role held it. Names the Role only.",
+        AuditOutcome.Success);
+
     /// <summary>
     /// Written when an Editor, Owner or machine client turns sign-up on or off for the Tenant's database Connection (Story
     /// 4.6, FR-17). A save that changes nothing writes no event. The target is the Tenant, which has exactly one.

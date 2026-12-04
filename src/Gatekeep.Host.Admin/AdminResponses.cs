@@ -35,7 +35,7 @@ public sealed class ApiProblem
     public string? Detail { get; init; }
 }
 
-/// <summary>One refused line or field of an Application settings save (Story 3.2) or tokens save (Story 3.4), an API write (Story 3.6) or an email provider save (Story 4.4).</summary>
+/// <summary>One refused line or field of an Application settings save (Story 3.2) or tokens save (Story 3.4), an API write (Story 3.6), an email provider save (Story 4.4) or a Role write (Story 5.6).</summary>
 public sealed class ApiProblemError
 {
     /// <summary>
@@ -202,13 +202,27 @@ internal static class AdminResponses
     public const string PermissionLimitReached = "permission_limit_reached";
 
     /// <summary>
-    /// A Permission add or removal on the built-in Management API, whose Permissions are fixed (Story 3.6), and from Story
-    /// 3.7 a grant on it, which only a Tenant Owner makes (Epic 17). Nothing was written.
+    /// A Permission add or removal on the built-in Management API, whose Permissions are fixed (Story 3.6), from Story
+    /// 3.7 a grant on it, which only a Tenant Owner makes (Epic 17), and from Story 5.6 one of its Permissions added to a
+    /// Role. Nothing was written.
     /// </summary>
     public const string ApiBuiltIn = "api_built_in";
 
     /// <summary>A grant on an API for an Application that isn't a machine-to-machine one (Story 3.7). Nothing was written.</summary>
     public const string ApplicationNotMachine = "application_not_machine";
+
+    /// <summary>
+    /// A Role write (Story 5.6) that is malformed: not JSON, over its size cap, a field missing or of the wrong type (no
+    /// errors), or a field that breaks a rule, names no Permission of the Tenant, or a Role at its limit (errors name
+    /// each). Nothing was written.
+    /// </summary>
+    public const string RoleInvalid = "role_invalid";
+
+    /// <summary>A Role create or rename to a name another of the Tenant's Roles has, compared case-insensitively (Story 5.6). Nothing was written.</summary>
+    public const string RoleNameTaken = "role_name_taken";
+
+    /// <summary>A Role Permission add for a Permission the Role holds already (Story 5.6). Nothing was written.</summary>
+    public const string RolePermissionTaken = "role_permission_taken";
 
     /// <summary>
     /// An email provider save (Story 4.4) that is malformed: not JSON, over its size cap or a top-level member of the
@@ -348,6 +362,9 @@ internal static class AdminResponses
         UserHasPassword,
         UserAlreadyBlocked,
         UserNotBlocked,
+        RoleInvalid,
+        RoleNameTaken,
+        RolePermissionTaken,
     ];
 
     /// <summary>The Session cookie, expired: sent with a sign-out and a 401 for a stale cookie.</summary>

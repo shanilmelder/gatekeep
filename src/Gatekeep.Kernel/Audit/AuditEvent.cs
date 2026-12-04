@@ -9,6 +9,9 @@ public enum AuditTargetKind
 
     /// <summary>An API, a resource server of the Tenant (Story 3.6).</summary>
     Api,
+
+    /// <summary>A Role, a bundle of the Tenant's API Permissions (Story 5.6).</summary>
+    Role,
 }
 
 /// <summary>

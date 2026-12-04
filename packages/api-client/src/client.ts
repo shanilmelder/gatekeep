@@ -97,6 +97,18 @@ export type AddApiPermissionRequest = components['schemas']['AddApiPermissionReq
 export type ApiGrant = components['schemas']['ApiGrantResponse'];
 /** The Permissions to grant a machine-to-machine Application on an API (Story 3.7): they replace what it holds. */
 export type SetApiGrantRequest = components['schemas']['SetApiGrantRequest'];
+/** One Role of the Tenant (Story 5.6): its `rol_` ID, name, description and how many Permissions it holds. */
+export type RoleResponse = components['schemas']['RoleResponse'];
+/** One Role with the Permissions it holds, ordered by API name then value (Story 5.6). */
+export type RoleDetailResponse = components['schemas']['RoleDetailResponse'];
+/** A page of the Tenant's Roles, by name (Story 5.6). */
+export type RoleListResponse = components['schemas']['RoleListResponse'];
+/** One Permission a Role holds (Story 5.6): its API's ID, name and identifier, its value and description. */
+export type RolePermissionResponse = components['schemas']['RolePermissionResponse'];
+export type CreateRoleRequest = components['schemas']['CreateRoleRequest'];
+/** A Role save (Story 5.6): a field left out keeps its value. */
+export type UpdateRoleRequest = components['schemas']['UpdateRoleRequest'];
+export type AddRolePermissionRequest = components['schemas']['AddRolePermissionRequest'];
 /** The Tenant's email provider (Story 4.4): `configured` only when it has none, and never its secret. */
 export type EmailProviderResponse = components['schemas']['EmailProviderResponse'];
 /** An email provider's non-secret settings: only its kind's members (Story 4.4). */
@@ -672,6 +684,55 @@ export function createApiClient(options: ApiClientOptions = {}) {
     removeApiGrant: (tenantId: string, apiId: string, applicationId: string) =>
       request(
         `/api/v1/tenants/${encodeURIComponent(tenantId)}/apis/${encodeURIComponent(apiId)}/grants/${encodeURIComponent(applicationId)}` as '/api/v1/tenants/{tenantId}/apis/{apiId}/grants/{applicationId}',
+        'delete',
+      ),
+    /**
+     * One page of the Tenant's Roles (Story 5.6): by name, 50 a page. `cursor` is the previous page's `nextCursor`; it
+     * and the Tenant's ID go into the URL encoded.
+     */
+    listRoles: (tenantId: string, cursor?: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/roles${
+          cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`
+        }` as '/api/v1/tenants/{tenantId}/roles',
+        'get',
+      ),
+    /** One of the Tenant's Roles by its `rol_` ID, with the Permissions it holds (Story 5.6). Both IDs go into the path encoded. */
+    getRole: (tenantId: string, roleId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/roles/${encodeURIComponent(roleId)}` as '/api/v1/tenants/{tenantId}/roles/{roleId}',
+        'get',
+      ),
+    /** Creates a Role with a name and an optional description (Story 5.6): a 201 with it. A taken name is 409 role_name_taken. */
+    createRole: (tenantId: string, body: CreateRoleRequest) =>
+      request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/roles` as '/api/v1/tenants/{tenantId}/roles', 'post', body),
+    /** Renames a Role or changes its description (Story 5.6): a field left out keeps its value. Both IDs go into the path encoded. */
+    updateRole: (tenantId: string, roleId: string, body: UpdateRoleRequest) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/roles/${encodeURIComponent(roleId)}` as '/api/v1/tenants/{tenantId}/roles/{roleId}',
+        'patch',
+        body,
+      ),
+    /** Deletes a Role and every Permission it holds (Story 5.6): a 204. Both IDs go into the path encoded. */
+    deleteRole: (tenantId: string, roleId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/roles/${encodeURIComponent(roleId)}` as '/api/v1/tenants/{tenantId}/roles/{roleId}',
+        'delete',
+      ),
+    /**
+     * Adds one of an API's Permissions to a Role (Story 5.6): a 204. A Permission the Role holds already is 409
+     * role_permission_taken; the built-in Management API's is 409 api_built_in. Both IDs go into the path encoded.
+     */
+    addRolePermission: (tenantId: string, roleId: string, body: AddRolePermissionRequest) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/roles/${encodeURIComponent(roleId)}/permissions` as '/api/v1/tenants/{tenantId}/roles/{roleId}/permissions',
+        'post',
+        body,
+      ),
+    /** Removes a Permission from a Role by its API and value (Story 5.6): a 204. Every ID and the value go into the path encoded. */
+    removeRolePermission: (tenantId: string, roleId: string, apiId: string, value: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/roles/${encodeURIComponent(roleId)}/permissions/${encodeURIComponent(apiId)}/${encodeURIComponent(value)}` as '/api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}',
         'delete',
       ),
     /** The Tenant's email provider without its secret (Story 4.4): `{ configured: false }` when it has none. Its ID goes into the path encoded. */

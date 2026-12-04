@@ -594,7 +594,7 @@ test.describe('Users', () => {
     await expect(page.getByTestId('users-create')).toHaveText('Create user');
   });
 
-  test('the sidebar lists User management, Users only with tenant.users.read', async ({ page }) => {
+  test('the sidebar lists Users under User management only with tenant.users.read', async ({ page }) => {
     const api = await answerApi(page);
     await page.goto(`/tenants/${TENANT}/settings`);
     await expect(heading(page)).toHaveText('Tenant settings');
@@ -608,7 +608,9 @@ test.describe('Users', () => {
     api.state.tenantCapabilities = ['tenant.configuration.read'];
     await page.goto(`/tenants/${TENANT}/settings`);
     await expect(heading(page)).toHaveText('Tenant settings');
-    await expect(nav(page).getByRole('button', { name: 'User management' })).toHaveCount(0);
+    // Story 5.6: the group still holds Roles, which tenant.configuration.read reads; Users is gone from it.
+    await nav(page).getByRole('button', { name: 'User management' }).click();
+    await expect(nav(page).getByRole('link', { name: 'Roles' })).toBeVisible();
     await expect(nav(page).getByRole('link', { name: 'Users' })).toHaveCount(0);
 
     // Typed in, the page is forbidden and reads nothing.

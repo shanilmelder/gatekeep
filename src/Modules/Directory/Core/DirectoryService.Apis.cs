@@ -166,8 +166,9 @@ internal sealed partial class DirectoryService
         }
 
         // Story 3.7: its grants go with it, in this same command, never by a cascade; the foreign key refuses the
-        // Permission's delete while any is left. Under the API's lock, no grant of it can be added meanwhile.
-        if (value is null || !await ApiRows.DeletePermissionAsync(context, apiId, value, cancellationToken))
+        // Permission's delete while any is left. Under the API's lock, no grant of it can be added meanwhile. Story 5.6:
+        // so do the Roles' holds of it, which a Role's add makes under the same lock.
+        if (value is null || await ApiRows.DeletePermissionAsync(context, apiId, value, cancellationToken) is not { } roles)
         {
             return new PermissionWrite(PermissionWriteStatus.NotFound);
         }
@@ -177,6 +178,16 @@ internal sealed partial class DirectoryService
             new AuditEvent(DirectoryEvents.ApiPermissionRemoved.Code, actor, AuditTargetKind.Api, apiId),
             detail: null,
             cancellationToken);
+
+        // Each Role that held it lost a Permission too, by the same actor in the same command: its own trail says so.
+        foreach (var roleId in roles)
+        {
+            await _audit.AppendAsync(
+                context,
+                new AuditEvent(DirectoryEvents.RolePermissionRemoved.Code, actor, AuditTargetKind.Role, roleId),
+                detail: null,
+                cancellationToken);
+        }
 
         return new PermissionWrite(PermissionWriteStatus.Done, await ApiRows.PermissionsAsync(context, apiId, cancellationToken));
     }
@@ -372,6 +383,10 @@ internal static class ApiRows
     private const string DeletePermissionGrants =
         "DELETE FROM api_grant WHERE tenant_id = @tenant_id AND api_id = @api_id AND value = @value";
 
+    // Story 5.6: and the Roles holding it, so role_permission's foreign key holds too; which Roles, for their events.
+    private const string DeletePermissionRoles =
+        "DELETE FROM role_permission WHERE tenant_id = @tenant_id AND api_id = @api_id AND value = @value RETURNING role_id";
+
     private const string DeletePermission =
         "DELETE FROM permission WHERE tenant_id = @tenant_id AND api_id = @api_id AND value = @value";
 
@@ -495,8 +510,11 @@ internal static class ApiRows
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
-    /// <summary>Deletes the Permission and, first, every grant of it (Story 3.7). Whether the Permission was there.</summary>
-    public static async Task<bool> DeletePermissionAsync(CommandContext context, Guid apiId, string value, CancellationToken cancellationToken)
+    /// <summary>
+    /// Deletes the Permission and, first, every grant of it (Story 3.7) and every Role's hold of it (Story 5.6). The IDs of
+    /// the Roles that held it, ordered, when the Permission was there; null when it wasn't.
+    /// </summary>
+    public static async Task<IReadOnlyList<Guid>?> DeletePermissionAsync(CommandContext context, Guid apiId, string value, CancellationToken cancellationToken)
     {
         await using (var grants = context.CreateCommand())
         {
@@ -507,12 +525,32 @@ internal static class ApiRows
             await grants.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        var roles = new List<Guid>();
+        await using (var holds = context.CreateCommand())
+        {
+            holds.CommandText = DeletePermissionRoles;
+            DirectoryService.Add(holds, "tenant_id", TenantOf(context));
+            DirectoryService.Add(holds, "api_id", apiId);
+            DirectoryService.Add(holds, "value", value);
+            await using var reader = await holds.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                roles.Add(reader.GetGuid(0));
+            }
+        }
+
         await using var command = context.CreateCommand();
         command.CommandText = DeletePermission;
         DirectoryService.Add(command, "tenant_id", TenantOf(context));
         DirectoryService.Add(command, "api_id", apiId);
         DirectoryService.Add(command, "value", value);
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        {
+            return null;
+        }
+
+        roles.Sort();
+        return roles;
     }
 
     public static async Task<DirectoryApiTarget?> FindTargetAsync(CommandContext context, string identifier, CancellationToken cancellationToken)

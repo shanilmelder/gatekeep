@@ -3,7 +3,8 @@ using Gatekeep.Kernel.Persistence;
 namespace Gatekeep.Modules.Directory.Core;
 
 /// <summary>
-/// Directory's Tenant purge (Story 2.5): from Story 3.7 its grants, then its client secrets, then their Applications,
+/// Directory's Tenant purge (Story 2.5): from Story 3.7 its grants, from Story 5.6 its Roles' Permissions and Roles, then
+/// its client secrets, then their Applications,
 /// children before parents. Sessions' and Authentication's purges run first, since their rows reference Applications.
 /// It runs in the Tenant's own scope, so row-level security holds it to that Tenant too, and deletes
 /// nothing of any other module (AD-1). A second run deletes nothing.
@@ -14,6 +15,11 @@ internal sealed class DirectoryPurge : ITenantPurge
     [
         // Story 3.7: grants reference both an Application and a Permission, so they go before either.
         "DELETE FROM api_grant WHERE tenant_id = @tenant_id",
+
+        // Story 5.6: a Role's Permissions reference both a Role and a Permission, so they go before either; then the Roles,
+        // which nothing else references.
+        "DELETE FROM role_permission WHERE tenant_id = @tenant_id",
+        "DELETE FROM role WHERE tenant_id = @tenant_id",
 
         // Story 4.12: an Application's Connections reference both an Application and a Connection, so they go before either.
         "DELETE FROM application_connection WHERE tenant_id = @tenant_id",
