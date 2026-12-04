@@ -2,7 +2,8 @@
 title: 'Story 5.3: Create a User and send verification'
 type: 'feature'
 created: '2026-12-04'
-status: 'ready-for-dev'
+baseline_revision: '6bbcf87916ca426214c2e96fef5160a7b292c18b'
+status: 'in-review'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

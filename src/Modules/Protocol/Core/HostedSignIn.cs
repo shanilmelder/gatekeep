@@ -366,6 +366,9 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
 /// transaction, checked as above; <c>GET /login/reset-password?token=</c>, the reset link's page, Reset password or Link
 /// expired; and <c>POST /login/api/reset/complete</c> and <c>/login/api/reset/new-link</c>, checked for the exact-host
 /// <c>Origin</c> and the reset-link-bound CSRF token.</item>
+/// <item>Story 5.3's account setup: <c>GET /login/verify-email?token=</c> with an Admin's account setup link is Set your
+/// password or Link expired, writing nothing; and <c>POST /login/api/setup/complete</c>, checked for the exact-host
+/// <c>Origin</c> and the reset-link-bound CSRF token.</item>
 /// <item>Story 4.13's <c>POST /login/api/logout</c>, checked for the exact-host <c>Origin</c> and the logout CSRF token bound to
 /// the Session cookie (<see cref="LogoutCsrf"/>), and the end-session page it confirms.</item>
 /// </list>
@@ -414,6 +417,9 @@ internal static partial class LoginEndpoints
         endpoints.MapGet(ProtocolContract.ResetPasswordPath, (RequestDelegate)ResetPasswordPageAsync);
         endpoints.MapPost(ProtocolContract.ResetCompletePath, (RequestDelegate)ResetCompleteAsync);
         endpoints.MapPost(ProtocolContract.ResetNewLinkPath, (RequestDelegate)ResetNewLinkAsync);
+
+        // Story 5.3: an Admin-created User's first password, from the account setup link the verify-email page opens.
+        endpoints.MapPost(ProtocolContract.SetupCompletePath, (RequestDelegate)SetupCompleteAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -708,6 +714,80 @@ internal static partial class LoginEndpoints
         }
 
         await login.AnswerAsync(StatusCodes.Status200OK, StepResponse.LinkSent(login.Tenant.Name));
+    }
+
+    /// <summary>
+    /// "Set password" (Story 5.3), in Reset password's order: the exact-host <c>Origin</c>, the body's size, then the
+    /// reset-link CSRF token, are checked before anything is read, and it is counted as a reset per source and per Tenant.
+    /// A stale link gets Link expired; a mismatched confirmation or a failing rule Set your password naming it; a full
+    /// hashing budget Generic error <c>temporarily_unavailable</c>, all writing nothing. A completed setup gets Password
+    /// changed in its setup copy, and starts no Session, revokes nothing and sends nothing.
+    /// </summary>
+    private static async Task SetupCompleteAsync(HttpContext http)
+    {
+        var login = Login.Of(http);
+        if (!await login.CheckOriginAsync())
+        {
+            return;
+        }
+
+        using var body = await ReadBodyAsync(http, login.Cancellation, MaxResetBodyBytes);
+        if (Text(body, "token") is not { } token || Text(body, "password") is not { } typed || Text(body, "confirm") is not { } confirmed)
+        {
+            await login.InvalidRequestAsync();
+            return;
+        }
+
+        if (!ResetLinkCsrf.Matches(token, Login.SingleHeader(http, ProtocolContract.CsrfHeader)))
+        {
+            await login.RefuseChecksAsync(SignInStepResponses.CsrfMismatch);
+            return;
+        }
+
+        // Counted per source, then per Tenant, before any lookup or hash, as a reset is.
+        if (await login.LimitAsync(login.Services.PasswordResetLimits.Tenant, login.Services.PasswordResetLimits.Source) is { } retryAfter)
+        {
+            await login.AnswerLimitedAsync(retryAfter);
+            return;
+        }
+
+        await using var scope = await TenantScope.BeginAsync(login.Services.Database.Source, login.Tenant.TenantId, login.Cancellation);
+        var context = scope.CreateCommandContext();
+        var link = new Secret<string>(token);
+
+        var state = await login.Services.AccountSetup.OpenLinkAsync(context, link, login.Cancellation);
+        var result = await login.Services.AccountSetup.CompleteAsync(
+            context, link, new Secret<string>(typed), new Secret<string>(confirmed), login.Cancellation);
+        var policy = new SignupPolicyData(state.MinLength, state.Strength);
+        var csrf = ResetLinkCsrf.Derive(token);
+
+        switch (result.Status)
+        {
+            case AccountSetupStatus.Set:
+                await scope.CommitAsync(login.Cancellation);
+                await login.AnswerAsync(StatusCodes.Status200OK, StepResponse.PasswordChanged(login.Tenant.Name, login: false, setup: true));
+                return;
+
+            case AccountSetupStatus.Mismatch:
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK, StepResponse.SetPassword(login.Tenant.Name, csrf, policy, state.Email, ResetPasswordErrors.PasswordMismatch));
+                return;
+
+            case AccountSetupStatus.RuleFailed:
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK,
+                    StepResponse.SetPassword(login.Tenant.Name, csrf, policy, state.Email, ResetPasswordErrors.PasswordRule, result.FailedRules));
+                return;
+
+            case AccountSetupStatus.Unavailable:
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK, StepResponse.GenericError(login.Tenant.Name, SignInStepResponses.TemporarilyUnavailable, login.TraceId));
+                return;
+
+            default:
+                await login.AnswerAsync(StatusCodes.Status200OK, StepResponse.LinkExpired(login.Tenant.Name, null, null));
+                return;
+        }
     }
 
     /// <summary>A reset link's Link expired (Story 4.11): the token kept only when it has a link's shape, with its reset-link CSRF token.</summary>
@@ -1284,6 +1364,20 @@ internal static partial class LoginEndpoints
         await using (var scope = await TenantScope.BeginAsync(login.Services.Database.Source, login.Tenant.TenantId, login.Cancellation))
         {
             var context = scope.CreateCommandContext();
+
+            // Story 5.3: an Admin's account setup link comes by the verification email, so it opens here. It writes nothing:
+            // Set your password for a usable one, else Link expired with nothing to send again, since only an Admin sends one.
+            var setup = await login.Services.AccountSetup.OpenLinkAsync(context, new Secret<string>(token), login.Cancellation);
+            if (setup.Found)
+            {
+                var page = setup.Usable
+                    ? StepResponse.SetPassword(
+                        login.Tenant.Name, ResetLinkCsrf.Derive(token), new SignupPolicyData(setup.MinLength, setup.Strength), setup.Email)
+                    : StepResponse.LinkExpired(login.Tenant.Name, null, null);
+                await login.Pages.WriteAsync(http, StatusCodes.Status200OK, page, login.Cancellation);
+                return;
+            }
+
             transaction = binding is null ? null : await login.Services.Authentication.FindAsync(context, binding, login.Cancellation);
             verification = await login.Services.SignUp.VerifyLinkAsync(
                 context, new Secret<string>(token), transaction, SignInCookies.Read(http, ProtocolContract.SessionCookie), login.Cancellation);

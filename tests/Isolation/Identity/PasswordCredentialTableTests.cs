@@ -9,7 +9,7 @@ namespace Gatekeep.Tests.Isolation.Identity;
 /// Story 4.7: the tables sign-up writes hold every role to its grants. Host.Hosted inserts a User with only its ID, email
 /// and creation time and sets only when it was verified; it keeps credentials and links, changing only a credential's
 /// status, hash and update time and a link's use. Host.Worker reads only what its purges name, never a hash. Host.Admin
-/// reaches none of them. Row-level security keeps each Tenant to its own rows, and one User holds one active password.
+/// reads no hash and writes no credential (Stories 5.1 and 5.3). Row-level security keeps each Tenant to its own rows, and one User holds one active password.
 /// </summary>
 public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
 {
@@ -38,13 +38,23 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         { TableRegistry.Hosted, "UPDATE one_time_token SET expires_at = now()" },
         { TableRegistry.Hosted, "UPDATE one_time_token SET credential_id = gen_random_uuid()" },
         // Story 5.1: gk_admin reads which Connection a User's password was made under, and nothing else of it or of a User.
+        // Story 5.3: it also reads a password's status, inserts a User with no credential and an account setup link's hash,
+        // reads which User, purpose and use a link has, and deletes links; never a hash, a verification or a credential write.
         { TableRegistry.Admin, "SELECT password_hash FROM password_credential" },
-        { TableRegistry.Admin, "SELECT status FROM password_credential" },
         { TableRegistry.Admin, "SELECT id FROM password_credential" },
         { TableRegistry.Admin, "SELECT terms_accepted_url FROM \"user\"" },
+        { TableRegistry.Admin, "SELECT created_by_admin_at FROM \"user\"" },
         { TableRegistry.Admin, "UPDATE password_credential SET connection_id = gen_random_uuid()" },
-        { TableRegistry.Admin, "SELECT count(*) FROM one_time_token" },
+        { TableRegistry.Admin, $"INSERT INTO password_credential (tenant_id, id, user_id, connection_id, password_hash, status) VALUES ('{TenantA}', gen_random_uuid(), '{UserA}', gen_random_uuid(), '$argon2id$x', 'active')" },
+        { TableRegistry.Admin, "SELECT token_hash FROM one_time_token" },
+        { TableRegistry.Admin, "SELECT credential_id FROM one_time_token" },
+        { TableRegistry.Admin, "SELECT expires_at FROM one_time_token" },
+        { TableRegistry.Admin, "UPDATE one_time_token SET used_at = now()" },
+        { TableRegistry.Admin, $"INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at) VALUES ('{TenantA}', gen_random_uuid(), '{UserA}', '{CredentialA}', 'email_verification', sha256('admin'), now() + interval '1 day')" },
         { TableRegistry.Admin, "UPDATE \"user\" SET email_verified_at = now()" },
+        { TableRegistry.Admin, $"INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{TenantA}', gen_random_uuid(), 'v@example.com', now())" },
+        { TableRegistry.Admin, "DELETE FROM \"user\"" },
+        { TableRegistry.Admin, "DELETE FROM password_credential" },
         { TableRegistry.Worker, "SELECT password_hash FROM password_credential" },
         { TableRegistry.Worker, "SELECT token_hash FROM one_time_token" },
         { TableRegistry.Worker, "SELECT user_id FROM one_time_token" },
@@ -163,6 +173,8 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
             + $"INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{TenantA}', '{kept}', 'kept@example.com', now()); "
             + $"INSERT INTO \"user\" (tenant_id, id, email) VALUES ('{TenantA}', '{named}', 'named@example.com'); "
             + $"INSERT INTO \"user\" (tenant_id, id) VALUES ('{TenantA}', '{noEmail}'); "
+            // Story 5.3: an unverified User an Admin created, holding no credential, stays too.
+            + $"INSERT INTO \"user\" (tenant_id, id, email, created_by_admin_at) VALUES ('{TenantA}', gen_random_uuid(), 'admin-made@example.com', now()); "
             + "SET session_replication_role = replica; "
             + TestTenants.ApplicationSql(TenantA, application) + "; "
             + "INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, signup_user_id) "
@@ -174,7 +186,7 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         Assert.Equal(3, deleted);
         Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM password_credential WHERE id = '{CredentialA}'"));
         Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{UserA}'"));
-        Assert.Equal(3L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE tenant_id = '{TenantA}'"));
+        Assert.Equal(4L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE tenant_id = '{TenantA}'"));
         Assert.Equal(0, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
     }
 

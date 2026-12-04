@@ -47,8 +47,12 @@ internal sealed class TokenEndpointServices(
     Gatekeep.Modules.Tenancy.Contracts.ITenants? tenants = null,
     IPasswordReset? passwordReset = null,
     PasswordResetLimits? passwordResetLimits = null,
-    bool credentialStepOffered = false)
+    bool credentialStepOffered = false,
+    IAccountSetup? accountSetup = null)
 {
+    /// <summary>An Admin-created User's first password from an account setup link (Story 5.3), sharing sign-up's hashing gate.</summary>
+    public IAccountSetup AccountSetup { get; } = accountSetup ?? throw new ArgumentNullException(nameof(accountSetup));
+
     /// <summary>
     /// Whether the host registered a credential step of its own (only the tests do, Story 4.2), which can sign a User in at
     /// Login with no Connection: Login is then always shown. With the release default, Login with no Connection enabled for

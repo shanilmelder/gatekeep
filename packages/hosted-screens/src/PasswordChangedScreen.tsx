@@ -1,6 +1,8 @@
 import { ButtonLink, HostedCard, StatusIcon, useMessages, type HostedTenant } from '@gatekeep/ui/hosted';
 
 export interface PasswordChangedScreenProps {
+  /** Story 5.3: `setup` ends a setup link's Set password, "Password set" and "You can now sign in.". `reset` is the default. */
+  variant?: 'reset' | 'setup';
   /** The Tenant the reset was for. */
   tenant: HostedTenant;
   /**
@@ -17,17 +19,19 @@ export interface PasswordChangedScreenProps {
 /**
  * Password changed (Story 4.11, EXPERIENCE.md): the success status icon (its ✓ glyph), "Password changed" and "You've
  * been signed out everywhere for your security.", then "Log in" in the browser that asked, or "You can close this page."
- * with no action anywhere else. A reset never signs anyone in.
+ * with no action anywhere else. A reset never signs anyone in. Story 5.3's setup variant says "Password set" and "You
+ * can now sign in." instead: no Session was revoked, and none started.
  */
-export function PasswordChangedScreen({ tenant, logInHref, headingLevel, className, 'data-testid': testId }: PasswordChangedScreenProps) {
+export function PasswordChangedScreen({ variant = 'reset', tenant, logInHref, headingLevel, className, 'data-testid': testId }: PasswordChangedScreenProps) {
   const messages = useMessages();
   const logsIn = logInHref !== undefined && logInHref !== '';
+  const setup = variant === 'setup';
   return (
     <HostedCard
       tenant={tenant}
       icon={<StatusIcon status="success" />}
-      title={messages.passwordChangedTitle}
-      subtitle={messages.passwordChangedBody}
+      title={setup ? messages.passwordSetTitle : messages.passwordChangedTitle}
+      subtitle={setup ? messages.passwordSetBody : messages.passwordChangedBody}
       headingLevel={headingLevel}
       action={
         logsIn ? (

@@ -7,7 +7,7 @@ namespace Gatekeep.Modules.Identity.Core;
 /// Identity's purge of expired state (Story 4.7, AD-12): the verification links more than
 /// <see cref="SecurityLimits.OneTimeTokenPurgeDelay"/> past their expiry, used or not; then the pending credentials left
 /// with no link, an abandoned sign-up's; then the unverified Users a sign-up made that hold no credential and that no sign-in
-/// transaction names. Each statement names the scope's Tenant, and row-level security holds it there too; it deletes nothing
+/// transaction names, never one an Admin created (Story 5.3). Each statement names the scope's Tenant, and row-level security holds it there too; it deletes nothing
 /// of any other module (AD-1) and reads no hash. A second run with the same clock deletes nothing.
 /// </summary>
 internal static class IdentityExpiredStatePurge
@@ -23,11 +23,12 @@ internal static class IdentityExpiredStatePurge
           AND NOT EXISTS (SELECT 1 FROM one_time_token t WHERE t.tenant_id = c.tenant_id AND t.credential_id = c.id)
         """;
 
-    // Only a User a sign-up made (it has an email), never verified, holding no credential and named by no transaction.
+    // Only a User a sign-up made (it has an email), never verified, holding no credential and named by no transaction. Story
+    // 5.3: never a User an Admin created, which only its deletion (Story 5.5) removes.
     private const string DeleteAbandonedUsers =
         """
         DELETE FROM "user" u
-        WHERE u.tenant_id = @tenant_id AND u.email IS NOT NULL AND u.email_verified_at IS NULL
+        WHERE u.tenant_id = @tenant_id AND u.email IS NOT NULL AND u.email_verified_at IS NULL AND u.created_by_admin_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id)
           AND NOT EXISTS (SELECT 1 FROM signin_transaction s WHERE s.tenant_id = u.tenant_id AND s.signup_user_id = u.id)
         """;

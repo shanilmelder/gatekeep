@@ -89,7 +89,12 @@ internal static class ProtocolServer
                 provider.GetRequiredService<IPasswordHashGate>()),
             provider.GetRequiredService<PasswordResetLimits>(),
             // Story 4.12: a host's own credential step signs Users in at Login with no Connection, so Login stays.
-            provider.GetService<ICredentialStep>() is not null));
+            provider.GetService<ICredentialStep>() is not null,
+            // Story 5.3: an Admin-created User's first password, through the same gate.
+            AuthenticationContract.CreateAccountSetup(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IPasswordHashGate>())));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

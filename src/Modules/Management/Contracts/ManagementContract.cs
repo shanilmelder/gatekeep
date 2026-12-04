@@ -142,8 +142,9 @@ public static class ManagementContract
     }
 
     /// <summary>
-    /// A Tenant's Users (Story 5.1), as <c>gk_admin</c>, in the path Tenant's own scope, over Identity's contract, with the
-    /// database Connection read through Directory's. It only reads; <paramref name="appender"/> is Directory's dependency.
+    /// A Tenant's Users (Stories 5.1 to 5.3), as <c>gk_admin</c>, in the path Tenant's own scope, over Identity's contract, with
+    /// the database Connection read through Directory's. Create user and Send verification write their events through
+    /// <paramref name="appender"/>.
     /// </summary>
     public static IUserManagement CreateUsers(IAuditAppender appender)
     {
@@ -165,6 +166,24 @@ public static class ManagementContract
 
     /// <summary>The Connection IDs a User can show or be searched by (Story 5.1): in v1 only <c>database</c>.</summary>
     public static IReadOnlyList<string> UserConnections { get; } = [DatabaseConnectionId];
+
+    /// <summary>The field a Create user's errors name (Story 5.3): the request's own member name.</summary>
+    public const string UserEmailField = "email";
+
+    /// <summary>A Create user with no email, or one that is empty once trimmed (Story 5.3).</summary>
+    public const string UserEmailRequired = "required";
+
+    /// <summary>A Create user's email longer than any address is stored (254 characters, Story 5.3).</summary>
+    public const string UserEmailTooLong = "too_long";
+
+    /// <summary>A Create user's email that isn't an address, as the Users search checks one (Story 5.3).</summary>
+    public const string UserEmailInvalid = "invalid";
+
+    /// <summary>The fields a Create user's errors name (Story 5.3).</summary>
+    public static IReadOnlyList<string> UserFields { get; } = [UserEmailField];
+
+    /// <summary>The reasons a Create user's errors give (Story 5.3), in a fixed order.</summary>
+    public static IReadOnlyList<string> UserReasons { get; } = [UserEmailRequired, UserEmailTooLong, UserEmailInvalid];
 
     /// <summary>
     /// A Tenant's APIs and their Permissions (Story 3.6), as <c>gk_admin</c>, in the path Tenant's own scope, over

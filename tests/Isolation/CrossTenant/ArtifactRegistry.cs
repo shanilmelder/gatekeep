@@ -46,4 +46,13 @@ public static class ArtifactRegistry
         ["invite"] = ArtifactCoverage.Pending("8-3"),
         ["email code"] = ArtifactCoverage.Pending("14-6"),
     };
+
+    /// <summary>
+    /// A covered type's further kinds, each with its own cross-Tenant test, held to the same rule: the type must be covered,
+    /// and each name a real test. Story 5.3's account setup link is a verification link in shape and page.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> AlsoCovered = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+    {
+        ["verification link"] = ["AccountSetupTests.Tenant_As_setup_link_presented_at_Tenant_B_is_link_expired_and_refused_before_any_lookup"],
+    };
 }

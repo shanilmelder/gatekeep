@@ -102,6 +102,17 @@ public sealed partial class ArtifactRegistryTests
         Assert.Empty(UnknownTests(ArtifactRegistry.Types));
     }
 
+    /// <summary>Story 5.3: each further kind of a type names a real test, and only a covered type has any.</summary>
+    [Fact]
+    public void Every_further_kind_names_a_real_test_of_a_covered_type()
+    {
+        Assert.All(ArtifactRegistry.AlsoCovered, entry =>
+        {
+            Assert.IsType<ArtifactCoverage.CoveredBy>(ArtifactRegistry.Types[entry.Key]);
+            Assert.All(entry.Value, test => Assert.Contains(test, TestMethods.Value));
+        });
+    }
+
     [Fact]
     public void A_covered_type_naming_no_test_is_reported()
     {

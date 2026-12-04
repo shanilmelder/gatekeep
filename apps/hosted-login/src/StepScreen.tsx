@@ -60,8 +60,10 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.forgotPasswordTitle;
     case 'reset_password':
       return messages.resetPasswordTitle;
+    case 'set_password':
+      return messages.setPasswordTitle;
     case 'password_changed':
-      return messages.passwordChangedTitle;
+      return step.data.setup ? messages.passwordSetTitle : messages.passwordChangedTitle;
     case 'logout':
       if (stayed) return messages.stillSignedInTitle;
       return formatMessage(messages.logoutTitle, { tenant: step.data.tenant });
@@ -97,7 +99,7 @@ export interface StepControls {
   onSendReset: () => void;
   /** "Back to login" from Forgot password or its confirmation. */
   onResetBack: () => void;
-  /** Reset password's submit. */
+  /** Reset password's submit, and Set password's (Story 5.3). */
   onResetSubmit: () => void;
   /** Story 4.8: whether Signup's terms checkbox is ticked, and its change. */
   termsAccepted: boolean;
@@ -237,10 +239,13 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           pending={controls.pending}
         />
       );
-    case 'reset_password': {
+    case 'reset_password':
+    case 'set_password': {
+      // Story 5.3: a setup link's Set password is Reset password with its own copy and the User's email shown.
       const { policy, rules, error } = step.data;
       return (
         <ResetPasswordScreen
+          variant={step.step === 'set_password' ? 'setup' : 'reset'}
           tenant={{ name: step.data.tenant }}
           email={step.data.email ?? undefined}
           password={controls.password}
@@ -258,7 +263,11 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
     }
     case 'password_changed':
       return (
-        <PasswordChangedScreen tenant={{ name: step.data.tenant }} logInHref={step.data.continueTo === 'login' ? LOGIN_PATH : undefined} />
+        <PasswordChangedScreen
+          variant={step.data.setup ? 'setup' : 'reset'}
+          tenant={{ name: step.data.tenant }}
+          logInHref={step.data.continueTo === 'login' ? LOGIN_PATH : undefined}
+        />
       );
     case 'logout':
       if (controls.stayed) return <StillSignedInScreen tenant={{ name: step.data.tenant }} />;
@@ -295,7 +304,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'password' ||
       step.step === 'verify_email' ||
       step.step === 'forgot_password' ||
-      step.step === 'reset_password') &&
+      step.step === 'reset_password' ||
+      step.step === 'set_password') &&
     step.data.error !== null
   );
 }

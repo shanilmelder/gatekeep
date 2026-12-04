@@ -1041,6 +1041,63 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        app.MapPost("/api/v1/tenants/{tenantId}/users", static (HttpContext context, AdminApiServices services) => UsersApi.CreateAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new JsonRequestBody(typeof(CreateUserRequest)))
+            .WithName("CreateUser")
+            .WithTags(TenantTag)
+            .WithSummary("Create a User in the path Tenant with an email: unverified and with no password.")
+            .WithDescription(
+                "Tenant Editors and Owners. The email is trimmed, then must be an address of at most 254 characters with no space " +
+                "or control character; it is kept as entered. The User starts unverified, with no password and no Connection, and " +
+                "is never removed by the hourly purge of abandoned sign-ups; Send verification emails it a link to set its " +
+                "password. In one transaction it writes the User and identity.user.created by the caller. A body that isn't JSON, " +
+                "is over 4096 bytes, misses email or gives it another type, and an email that is empty, too long or not an " +
+                "address, is 400 user_invalid with errors naming the email field (required, too_long or invalid), and nothing is " +
+                "written. An address a User of this Tenant has already, compared ignoring case, is 409 user_email_taken, and " +
+                "nothing is written; the same address in another Tenant is another User. The answer is the User as the list shows " +
+                "it, and Location names it. A malformed, unknown or role-less Tenant, and a Viewer, is 403 access_denied, audited " +
+                "as every Tenant capability refusal is.")
+            .Produces<UserResponse>(StatusCodes.Status201Created)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            // user_email_taken, and the request checks' tenant_mismatch, which every state-changing Tenant route declares.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPost(
+                "/api/v1/tenants/{tenantId}/users/{userId}/verification",
+                static (HttpContext context, AdminApiServices services) => UsersApi.SendVerificationAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters."))
+            .WithName("SendUserVerification")
+            .WithTags(TenantTag)
+            .WithSummary("Email one of the path Tenant's unverified Users a link to set its password and verify its email.")
+            .WithDescription(
+                "Tenant Editors and Owners. It takes no body. In one transaction every unused earlier link of the User stops " +
+                "working, a new single-use link valid for 24 hours is stored (only its SHA-256), the verification email is queued " +
+                "with the link encrypted under the Tenant's payload key, and identity.user.verification_sent is written by the " +
+                "caller. The link opens Set your password on Hosted Login, which sets the User's password under the Tenant's " +
+                "database Connection policy and verifies its email; it never signs the User in. The link is never in this answer, " +
+                "the Log or any log: the answer is 202 with an empty object. The email worker's limit of 5 emails per recipient " +
+                "every 15 minutes still applies, and an email past it is dropped without an error. A userId that isn't a usr_ ID, " +
+                "names no User of this Tenant or names another Tenant's is the same 404 not_found. A User whose email is verified " +
+                "already is 409 user_already_verified, and one that already holds a password (a Dev Tenant with verification off) " +
+                "409 user_has_password; nothing is written. Key custody down is 503 and nothing is written. A malformed, unknown " +
+                "or role-less Tenant, and a Viewer, is 403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces<UserVerificationSentResponse>(StatusCodes.Status202Accepted)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // user_already_verified, user_has_password and the request checks' tenant_mismatch.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/api/v1/tenants/{tenantId}/applications/{applicationId}", static (HttpContext context, AdminApiServices services) => ApplicationsApi.GetAsync(context, services))
             .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
             .WithName("GetApplication")

@@ -12,6 +12,7 @@ import {
   postResetBack,
   postResetComplete,
   postResetOpen,
+  postSetupComplete,
   postSignup,
   postSignupBack,
   postSignupOpen,
@@ -31,12 +32,12 @@ function emailOf(step: Step): string {
 }
 
 /**
- * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11 and 4.13). It shows the step the server sent and follows the next one each
+ * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3). It shows the step the server sent and follows the next one each
  * request answers with, holding no flow logic: Continue posts the email, the Password step's Log in posts the password and
  * its Edit goes back to Login, Sign up opens Signup carrying it, Create account
  * posts the email and password, the verification step's actions ask the server again, "Forgot password?" leads to
  * Forgot password and its neutral confirmation, a reset link's page posts its new password with the link it was opened
- * with (kept in memory once the address bar drops it), a redirect step is opened with a
+ * with (kept in memory once the address bar drops it), as a setup link's Set password does, a redirect step is opened with a
  * top-level GET, the logout confirmation posts "Log out" (and "Stay signed in" goes back with no request), a completed
  * logout with a target leaves for the Application by a top-level GET, and while a step has a life, its expiry warning shows two minutes before the end. "Keep going" extends
  * the life without a reload; at expiry the page goes to Login, which restarts with the email kept.
@@ -46,9 +47,10 @@ export function App({ initial }: { initial: Step }) {
   const [step, setStep] = useState(initial);
   const [email, setEmail] = useState(emailOf(initial));
   const [password, setPassword] = useState('');
-  // Story 4.11: Reset password's confirmation, and the reset link the page was opened with, kept in memory only.
+  // Story 4.11: Reset password's confirmation, and the reset link the page was opened with, kept in memory only; from
+  // Story 5.3 Set password's, and its setup link, the same way.
   const [confirm, setConfirm] = useState('');
-  const resetToken = useRef(initial.step === 'reset_password' ? queryToken() : null);
+  const resetToken = useRef(initial.step === 'reset_password' || initial.step === 'set_password' ? queryToken() : null);
   const [termsAccepted, setTermsAccepted] = useState(false);
   // Story 4.13: "Stay signed in" with no history entry to go back to.
   const [stayed, setStayed] = useState(false);
@@ -82,7 +84,7 @@ export function App({ initial }: { initial: Step }) {
 
   // A verification link's page: its token leaves the address bar once the page has it.
   useEffect(() => {
-    if (initial.step === 'email_verified' || initial.step === 'link_expired' || initial.step === 'reset_password') forgetQuery();
+    if (initial.step === 'email_verified' || initial.step === 'link_expired' || initial.step === 'reset_password' || initial.step === 'set_password') forgetQuery();
   }, [initial]);
 
   /** A step the server answered with: shown, its life counted afresh, and focus moved to it. */
@@ -93,10 +95,10 @@ export function App({ initial }: { initial: Step }) {
     setWarning(false);
     setLife((n) => n + 1);
     setShown((n) => n + 1);
-    // The password is kept only for a refused Create account or Reset password (Story 4.11), so it can be corrected;
-    // anything else drops it, every answer to the Password step's Log in included (Story 4.9).
-    if (next.step !== 'signup' && next.step !== 'reset_password') setPassword('');
-    if (next.step !== 'reset_password') setConfirm('');
+    // The password is kept only for a refused Create account, Reset password (Story 4.11) or Set password (Story 5.3), so
+    // it can be corrected; anything else drops it, every answer to the Password step's Log in included (Story 4.9).
+    if (next.step !== 'signup' && next.step !== 'reset_password' && next.step !== 'set_password') setPassword('');
+    if (next.step !== 'reset_password' && next.step !== 'set_password') setConfirm('');
     if (next.step === 'login' || next.step === 'signup' || next.step === 'password' || next.step === 'forgot_password') {
       const carried = next.data.email;
       setEmail((typed) => carried ?? typed);
@@ -193,8 +195,9 @@ export function App({ initial }: { initial: Step }) {
     void send(() => postResetBack(stepVersion, csrfToken, step.data.tenant));
   }
 
+  /** Reset password's submit, and from Story 5.3 Set password's, each posting to its own path. */
   function onResetSubmit() {
-    if (step.step !== 'reset_password' || step.csrfToken === null || resetToken.current === null) return;
+    if ((step.step !== 'reset_password' && step.step !== 'set_password') || step.csrfToken === null || resetToken.current === null) return;
     const { csrfToken } = step;
     const token = resetToken.current;
     // A confirmation that doesn't match is refused here first, with the server's own error; the server checks again.
@@ -205,7 +208,8 @@ export function App({ initial }: { initial: Step }) {
       setShown((n) => n + 1);
       return;
     }
-    void send(() => postResetComplete(token, password, confirm, csrfToken, step.data.tenant));
+    const complete = step.step === 'set_password' ? postSetupComplete : postResetComplete;
+    void send(() => complete(token, password, confirm, csrfToken, step.data.tenant));
   }
 
   function onVerified() {

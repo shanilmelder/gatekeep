@@ -35,6 +35,7 @@
 // Story 4.9: the Password step and its identifier chip (hosted-signin.spec.ts), on that same server.
 // Story 4.11: password reset's steps (hosted-reset.spec.ts), on that same server.
 // Story 4.13: logout's confirmation and completed logout (hosted-logout.spec.ts), on that same server.
+// Story 5.3: an Admin-created User's setup link, Set password and its Password set (hosted-setup.spec.ts), on that same server.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -75,7 +76,7 @@ export default defineConfig({
       name,
       // Every spec that isn't another project's own, so a new spec runs by default.
       testMatch: '*.spec.ts',
-      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts'],
+      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts', 'hosted-setup.spec.ts'],
       use: { baseURL: `http://127.0.0.1:${port}` },
     })),
     // Hosted Login's step pages (Story 4.1), on the built bundle as Host.Hosted serves it.
@@ -88,6 +89,8 @@ export default defineConfig({
     { name: 'hosted-reset', testMatch: 'hosted-reset.spec.ts', use: { baseURL: `http://127.0.0.1:${hostedStep.port}` } },
     // Logout (Story 4.13), on the same harness.
     { name: 'hosted-logout', testMatch: 'hosted-logout.spec.ts', use: { baseURL: `http://127.0.0.1:${hostedStep.port}` } },
+    // An Admin-created User's setup link (Story 5.3), on the same harness.
+    { name: 'hosted-setup', testMatch: 'hosted-setup.spec.ts', use: { baseURL: `http://127.0.0.1:${hostedStep.port}` } },
     { name: fixture.name, testMatch: 'controls.spec.ts', use: { baseURL: `http://127.0.0.1:${fixture.port}` } },
     // The data display (Story 1.15), on the same fixture build at ?page=data.
     { name: 'data', testMatch: 'data.spec.ts', use: { baseURL: `http://127.0.0.1:${fixture.port}` } },

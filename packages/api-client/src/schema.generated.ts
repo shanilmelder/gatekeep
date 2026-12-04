@@ -809,7 +809,11 @@ export interface paths {
          */
         get: operations["ListUsers"];
         put?: never;
-        post?: never;
+        /**
+         * Create a User in the path Tenant with an email: unverified and with no password.
+         * @description Tenant Editors and Owners. The email is trimmed, then must be an address of at most 254 characters with no space or control character; it is kept as entered. The User starts unverified, with no password and no Connection, and is never removed by the hourly purge of abandoned sign-ups; Send verification emails it a link to set its password. In one transaction it writes the User and identity.user.created by the caller. A body that isn't JSON, is over 4096 bytes, misses email or gives it another type, and an email that is empty, too long or not an address, is 400 user_invalid with errors naming the email field (required, too_long or invalid), and nothing is written. An address a User of this Tenant has already, compared ignoring case, is 409 user_email_taken, and nothing is written; the same address in another Tenant is another User. The answer is the User as the list shows it, and Location names it. A malformed, unknown or role-less Tenant, and a Viewer, is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        post: operations["CreateUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -830,6 +834,26 @@ export interface paths {
         get: operations["GetUser"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenants/{tenantId}/users/{userId}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email one of the path Tenant's unverified Users a link to set its password and verify its email.
+         * @description Tenant Editors and Owners. It takes no body. In one transaction every unused earlier link of the User stops working, a new single-use link valid for 24 hours is stored (only its SHA-256), the verification email is queued with the link encrypted under the Tenant's payload key, and identity.user.verification_sent is written by the caller. The link opens Set your password on Hosted Login, which sets the User's password under the Tenant's database Connection policy and verifies its email; it never signs the User in. The link is never in this answer, the Log or any log: the answer is 202 with an empty object. The email worker's limit of 5 emails per recipient every 15 minutes still applies, and an email past it is dropped without an error. A userId that isn't a usr_ ID, names no User of this Tenant or names another Tenant's is the same 404 not_found. A User whose email is verified already is 409 user_already_verified, and one that already holds a password (a Dev Tenant with verification off) 409 user_has_password; nothing is written. Key custody down is 503 and nothing is written. A malformed, unknown or role-less Tenant, and a Viewer, is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        post: operations["SendUserVerification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1223,7 +1247,7 @@ export interface components {
         };
         ApiProblem: {
             /** @enum {string} */
-            code: "bootstrap_refused" | "credential_refused" | "signin_refused" | "rate_limited" | "access_denied" | "fresh_assertion_required" | "assertion_refused" | "credentials_minimum" | "credentials_maximum" | "recovery_code_refused" | "recovery_code_superseded" | "enrolment_refused" | "tenant_invalid" | "subdomain_refused" | "operation_not_failed" | "tenant_mismatch" | "tenant_not_active" | "conformance_tenant_set" | "tenant_deleted" | "tenant_busy" | "confirmation_mismatch" | "invalid_request" | "application_invalid" | "not_found" | "custom_scheme_acknowledgement_required" | "client_secret_not_applicable" | "client_secret_limit_reached" | "api_invalid" | "api_identifier_taken" | "permission_taken" | "permission_limit_reached" | "api_built_in" | "signing_key_not_ready" | "application_not_machine" | "email_provider_invalid" | "connection_invalid" | "tenant_settings_invalid";
+            code: "bootstrap_refused" | "credential_refused" | "signin_refused" | "rate_limited" | "access_denied" | "fresh_assertion_required" | "assertion_refused" | "credentials_minimum" | "credentials_maximum" | "recovery_code_refused" | "recovery_code_superseded" | "enrolment_refused" | "tenant_invalid" | "subdomain_refused" | "operation_not_failed" | "tenant_mismatch" | "tenant_not_active" | "conformance_tenant_set" | "tenant_deleted" | "tenant_busy" | "confirmation_mismatch" | "invalid_request" | "application_invalid" | "not_found" | "custom_scheme_acknowledgement_required" | "client_secret_not_applicable" | "client_secret_limit_reached" | "api_invalid" | "api_identifier_taken" | "permission_taken" | "permission_limit_reached" | "api_built_in" | "signing_key_not_ready" | "application_not_machine" | "email_provider_invalid" | "connection_invalid" | "tenant_settings_invalid" | "user_invalid" | "user_email_taken" | "user_already_verified" | "user_has_password";
             traceId: string;
             errors?: null | components["schemas"]["ApiProblemError"][];
             /** Format: int32 */
@@ -1232,7 +1256,7 @@ export interface components {
         };
         ApiProblemError: {
             /** @enum {string} */
-            field: "callbackUrls" | "logoutUrls" | "webOrigins" | "grantTypes" | "accessTokenLifetime" | "idTokenLifetime" | "refreshTokenAbsoluteLifetime" | "refreshTokenInactivityLifetime" | "name" | "identifier" | "value" | "description" | "permissions" | "kind" | "settings" | "settings.host" | "settings.port" | "settings.tls" | "settings.username" | "settings.region" | "settings.messageStream" | "settings.domain" | "settings.accessKeyId" | "settings.endpoint" | "settings.authHeaderName" | "fromAddress" | "fromName" | "secret" | "signupEnabled" | "minLength" | "strength" | "historyCount" | "dictionary" | "personalData" | "termsUrl" | "emailVerificationOff" | "defaultAudience";
+            field: "callbackUrls" | "logoutUrls" | "webOrigins" | "grantTypes" | "accessTokenLifetime" | "idTokenLifetime" | "refreshTokenAbsoluteLifetime" | "refreshTokenInactivityLifetime" | "name" | "identifier" | "value" | "description" | "permissions" | "kind" | "settings" | "settings.host" | "settings.port" | "settings.tls" | "settings.username" | "settings.region" | "settings.messageStream" | "settings.domain" | "settings.accessKeyId" | "settings.endpoint" | "settings.authHeaderName" | "fromAddress" | "fromName" | "secret" | "signupEnabled" | "minLength" | "strength" | "historyCount" | "dictionary" | "personalData" | "termsUrl" | "emailVerificationOff" | "defaultAudience" | "email";
             /** Format: int32 */
             index: null | number;
             /** @enum {string} */
@@ -1380,6 +1404,9 @@ export interface components {
             subdomain: string;
             /** @enum {string} */
             label: "dev" | "staging" | "prod";
+        };
+        CreateUserRequest: {
+            email: string;
         };
         CredentialCreationOptionsResponse: {
             rp: components["schemas"]["RegistrationRelyingParty"];
@@ -1740,6 +1767,7 @@ export interface components {
             connection: "database" | null;
             expiresAt: string;
         };
+        UserVerificationSentResponse: Record<string, never>;
     };
     responses: never;
     parameters: never;
@@ -4517,6 +4545,77 @@ export interface operations {
             };
         };
     };
+    CreateUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     GetUser: {
         parameters: {
             query?: never;
@@ -4558,6 +4657,75 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SendUserVerification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserVerificationSentResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

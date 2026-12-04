@@ -3,9 +3,20 @@ using System.Text.RegularExpressions;
 using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Identifiers;
 using Gatekeep.Kernel.Persistence;
+using Gatekeep.Kernel.Secrets;
 using Gatekeep.Modules.Management.Contracts;
 
 namespace Gatekeep.Host.Admin;
+
+/// <summary>Create user's body (Story 5.3): an email, and nothing else. Never a password: the User sets its own.</summary>
+public sealed class CreateUserRequest
+{
+    /// <summary>Trimmed, then an address of at most 254 characters with no space or control character, kept as entered.</summary>
+    public required string Email { get; init; }
+}
+
+/// <summary>Send verification's answer (Story 5.3): an empty object. The link is never in it.</summary>
+public sealed class UserVerificationSentResponse;
 
 /// <summary>One User as the Users list shows it (Story 5.1). It never carries a credential, hash, Session, token or internal UUID.</summary>
 public sealed class UserResponse
@@ -116,6 +127,9 @@ internal static partial class UsersApi
     /// <summary>The most live Sessions a User detail lists (Story 5.2).</summary>
     public const int SessionLimit = 50;
 
+    /// <summary>The largest Create user body read (Story 5.3).</summary>
+    public const int MaxCreateBody = 4096;
+
     public static async Task ListAsync(HttpContext context, AdminApiServices services)
     {
         var path = AdminRequestChecks.PathTenantGrant(context);
@@ -194,6 +208,140 @@ internal static partial class UsersApi
 
             case UserDetailStatus.NotFound:
                 await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+                return;
+
+            default:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Create user (Story 5.3, FR-31): one User with an email, unverified and with no password, and its event, in one
+    /// transaction in the path Tenant's own scope. A malformed body or email is 400 <c>user_invalid</c> naming the email
+    /// field; an address the Tenant has already, ignoring case, 409 <c>user_email_taken</c>.
+    /// </summary>
+    public static async Task CreateAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        // Under a deadline and a size cap, as application/json only: anything else is malformed, and so is a missing email.
+        var body = await AdminApi.ReadJsonAsync<CreateUserRequest>(context.Request, MaxCreateBody, cancellationToken);
+
+        UserCreateResult result;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            result = await services.Users.CreateAsync(
+                scope.CreateCommandContext(), AdminRequestChecks.Principal(context), path.Grant, path.TenantId, body?.Email, cancellationToken);
+
+            if (result.Status == UserCreateStatus.Done)
+            {
+                // The row and its event are written: a client gone now mustn't undo them.
+                await scope.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        switch (result.Status)
+        {
+            case UserCreateStatus.Done:
+                var user = Response(result.User!);
+                context.Response.StatusCode = StatusCodes.Status201Created;
+                context.Response.Headers.Location =
+                    $"/api/v1/tenants/{PublicId.Format(PublicIdType.Tenant, path.TenantId)}/users/{user.Id}";
+                await AdminResponses.JsonAsync(context, user, cancellationToken: CancellationToken.None);
+                return;
+
+            case UserCreateStatus.Invalid:
+                LogRefusal(context, AdminResponses.UserInvalid);
+                await AdminResponses.ProblemAsync(
+                    context,
+                    StatusCodes.Status400BadRequest,
+                    AdminResponses.UserInvalid,
+                    [new ApiProblemError { Field = ManagementContract.UserEmailField, Index = null, Reason = result.Reason! }]);
+                return;
+
+            case UserCreateStatus.EmailTaken:
+                await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.UserEmailTaken);
+                return;
+
+            default:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Send verification (Story 5.3): a new account setup link for the User and the verification email carrying it, with the
+    /// event, in one transaction in the path Tenant's own scope; 202 with an empty object, never the link. A malformed ID is
+    /// the same 404 as an unknown one, or another Tenant's, and reads nothing.
+    /// </summary>
+    public static async Task SendVerificationAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+        var custody = context.RequestServices.GetService<IKeyCustody>();
+
+        // A malformed ID names no User: the same 404 as an unknown one, after the capability, before the database.
+        if (!PublicId.TryParse(PublicIdType.User, context.GetRouteValue(UserRouteValue) as string, out var userId))
+        {
+            await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+            return;
+        }
+
+        UserVerificationStatus status;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            status = await services.Users.SendVerificationAsync(
+                scope.CreateCommandContext(), custody, AdminRequestChecks.Principal(context), path.Grant, path.TenantId, userId, cancellationToken);
+
+            if (status == UserVerificationStatus.Sent)
+            {
+                // The link, its email job and the event are written: a client gone now mustn't undo them.
+                await scope.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        switch (status)
+        {
+            case UserVerificationStatus.Sent:
+                context.Response.StatusCode = StatusCodes.Status202Accepted;
+                context.Response.Headers.CacheControl = "no-store";
+                await AdminResponses.JsonAsync(context, new UserVerificationSentResponse(), cancellationToken: CancellationToken.None);
+                return;
+
+            case UserVerificationStatus.NotFound:
+                await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+                return;
+
+            case UserVerificationStatus.AlreadyVerified:
+                await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.UserAlreadyVerified);
+                return;
+
+            case UserVerificationStatus.HasPassword:
+                await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.UserHasPassword);
+                return;
+
+            case UserVerificationStatus.Unavailable:
+                // The failure's kind only: never a key name or what custody answered.
+                context.RequestServices.GetRequiredService<ILoggerFactory>()
+                    .CreateLogger("Gatekeep.Host.Admin")
+                    .LogWarning("Key custody couldn't encrypt a verification link, trace {TraceId}.", AdminResponses.TraceId(context));
+                await AdminResponses.UnavailableAsync(context);
                 return;
 
             default:
@@ -294,9 +442,12 @@ internal static partial class UsersApi
     /// <summary>A refusal, logged under its fixed code only: never a filter value, an email or an ID.</summary>
     private static Task RefuseAsync(HttpContext context, int status, string problem)
     {
+        LogRefusal(context, problem);
+        return AdminResponses.ProblemAsync(context, status, problem);
+    }
+
+    private static void LogRefusal(HttpContext context, string problem) =>
         context.RequestServices.GetRequiredService<ILoggerFactory>()
             .CreateLogger("Gatekeep.Host.Admin")
             .LogInformation("A Users request was refused with {Problem}, trace {TraceId}.", problem, AdminResponses.TraceId(context));
-        return AdminResponses.ProblemAsync(context, status, problem);
-    }
 }

@@ -50,6 +50,7 @@ export {
   type CredentialCreationOptionsResponse,
   type CredentialRegistrationRequest,
   type CreateTenantRequest,
+  type CreateUserRequest,
   type CredentialRegistrationResponse,
   type DeleteTenantRequest,
   type DeploymentLogsQuery,

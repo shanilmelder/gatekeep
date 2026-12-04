@@ -124,15 +124,26 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.ResetPassword, 1, null, new ResetPasswordData(tenant, email, policy, error, rules ?? []), csrfToken);
 
     /// <summary>
-    /// Password changed (Story 4.11): <see cref="PasswordChangedContinuations.Login"/> when this browser's sign-in went back
-    /// to Login, so "Log in" goes there; otherwise <see cref="PasswordChangedContinuations.Close"/>. No CSRF token.
+    /// Set your password (Story 5.3): a usable account setup link's page, with the Tenant's database Connection policy the
+    /// strength meter checks, the link User's email, shown, and an error: <see cref="ResetPasswordErrors.PasswordMismatch"/>,
+    /// or <see cref="ResetPasswordErrors.PasswordRule"/> with each failing rule in <paramref name="rules"/>. Reset password's
+    /// props, and like it <paramref name="csrfToken"/> is the reset-link-bound token and it holds no link.
     /// </summary>
-    public static StepResponse PasswordChanged(string tenant, bool login) =>
+    public static StepResponse SetPassword(
+        string tenant, string csrfToken, SignupPolicyData policy, string? email, string? error = null, IReadOnlyList<string>? rules = null) =>
+        new(StepNames.SetPassword, 1, null, new ResetPasswordData(tenant, email, policy, error, rules ?? []), csrfToken);
+
+    /// <summary>
+    /// Password changed (Story 4.11): <see cref="PasswordChangedContinuations.Login"/> when this browser's sign-in went back
+    /// to Login, so "Log in" goes there; otherwise <see cref="PasswordChangedContinuations.Close"/>. No CSRF token. With
+    /// <paramref name="setup"/> (Story 5.3) it is an account setup's: "Password set" and "You can now sign in.".
+    /// </summary>
+    public static StepResponse PasswordChanged(string tenant, bool login, bool setup = false) =>
         new(
             StepNames.PasswordChanged,
             1,
             null,
-            new PasswordChangedData(tenant, login ? PasswordChangedContinuations.Login : PasswordChangedContinuations.Close),
+            new PasswordChangedData(tenant, login ? PasswordChangedContinuations.Login : PasswordChangedContinuations.Close, setup),
             null);
 
     /// <summary>
@@ -197,8 +208,11 @@ public static class StepNames
     /// <summary>A usable reset link's page: the new password and its confirmation (Story 4.11).</summary>
     public const string ResetPassword = "reset_password";
 
-    /// <summary>A completed reset (Story 4.11).</summary>
+    /// <summary>A completed reset (Story 4.11), or a completed account setup (Story 5.3).</summary>
     public const string PasswordChanged = "password_changed";
+
+    /// <summary>A usable account setup link's page (Story 5.3): Reset password's screen with its setup copy.</summary>
+    public const string SetPassword = "set_password";
 
     /// <summary>The logout confirmation, "Log out of {Tenant}?" (Story 4.13).</summary>
     public const string Logout = "logout";
@@ -327,8 +341,8 @@ public sealed record ForgotPasswordData(string Tenant, string? Email, string? Er
 /// <summary>Reset password's props (Story 4.11): the link User's email, the policy, an error's code and the failing rules' codes. No link.</summary>
 public sealed record ResetPasswordData(string Tenant, string? Email, SignupPolicyData Policy, string? Error, IReadOnlyList<string> Rules);
 
-/// <summary>Password changed's props (Story 4.11): <c>login</c> or <c>close</c>.</summary>
-public sealed record PasswordChangedData(string Tenant, string ContinueTo);
+/// <summary>Password changed's props (Story 4.11): <c>login</c> or <c>close</c>, and (Story 5.3) whether it ends an account setup.</summary>
+public sealed record PasswordChangedData(string Tenant, string ContinueTo, bool Setup = false);
 
 /// <summary>
 /// The logout confirmation's props (Story 4.13): the Tenant's display name and the end-session request's own

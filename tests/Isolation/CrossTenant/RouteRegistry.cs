@@ -112,6 +112,8 @@ public static class RouteRegistry
         new("GET", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users/{userId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+        new("POST", "/api/v1/tenants/{tenantId}/users", CaseKind.TenantPath, Body: """{"email":"cross-tenant@example.test"}"""),
+        new("POST", "/api/v1/tenants/{tenantId}/users/{userId}/verification", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("GET", "/api/v1/tenants/{tenantId}/applications/{applicationId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["applicationId"] = "app_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("PUT", "/api/v1/tenants/{tenantId}/label", CaseKind.TenantPath, Body: """{"label":"staging"}"""),
         new("POST", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath, Body: """{"name":"Cross-Tenant","type":"spa"}"""),
@@ -184,6 +186,10 @@ public static class RouteRegistry
         new("GET", "/login/reset-password", CaseKind.HostResolved),
         new("POST", "/login/api/reset/complete", CaseKind.HostResolved),
         new("POST", "/login/api/reset/new-link", CaseKind.HostResolved),
+
+        // Story 5.3: Set password from an Admin's account setup link, opened at /login/verify-email, on a link whose Tenant
+        // prefix is checked before any lookup.
+        new("POST", "/login/api/setup/complete", CaseKind.HostResolved),
 
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
