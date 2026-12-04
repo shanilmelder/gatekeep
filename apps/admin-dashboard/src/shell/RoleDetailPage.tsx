@@ -654,7 +654,15 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
   const apiSelect = useRef<HTMLSelectElement>(null);
   const valueSelect = useRef<HTMLSelectElement>(null);
   const inFlight = useRef(false);
+  // A refusal's field: focused once the send is over and the selects are enabled again, not while they are disabled.
+  const focusAfter = useRef<HTMLSelectElement | null>(null);
   const held = detail.permissions;
+
+  useEffect(() => {
+    if (pending || focusAfter.current === null) return;
+    focusAfter.current.focus();
+    focusAfter.current = null;
+  }, [pending]);
 
   // Each opening reads the APIs again, so a Permission added to an API since shows.
   useEffect(() => {
@@ -744,18 +752,18 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
     }
     if (answer?.status === 409 && problem?.code === 'role_permission_taken') {
       setValueError(messages.rolePermissionTaken);
-      valueSelect.current?.focus();
+      focusAfter.current = valueSelect.current;
       return;
     }
     if (answer?.status === 409 && problem?.code === 'api_built_in') {
       setApiError(messages.rolePermissionBuiltIn);
-      apiSelect.current?.focus();
+      focusAfter.current = apiSelect.current;
       return;
     }
     if (answer?.status === 400 && problem?.code === 'role_invalid' && problem.errors && problem.errors.length > 0) {
       if (problem.errors.some((e) => e.field === 'permissions')) {
         setValueError(messages.rolePermissionLimit);
-        valueSelect.current?.focus();
+        focusAfter.current = valueSelect.current;
         return;
       }
       const apiRefused = problem.errors.some((e) => e.field === 'api');
@@ -765,7 +773,7 @@ function AddRolePermissionModal({ open, request, tenantId, detail, onClose, onAd
         setValueError(apiRefused ? null : messages.rolePermissionUnknown);
         if (apiRefused) setApiId('');
         setValue('');
-        (apiRefused ? apiSelect : valueSelect).current?.focus();
+        focusAfter.current = (apiRefused ? apiSelect : valueSelect).current;
         quiet.current = true;
         setAttempt((n) => n + 1);
         return;
