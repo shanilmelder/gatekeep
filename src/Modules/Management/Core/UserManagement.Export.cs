@@ -87,7 +87,9 @@ internal sealed partial class UserManagement
                     : null,
                 user.PasswordHistoryCount,
                 [.. roles.Select(r => new ManagedUserRole(r.Id, r.Name, r.Description))],
-                [.. permissions.Select(p => new ManagedUserPermission(p.ApiId, p.ApiName, p.ApiIdentifier, p.ApiRbac, p.Value, p.Description))]));
+                [.. permissions.Select(p => new ManagedUserPermission(p.ApiId, p.ApiName, p.ApiIdentifier, p.ApiRbac, p.Value, p.Description))],
+                // Story 6.1: each Passkey's kind, times and backup state only.
+                [.. (user.Passkeys ?? []).Select(k => new ManagedExportPasskey(k.Kind, k.CreatedAt, k.LastUsedAt, k.BackedUp))]));
     }
 
     public async Task<UserExportSessionPage> ReadExportSessionsAsync(

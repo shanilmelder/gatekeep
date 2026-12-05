@@ -283,6 +283,47 @@ internal sealed class TenantSettingsManagement(IAuditAppender appender) : ITenan
             ConnectionStatus.Done, Managed(new TenantSettingsState(settings, state.Label, state.Status)), [], changed);
     }
 
+    public async Task<TenantPasskeySettingsResult> GetPasskeysAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantConfigurationRead, principal, grant, tenantId))
+        {
+            return new TenantPasskeySettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+        }
+
+        return await _tenants.GetPasskeyPromptOffAsync(tenantContext, tenantId, cancellationToken) is { } promptOff
+            ? new TenantPasskeySettingsResult(ConnectionStatus.Done, promptOff, Changed: false)
+            : new TenantPasskeySettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+    }
+
+    public async Task<TenantPasskeySettingsResult> SavePasskeysAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, bool promptOff, CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantSettingsManage, principal, grant, tenantId))
+        {
+            return new TenantPasskeySettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+        }
+
+        if (await _tenants.LockSettingsAsync(tenantContext, tenantId, cancellationToken) is not { } state)
+        {
+            return new TenantPasskeySettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+        }
+
+        if (state.Status != TenantStatus.Active)
+        {
+            return new TenantPasskeySettingsResult(ConnectionStatus.NotActive, null, Changed: false);
+        }
+
+        var changed = await _tenants.SavePasskeyPromptOffAsync(tenantContext, tenantId, promptOff, Scope.ActorOf(principal), cancellationToken);
+        return new TenantPasskeySettingsResult(ConnectionStatus.Done, promptOff, changed);
+    }
+
     private static IEnumerable<ConnectionFieldError> OrderedByField(List<ConnectionFieldError> errors) =>
         errors.OrderBy(e => Array.IndexOf([.. TenantSettingsFields.All], e.Field));
 

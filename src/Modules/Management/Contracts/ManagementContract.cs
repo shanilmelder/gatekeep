@@ -287,6 +287,8 @@ public static class ManagementContract
         "user",
         "password_credential",
         "password_history",
+        // Story 6.1: a User's Passkeys, as their kind, times and backup state only.
+        "webauthn_credential",
         "user_session",
         "authorization",
         "user_role",

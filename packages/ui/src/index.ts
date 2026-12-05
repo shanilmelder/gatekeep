@@ -43,6 +43,8 @@ export { HostedCard, type HostedCardProps, type HostedTenant } from './component
 export { HostedPage, type HostedPageProps, type HostedScheme } from './components/HostedPage';
 export { SOCIAL_MAX, SocialButtons, type SocialButtonsProps, type SocialProvider } from './components/SocialButtons';
 export { StatusIcon, type StatusIconProps, type StatusIconStatus } from './components/StatusIcon';
+// Story 6.1: the Passkey offer's ticks.
+export { TickList, type TickListProps } from './components/TickList';
 
 // Sign-up (Story 4.7): the inline link-styled action, the password strength meter, "Resend email" with its countdown,
 // and the password rules a browser can check, which the Admin Dashboard's policy preview lists too.

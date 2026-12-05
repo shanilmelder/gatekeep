@@ -236,10 +236,14 @@ public enum UserExportStatus
 /// <summary>A User's active password as its export shows it (Story 5.8): its Connection's Admin API ID and when it was made and last changed.</summary>
 public sealed record ManagedExportPassword(string Connection, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
+/// <summary>One of a User's Passkeys as its export shows it (Story 6.1): its kind, times and backup state, never a credential byte.</summary>
+public sealed record ManagedExportPasskey(string Kind, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt, bool BackedUp);
+
 /// <summary>
 /// The first part of a User's data export (Story 5.8, FR-49): its profile as Identity holds it, its status as the User detail
 /// shows it, its active password's metadata (null with none) and how many earlier passwords are kept, and its Roles and
-/// effective Permissions as the User Roles read gives them. Never a hash, link, code or token.
+/// effective Permissions as the User Roles read gives them, and (Story 6.1) its Passkeys. Never a hash, link, code, token or
+/// credential byte.
 /// </summary>
 public sealed record ManagedUserExportProfile(
     Guid Id,
@@ -255,7 +259,8 @@ public sealed record ManagedUserExportProfile(
     ManagedExportPassword? Password,
     long PasswordHistoryCount,
     IReadOnlyList<ManagedUserRole> Roles,
-    IReadOnlyList<ManagedUserPermission> Permissions);
+    IReadOnlyList<ManagedUserPermission> Permissions,
+    IReadOnlyList<ManagedExportPasskey>? Passkeys = null);
 
 /// <summary>A User's export profile when <see cref="Status"/> is <see cref="UserExportStatus.Done"/>.</summary>
 public sealed record UserExportProfileResult(UserExportStatus Status, ManagedUserExportProfile? Profile = null);

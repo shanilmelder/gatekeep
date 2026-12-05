@@ -21,6 +21,8 @@ dependency Host.Hosted -> Tenancy
 dependency Host.Hosted -> Operations
 dependency Host.Hosted -> Adapters.Logging
 dependency Host.Hosted -> Adapters.Hosting
+# Story 6.1: only to wire the stateless WebAuthn verifier (Fido2WebAuthn.Create) for the Passkey offer.
+composition Host.Hosted -> Adapters.Fido2
 dependency Host.Admin -> Management
 dependency Host.Admin -> Admins
 dependency Host.Admin -> Audit

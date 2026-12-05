@@ -14,9 +14,10 @@ public sealed record TenantSettings(string? TermsUrl, bool EmailVerificationOff,
 /// <summary>
 /// The Tenant settings as sign-up, sign-in and token issue read them (Stories 4.7 and 4.9): the terms URL, whether email
 /// verification is off, already false unless the Tenant is Dev now, and the default audience. A default audience may
-/// name an API since removed: the reader falls back as it would with none.
+/// name an API since removed: the reader falls back as it would with none. From Story 6.1, whether the Tenant turned off
+/// Hosted Login's Passkey offer after email verification.
 /// </summary>
-public sealed record TenantSignupSettings(string? TermsUrl, bool EmailVerificationOff, string? DefaultAudience);
+public sealed record TenantSignupSettings(string? TermsUrl, bool EmailVerificationOff, string? DefaultAudience, bool PasskeyPromptOff = false);
 
 /// <summary>A Tenant settings save's input as the request gave it (Story 4.6): each part may be missing, and the save decides.</summary>
 public sealed record TenantSettingsInput(string? TermsUrl, bool? EmailVerificationOff, string? DefaultAudience);

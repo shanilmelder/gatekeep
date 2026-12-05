@@ -114,4 +114,16 @@ public static class IdentityEvents
         new AuditTypeCode("identity.user.erased"),
         "A Tenant Owner or machine client erased a User: deleted, access ended, and their rows and Log detail queued for purge. The Admin or client is Actor and the User the target.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when a User creates a Passkey from Hosted Login's offer after email verification (Story 6.1, FR-21, FR-48), in
+    /// the same command that stores the credential, ends every other Session of the User (<c>sessions.access.revoked</c>)
+    /// and enqueues the security notification. The User is both Actor and target. It holds no detail: never the credential
+    /// ID, public key or any other credential byte.
+    /// </summary>
+    public static readonly AuditEventDefinition PasskeyCreated = new(
+        new AuditTypeCode("identity.passkey.created"),
+        "A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data.",
+        AuditOutcome.Success,
+        TenantLogClass.Factor);
 }

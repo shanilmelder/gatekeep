@@ -2,9 +2,10 @@
 title: 'Story 6.1: Create a Passkey'
 type: 'feature'
 created: '2026-12-05'
-status: 'ready-for-dev'
+baseline_revision: 'c87e51bd1383cbd236b12b3646430c1460a958b4'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-5-9-erase-a-user-s-data.md'
@@ -152,6 +153,42 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-05 — Review pass
+- verdicts: 33 findings — high 1, medium 8, low 16, false 8, maybe-false 0
+- findings:
+  - `[low]` `[reject]` Intent: the offer is a snapshot taken at authentication, so turning the prompt off doesn't remove a card already pending — new sign-ups stop being offered at once; only a transaction mid-flight keeps its card, and the fix would re-read settings on every Current.
+  - `[false]` `[reject]` Intent: `gk_admin` got a column-limited SELECT despite "no gk_admin grant" — the same contract requires the export to list passkeys; the grant covers only non-secret columns, with a named architecture-test exemption.
+  - `[low]` `[reject]` Intent: SignUpFlow now defaults the offer off — a test-fixture choice that keeps earlier sign-up tests' redirects; PasskeyCreateTests runs with the production default.
+  - `[low]` `[reject]` Intent: the Hosted UI is tested against the stub step server — the project's browser-suite convention; the endpoints are covered at the HTTP level with the real Fido2 adapter.
+  - `[medium]` `[patch]` Intent: the excluded and duplicate credential refusals are untested — patched with Verification Gap finding 3.
+  - `[medium]` `[patch]` Intent: the export's passkeys are untested — patched with Verification Gap finding 1.
+  - `[medium]` `[patch]` Intent: the User purge of passkeys is untested — patched with Verification Gap finding 2.
+  - `[false]` `[reject]` Intent: the 150 kB bundle budget isn't tested — `check-bundle-budget.mjs` already runs in CI's checks job (103 kB measured).
+  - `[false]` `[reject]` Intent: the challenge columns got no explicit grant — `gk_hosted` holds table-level SELECT, INSERT and UPDATE on `signin_transaction` (TableRegistry), which covers new columns.
+  - `[false]` `[reject]` Blind: OpenAPI, schema.generated.ts and packages.lock.json are missing from the patch — excluded from the review diff on purpose; CI's api-contract check and the locked restore verify them.
+  - `[low]` `[reject]` Blind: the card copy promises passkey sign-in, which is Story 6.3 — the copy is the design's, and 6.3 is the next story in the same unreleased epic.
+  - `[low]` `[patch]` Blind: a check-then-insert race on `(tenant_id, credential_id)` can abort the transaction — patched: `INSERT ... ON CONFLICT DO NOTHING`, with 0 rows mapped to Duplicate.
+  - `[low]` `[reject]` Blind: the User row isn't locked while the passkey is stored — a concurrent Delete revokes and purges the row anyway, and a blocked User can't sign in; adding a hold is extra locking for a narrow race.
+  - `[low]` `[reject]` Blind: the passkey endpoints have no rate limit — they need a live, authenticated transaction and its Session; per-method passkey limits come with sign-in (6.3).
+  - `[low]` `[reject]` Blind: browsers without WebAuthn see the error on every press — "Not now" is always there; a support check is a new guard for a rare case.
+  - `[false]` `[reject]` Blind: NotAllowedError (timeout or blocked context) is treated as a silent cancel — the intent requires `NotAllowedError`/`AbortError` to return to the card with no error.
+  - `[low]` `[reject]` Blind: a different authorize request for the same Application is bounced to a pending offer — only while that offer is pending in the same browser; resolving it resumes the transaction's own request.
+  - `[low]` `[patch]` Blind: the handle is described as 16 random bytes but has 122 random bits — patched: the wording now says a random (v4) UUID's 16 bytes.
+  - `[medium]` `[patch]` Blind: untested duplicate, handle guard, export, purge and options-failed paths — patched: tests added for each (with Verification Gap findings 1-3).
+  - `[low]` `[reject]` Blind: a refused options call still says "Try again" — "Not now" is on the same card; the case needs the Session ended mid-offer.
+  - `[low]` `[reject]` Blind: the export format stays `gatekeep.user-export.v1` while gaining passkeys — an additive field in an unreleased format.
+  - `[low]` `[reject]` Blind: "Not now" looks clickable while Create is pending — `send`'s in-flight guard drops the click; the change is cosmetic.
+  - `[false]` `[reject]` Blind: kind is hard-coded to `passkey` — the intent stores kind `passkey` for this flow (resident key and user verification are required); security keys arrive in 6.6.
+  - `[medium]` `[patch]` Verification Gap: `credentials.passkeys` in the export is never asserted — patched: a seeded passkey and the empty case asserted in UserExportApiTests, including that no credential bytes appear.
+  - `[medium]` `[patch]` Verification Gap: the User purge never runs against a real passkey row (RESTRICT FK) — patched: SeedEverythingAsync seeds one and the counts cover it.
+  - `[medium]` `[patch]` Verification Gap: the Duplicate refusal is untested — patched: a duplicate case in PasskeyCreateTests.
+  - `[high]` `[patch]` Verification Gap (other): TenantPurgeRegistryTests' expected leftovers omit the newly seeded `webauthn_credential`, so CI fails — patched: added in seed order; the TenantSeeds insert also gained the NOT NULL `backup_eligible` and `backed_up` values it was missing.
+  - `[medium]` `[patch]` Edge: awaiting the options fetch inside the click uses up Safari's user activation, so create() fails as a silent cancel — patched: options are prefetched when the card shows and after each cancel or failure.
+  - `[low]` `[reject]` Edge: an expired transaction on the passkey card restarts Login although a Session is live — existing expiry behaviour for any step; the transaction lifetime covers the card.
+  - `[low]` `[reject]` Edge: an over-length credential ID or public key throws a 500 — WebAuthn caps credential IDs at 1023 bytes and the allowed algorithms' keys sit far below 2048.
+  - `[low]` `[patch]` Edge: concurrent same-credential inserts abort with a unique violation — same root cause as Blind finding 3; patched there.
+  - `[false]` `[reject]` Edge: the Admin page shows "Nothing was changed" on a 200 without a body — the PUT always answers with the `{promptOff}` body.
+  - `[false]` `[reject]` Edge: ContinueAsync also offers after an unverified User's password sign-in is verified (Story 4.9) — that User has a verified email and a sign-up transaction, which is exactly AC1's "Given a verified email".
 ## Design Notes
 
 - **Offer only after verification.** FR-21 and EXPERIENCE L183/L268 say "after email verification", and the story's AC1 says "Given a verified email". The Admin design's "Progressive enrollment for password users" label belongs to the cut stats and policy panel, so the toggle is reworded to match.
@@ -164,3 +201,43 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker, then regenerate the contract with `docker compose -f deploy/compose.dev.yaml run --rm --build -v "<repo>:/out" tests sh deploy/docker/api-contract.sh --write /out`, and the catalogue with the Architecture Generator. Expected: only the passkey settings routes and the export's passkeys schema are added.
+
+## Auto Run Result
+
+**Summary:** Hosted Login now offers "Create a passkey" right after a sign-up's email is verified, unless the Tenant turned the prompt off.
+- **Registration** runs through the Kernel `IWebAuthnVerifier` (Fido2), with the RP ID and origin taken from the stored Tenant record. User verification is required and no attestation is requested. Only the challenge's SHA-256 is stored on `signin_transaction`, and it is consumed on every finish.
+- **Success** stores a `webauthn_credential` row (kind `passkey`, bound to the User's new immutable `webauthn_handle`). It also writes `identity.passkey.created`, queues the security notification, revokes the User's other Sessions with `credential_change` while the acting Session continues, and then redirects.
+- **On the card,** "Not now" resolves the offer. A cancelled sheet returns to the card silently.
+- **Admin:** Owners and Editors toggle the prompt on a new Passkeys page through `GET`/`PUT /settings/passkeys`. The User export lists passkeys without credential bytes, and the User and Tenant purges delete them.
+
+**Files changed:**
+- **Database:** migration `Migration20261211000000CreatePasskeys.cs` with matching `TableRegistry` entries.
+- **Identity:** `IPasskeys`/`Passkeys`, the purge, the export reader and the `identity.passkey.created` event.
+- **Authentication:** `PasskeyOfferService`, plus the offer state and challenge in sign-up and the transaction.
+- **Protocol:** `HostedPasskeyOffer.cs`, the passkey step in Current, and the authorize resume guard.
+- **Host.Hosted:** wired to Fido2.
+- **Settings:** the Tenancy setting, Management, and Host.Admin's `/settings/passkeys` and export.
+- **Hosted Login:** the passkey card, WebAuthn helper and options prefetch; `PasskeyOfferScreen` and the tick list; the messages.
+- **Admin dashboard:** the Passkeys page and nav; api-client calls; regenerated OpenAPI, schema and catalogue.
+- **Docs:** the threat model (T-11, G-8) and module edges.
+- **Tests:**
+  - new: `PasskeyCreateTests`, `PasskeySettingsApiTests`, `hosted-passkey.spec.ts`, `admin-passkeys.spec.ts`;
+  - updated: the export, delete and purge-registry tests, plus the route, canary, capability, table, seed, FR-48 and migration-count pins.
+
+**Review:** 33 findings. One high, eight medium and some low findings were patched (seven fixes applied in all). No findings were deferred, and 23 were rejected; each reason is in the triage log.
+- the stale purge-registry expectation;
+- `ON CONFLICT` on the passkey insert;
+- tests for the duplicate credential, the options failure and the handle constraints;
+- assertions for the export's passkeys;
+- the passkey seeded into the User purge test;
+- the handle wording;
+- the Safari prefetch of options.
+
+**Follow-up review recommended:** true. A high finding was patched, and the Safari prefetch changes the client's request timing. Neither has been through a run yet.
+
+**Verification:** No tests were run locally (CI is the only test run; one targeted run the implementer started was stopped with no result). The Docker .NET build has 0 warnings and 0 errors, and `pnpm -r build` type-checks every workspace. The Hosted bundle is 103 kB gzip, within the 150 kB budget. OpenAPI and the catalogue were regenerated in Docker.
+
+**Residual risks:**
+- `hosted-passkey.spec.ts` runs at `http://localhost:4310`, because WebAuthn refuses an IP address as the RP. It relies on Chromium falling back from `::1` to the test server's `127.0.0.1`.
+- The card copy promises passkey sign-in, which arrives in 6.3.
+- Passkey endpoints have no rate limit yet.

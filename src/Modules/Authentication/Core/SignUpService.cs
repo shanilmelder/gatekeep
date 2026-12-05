@@ -65,10 +65,11 @@ internal sealed class SignUpService(
 
     // Only the transaction whose sign-up made the credential records its authentication, and only once. Its life slides, so
     // the resume that follows isn't refused for an expiry the User didn't cause.
+    // Story 6.1: a verified email's authentication records the Passkey offer with it, when the Tenant offers one.
     private const string RecordAuthenticated =
         """
         UPDATE signin_transaction
-        SET completed_steps = array_append(completed_steps, @step), authenticated_session_id = @session_id,
+        SET completed_steps = completed_steps || @steps, authenticated_session_id = @session_id,
             step_version = step_version + 1, expires_at = @expires_at
         WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL
           AND @registered = ANY (completed_steps) AND NOT (@step = ANY (completed_steps))
@@ -255,8 +256,9 @@ internal sealed class SignUpService(
 
         // Story 5.4: an unverified User an Admin blocked, signing up again on a Dev Tenant with verification off, gets no
         // Session: the transaction stays at Registered, and its Continue answers Blocked account.
+        // Story 6.1: an email verification turned off verified nothing, so no Passkey is offered.
         if (await AuthenticateAsync(
-                context, tenantId, transaction.Id, registered.UserId, registered.CredentialId, connection.Id, presentedSession, cancellationToken)
+                context, tenantId, transaction.Id, registered.UserId, registered.CredentialId, connection.Id, presentedSession, offerPasskey: false, cancellationToken)
             is not (_, { } session, var authenticatedVersion, var authenticatedUntil))
         {
             return new SignUpResult(SignUpStatus.Registered, [], stepVersion, expiresAt);
@@ -308,8 +310,10 @@ internal sealed class SignUpService(
                 || (await _tenants.GetSignupSettingsAsync(context, tenantId, cancellationToken))?.EmailVerificationOff == true)
             && await _directory.FindDatabaseConnectionForApplicationAsync(context, transaction.ApplicationId, cancellationToken) is { Enabled: true } connection)
         {
+            // Story 6.1: a verified email is offered a Passkey, unless the Tenant turned the offer off; verification off isn't.
+            var offer = credential.UserVerified && await OffersPasskeyAsync(context, tenantId, cancellationToken);
             var authenticated = await AuthenticateAsync(
-                context, tenantId, transaction.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken);
+                context, tenantId, transaction.Id, userId, credentialId, connection.Id, presentedSession, offer, cancellationToken);
             if (authenticated is not (_, { } session, var stepVersion, var expiresAt))
             {
                 // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
@@ -317,7 +321,7 @@ internal sealed class SignUpService(
                     transaction.StepVersion, transaction.ExpiresAt, null, Blocked: authenticated.Hold == SessionHold.Blocked);
             }
 
-            return new ContinuedSignUp(stepVersion, expiresAt, session, Blocked: false);
+            return new ContinuedSignUp(stepVersion, expiresAt, session, Blocked: false, PasskeyOffered: offer);
         }
 
         return new ContinuedSignUp(transaction.StepVersion, transaction.ExpiresAt, null, Blocked: false);
@@ -351,15 +355,17 @@ internal sealed class SignUpService(
             && live.SignupCredentialId == credentialId
             && await _directory.FindDatabaseConnectionForApplicationAsync(context, live.ApplicationId, cancellationToken) is { Enabled: true } connection)
         {
+            // Story 6.1: the link verified the email, so a Passkey is offered, unless the Tenant turned the offer off.
+            var offer = await OffersPasskeyAsync(context, tenantId, cancellationToken);
             var authenticated = await AuthenticateAsync(
-                context, tenantId, live.Id, userId, credentialId, connection.Id, presentedSession, cancellationToken);
+                context, tenantId, live.Id, userId, credentialId, connection.Id, presentedSession, offer, cancellationToken);
             if (authenticated is not (_, { } session, var stepVersion, _))
             {
                 // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
                 return new LinkVerification(true, null, Blocked: authenticated.Hold == SessionHold.Blocked);
             }
 
-            return new LinkVerification(true, session, Blocked: false, stepVersion);
+            return new LinkVerification(true, session, Blocked: false, stepVersion, PasskeyOffered: offer);
         }
 
         return new LinkVerification(true, null, Blocked: false);
@@ -381,6 +387,10 @@ internal sealed class SignUpService(
         }
     }
 
+    /// <summary>Whether the Tenant offers a Passkey after email verification (Story 6.1): unless it turned the offer off.</summary>
+    private async Task<bool> OffersPasskeyAsync(CommandContext context, Guid tenantId, CancellationToken cancellationToken) =>
+        (await _tenants.GetSignupSettingsAsync(context, tenantId, cancellationToken)) is { PasskeyPromptOff: false };
+
     /// <summary>Whether the database Connection is enabled for <paramref name="applicationId"/> (Story 4.12); a null one is the Tenant's own view.</summary>
     private async Task<bool> EnabledForAsync(CommandContext context, Guid? applicationId, CancellationToken cancellationToken) =>
         await _directory.FindDatabaseConnectionForApplicationAsync(context, applicationId, cancellationToken) is { Enabled: true };
@@ -399,7 +409,8 @@ internal sealed class SignUpService(
 
     /// <summary>
     /// A Session for the User, through Sessions with <c>amr: ["pwd"]</c> and the database Connection, and the transaction's
-    /// <see cref="SignInSteps.Authenticated"/>, in one command. Story 5.4: no Session, starting nothing, for a User an Admin
+    /// <see cref="SignInSteps.Authenticated"/>, with (Story 6.1) <see cref="SignInSteps.PasskeyOffered"/> when
+    /// <paramref name="offerPasskey"/>, in one command. Story 5.4: no Session, starting nothing, for a User an Admin
     /// blocked, or (Story 5.5) deleted, with the hold saying which; the User's row is held until the caller's transaction
     /// ends, so a Block or Delete running meanwhile ends the Session.
     /// </summary>
@@ -411,6 +422,7 @@ internal sealed class SignUpService(
         Guid credentialId,
         Guid connectionId,
         Secret<string>? presentedSession,
+        bool offerPasskey,
         CancellationToken cancellationToken)
     {
         var hold = await _identity.HoldForSessionAsync(context, userId, cancellationToken);
@@ -431,6 +443,7 @@ internal sealed class SignUpService(
             ("tenant_id", tenantId),
             ("id", transactionId),
             ("step", SignInSteps.Authenticated),
+            ("steps", offerPasskey ? new[] { SignInSteps.Authenticated, SignInSteps.PasskeyOffered } : new[] { SignInSteps.Authenticated }),
             ("registered", SignInSteps.Registered),
             ("session_id", session.SessionId),
             ("user_id", userId),

@@ -150,4 +150,27 @@ public interface ITenantSettingsManagement
     /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
     Task<TenantSettingsResult> SaveAsync(
         CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, TenantSettingsSaveInput input, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The path Tenant's Passkey settings (Story 6.1): whether Hosted Login's offer after email verification is off. Needs
+    /// <c>tenant.configuration.read</c>, decided again here.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<TenantPasskeySettingsResult> GetPasskeysAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets the path Tenant's Passkey offer switch (Story 6.1), under the Tenant row's lock, with
+    /// <c>tenancy.tenant.settings_updated</c> only when it changes. Needs <c>tenant.settings.manage</c>, decided again here.
+    /// The caller commits only on <see cref="ConnectionStatus.Done"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<TenantPasskeySettingsResult> SavePasskeysAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, bool promptOff, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// A Passkey settings read or save (Story 6.1): its status, the switch as it now stands when <see cref="ConnectionStatus.Done"/>,
+/// and whether the save changed it.
+/// </summary>
+public sealed record TenantPasskeySettingsResult(ConnectionStatus Status, bool? PromptOff, bool Changed);

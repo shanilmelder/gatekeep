@@ -74,6 +74,6 @@ public static class TenancyEvents
     /// </summary>
     public static readonly AuditEventDefinition SettingsUpdated = new(
         new AuditTypeCode("tenancy.tenant.settings_updated"),
-        "A Tenant's terms URL, default audience or Dev-only email verification setting was changed. Records no value.",
+        "A Tenant's terms URL, default audience, Dev-only email verification or Passkey offer setting was changed. Records no value.",
         AuditOutcome.Success);
 }

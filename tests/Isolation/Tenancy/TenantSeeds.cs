@@ -59,6 +59,10 @@ internal static class TenantSeeds
         ("password_credential", (t, n) =>
             "INSERT INTO password_credential (tenant_id, id, user_id, connection_id, password_hash, status) " +
             $"VALUES ('{t}', '{n}', '{n}', '{n}', '$argon2id$seeded', 'pending')"),
+        // Story 6.1: a User's Passkey: public material only.
+        ("webauthn_credential", (t, n) =>
+            "INSERT INTO webauthn_credential (tenant_id, id, user_id, kind, credential_id, public_key, sign_count, aaguid, backup_eligible, backed_up) " +
+            $"VALUES ('{t}', '{n}', '{n}', 'passkey', sha256(convert_to('{t}{n}', 'UTF8')), decode('01', 'hex'), 0, '{n}', false, false)"),
         ("one_time_token", (t, n) =>
             "INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at) " +
             $"VALUES ('{t}', '{n}', '{n}', '{n}', 'email_verification', sha256(convert_to('{t}{n}', 'UTF8')), now() + interval '1 day')"),

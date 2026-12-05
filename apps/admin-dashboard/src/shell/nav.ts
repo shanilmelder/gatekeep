@@ -14,7 +14,8 @@
 // Story 7.7 Deployment → Log, for deployment.log.read, which only the Deployment Owner holds; Story 4.4
 // Branding → Email provider, which any Tenant Role sees, read-only but for a Tenant Owner; Story 4.6 Authentication →
 // Database, which any Tenant Role sees, its password policy read-only but for a Tenant Owner; Story 5.1 User management →
-// Users, for tenant.users.read, which any Tenant Role holds; Story 5.6 User management → Roles, which any Tenant Role sees,
+// Users, for tenant.users.read, which any Tenant Role holds; Story 6.1 Authentication → Passkeys, which any Tenant Role sees,
+// read-only but for Editors and Owners; Story 5.6 User management → Roles, which any Tenant Role sees,
 // read-only but for Editors and Owners; Story 5.7 User management → RBAC, the read-only matrix, which any Tenant Role sees.
 
 import type { AdminNavGroupId, AdminNavItem, Messages } from '@gatekeep/ui/admin';
@@ -22,6 +23,7 @@ import { apisPath } from './apis';
 import { applicationsPath } from './applications';
 import { databasePath } from './database';
 import { emailProviderPath } from './emailProvider';
+import { passkeysPath } from './passkeys';
 import type { Capability } from './capabilities';
 import { DEPLOYMENT_LOGS_PATH } from './logs';
 import { rbacPath } from './rbac';
@@ -63,6 +65,12 @@ export const NAV: readonly NavEntry[] = [
     group: 'authentication',
     label: 'navDatabase',
     href: databasePath,
+    requires: 'tenant.configuration.read',
+  },
+  {
+    group: 'authentication',
+    label: 'navPasskeys',
+    href: passkeysPath,
     requires: 'tenant.configuration.read',
   },
   {

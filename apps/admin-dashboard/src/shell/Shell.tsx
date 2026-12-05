@@ -30,6 +30,7 @@ import { current as currentTenant, forget, remember, remembered, switchHref, ten
 import { CredentialsPage, type ShellRequest } from './CredentialsPage';
 import { CreateTenantPage } from './CreateTenantPage';
 import { DatabasePage } from './DatabasePage';
+import { PasskeysSettingsPage } from './PasskeysSettingsPage';
 import { EmailProviderPage } from './EmailProviderPage';
 import { fillNodes } from './DeleteTenantModal';
 import { isLost, lostName, refusedInPageTenant } from './lostTenant';
@@ -593,6 +594,8 @@ function ShellFrame({ adminId }: { adminId: string }) {
       page = <EmailProviderPage key={tenantId} request={shellRequest} fresh={fresh} tenantId={tenantId} />;
     // Database (Story 4.6): any Tenant Role reads it; Editors toggle sign-up, and only a Tenant Owner saves the password policy.
     else if (answered.path.endsWith('/database')) page = <DatabasePage key={tenantId} request={shellRequest} tenantId={tenantId} />;
+    // Passkeys (Story 6.1): any Tenant Role reads it; Editors and Owners turn the offer after email verification off or on.
+    else if (/^\/tenants\/[^/]+\/passkeys$/.test(answered.path)) page = <PasskeysSettingsPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
     // Applications (Story 3.1): any Tenant Role reads them, as the path Tenant's read has answered.
     else if (answered.path.endsWith('/applications'))
       page = <ApplicationsPage key={tenantId} request={shellRequest} tenantId={tenantId} />;

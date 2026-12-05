@@ -78,6 +78,16 @@
 // Story 5.4: blocked is Blocked account, with no action. POST /login/api/password with BLOCKED_PASSWORD answers it, as
 // Host.Hosted does for the correct password of a blocked User.
 //
+// Story 6.1: passkey is the Passkey offer after a verified email, and passkey_refusing the same offer from a transaction whose
+// create the server refuses whatever is sent (as for a credential already registered). The stubbed requests answer as
+// Host.Hosted does:
+// - POST /login/api/passkey/options: the offer carrying creation options for RP localhost, with PASSKEY_CHALLENGE.
+// - POST /login/api/passkey: a credential whose client data is a webauthn.create for PASSKEY_CHALLENGE at this server's
+//   origin, with an attestation object, gets a redirect step to /login/?fixture=generic_error; anything else, and
+//   anything from passkey_refusing, the offer with passkey_failed.
+// - POST /login/api/passkey/skip: the same redirect step.
+// - POST /login/api/transaction/extend from the offer: the offer with a fresh life.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -326,6 +336,49 @@ const loggedOut = (redirectTo = null) => ({
   csrfToken: null,
 });
 
+/** Story 6.1: the Passkey offer's CSRF tokens: one whose create is checked, and one whose create is always refused. */
+export const PASSKEY_CSRF = 'fixture-csrf-passkey';
+export const PASSKEY_REFUSE_CSRF = 'fixture-csrf-passkey-refuse';
+
+/** Story 6.1: the challenge the stubbed options carry, as base64url: 32 bytes. */
+export const PASSKEY_CHALLENGE = Buffer.alloc(32, 7).toString('base64url');
+
+/** Story 6.1: the creation options Host.Hosted's options request answers with, for an RP the browser accepts here. */
+const passkeyOptions = {
+  rp: { id: 'localhost', name: 'Northwind' },
+  user: { id: Buffer.from('fixture-user-handle-0000000000001').toString('base64url'), name: 'new.user@example.com', displayName: 'new.user@example.com' },
+  challenge: PASSKEY_CHALLENGE,
+  pubKeyCredParams: [
+    { type: 'public-key', alg: -7 },
+    { type: 'public-key', alg: -257 },
+  ],
+  timeout: 300000,
+  attestation: 'none',
+  authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+  excludeCredentials: [],
+};
+
+const passkey = (error = null, options = null, csrfToken = PASSKEY_CSRF) => ({
+  step: 'passkey',
+  stepVersion: 4,
+  expiresInSeconds: LIFE,
+  data: { tenant: 'Northwind', error, options },
+  csrfToken,
+});
+
+/** Story 6.1: whether a posted credential is a creation for the stubbed challenge at `origin`. */
+function createdHere(credential, origin) {
+  if (typeof credential !== 'object' || credential === null || credential.type !== 'public-key') return false;
+  const response = credential.response;
+  if (typeof response !== 'object' || response === null || typeof response.attestationObject !== 'string' || response.attestationObject === '') return false;
+  try {
+    const client = JSON.parse(Buffer.from(String(response.clientDataJSON), 'base64url').toString('utf8'));
+    return client.type === 'webauthn.create' && client.challenge === PASSKEY_CHALLENGE && client.origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 /** Story 5.4: Blocked account, with no transaction step and no CSRF token. */
 const blocked = { step: 'blocked', stepVersion: 1, expiresInSeconds: null, data: { tenant: 'Northwind' }, csrfToken: null };
 
@@ -361,6 +414,8 @@ const fixtures = {
   set_password: JSON.stringify(setPassword()),
   setup_link_expired: JSON.stringify(setupLinkExpired),
   blocked: JSON.stringify(blocked),
+  passkey: JSON.stringify(passkey()),
+  passkey_refusing: JSON.stringify(passkey(null, null, PASSKEY_REFUSE_CSRF)),
   logout: JSON.stringify(logout()),
   logout_redirect: JSON.stringify(logout(ID_TOKEN_HINT, APP_LOGOUT_URL, LOGOUT_STATE)),
   logged_out: JSON.stringify(loggedOut()),
@@ -406,8 +461,9 @@ function stepPage(fixture) {
 }
 
 /** The stubbed API's answer to one request, as Host.Hosted's /login/api endpoints answer. */
-function answer(pathname, body, csrf) {
+function answer(pathname, body, csrf, origin) {
   if (pathname === '/login/api/transaction/extend') {
+    if (csrf === PASSKEY_CSRF || csrf === PASSKEY_REFUSE_CSRF) return passkey(null, null, csrf);
     if (csrf === SIGNUP_CSRF) return signup('new.user@example.com');
     if (csrf === VERIFY_CSRF) return verifyEmail();
     if (csrf === PASSWORD_CSRF) return password();
@@ -453,6 +509,14 @@ function answer(pathname, body, csrf) {
       if (body.token !== SETUP_LINK) return setupLinkExpired;
       if (body.password !== body.confirm) return setPassword('password_mismatch');
       return body.password === 'aaaaaaaaaaaa' ? setPassword('password_rule', ['classes']) : passwordChanged('close', true);
+    case '/login/api/passkey/options':
+      return passkey(null, passkeyOptions, csrf);
+    case '/login/api/passkey':
+      return csrf !== PASSKEY_REFUSE_CSRF && createdHere(body.credential, origin)
+        ? { step: 'redirect', stepVersion: 5, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
+        : passkey('passkey_failed', null, csrf);
+    case '/login/api/passkey/skip':
+      return { step: 'redirect', stepVersion: 5, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null };
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -473,7 +537,7 @@ function answer(pathname, body, csrf) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one and Story 5.3's one. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one and Story 6.1's three. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -492,6 +556,9 @@ const API_PATHS = new Set([
   '/login/api/reset/new-link',
   '/login/api/logout',
   '/login/api/setup/complete',
+  '/login/api/passkey/options',
+  '/login/api/passkey',
+  '/login/api/passkey/skip',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -499,7 +566,8 @@ const OK_FIXTURES = new Set([
   'login', 'login_kept', 'login_signup', 'signup', 'signup_excellent', 'signup_terms', 'signup_terms_late', 'verify_email',
   'email_verified_app', 'email_verified_close', 'link_expired', 'link_sent', 'password', 'password_long',
   'forgot_password', 'reset_link_sent', 'reset_password', 'reset_link_expired', 'password_changed_login', 'password_changed_close',
-  'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked',
+  'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked', 'passkey',
+  'passkey_refusing',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -530,7 +598,7 @@ const server = createServer((request, response) => {
               ? [LOGOUT_CSRF]
               : url.pathname === '/login/api/setup/complete'
                 ? [SETUP_CSRF]
-                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF];
+                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {
@@ -542,7 +610,7 @@ const server = createServer((request, response) => {
         const limited = { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } };
         return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
       }
-      return json(200, answer(url.pathname, body ?? {}, presented));
+      return json(200, answer(url.pathname, body ?? {}, presented, origin));
     });
     return;
   }

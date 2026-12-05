@@ -30,6 +30,7 @@
 // Story 5.2: one User's detail, its URL tabs, Sessions table, empty and refused states (admin-user-detail.spec.ts), on that same host.
 // Story 5.6: the Roles list, Create role and a Role's page with its Permissions (admin-roles.spec.ts), on that same host.
 // Story 5.7: the RBAC page's read-only matrix of an API's Permissions and Roles (admin-rbac.spec.ts), on that same host.
+// Story 6.1: the Passkeys page and its offer switch (admin-passkeys.spec.ts), on that same host.
 // Story 4.1: the built Hosted Login bundle is served as Host.Hosted serves it, step JSON and theme
 // injected under the AD-21 headers, by hosted-step-server.mjs (hosted-step.spec.ts), and the
 // hosted-login surface tests run against that same server rather than `vite preview`.
@@ -39,6 +40,7 @@
 // Story 4.13: logout's confirmation and completed logout (hosted-logout.spec.ts), on that same server.
 // Story 5.3: an Admin-created User's setup link, Set password and its Password set (hosted-setup.spec.ts), on that same server.
 // Story 5.4: Blocked account after a blocked User's correct password (hosted-blocked.spec.ts), on that same server.
+// Story 6.1: the Passkey offer after a verified email, with a virtual authenticator (hosted-passkey.spec.ts), on that same server.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -79,7 +81,7 @@ export default defineConfig({
       name,
       // Every spec that isn't another project's own, so a new spec runs by default.
       testMatch: '*.spec.ts',
-      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'admin-roles.spec.ts', 'admin-rbac.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts', 'hosted-setup.spec.ts', 'hosted-blocked.spec.ts'],
+      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'admin-roles.spec.ts', 'admin-rbac.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts', 'hosted-setup.spec.ts', 'hosted-blocked.spec.ts', 'hosted-passkey.spec.ts', 'admin-passkeys.spec.ts'],
       use: { baseURL: `http://127.0.0.1:${port}` },
     })),
     // Hosted Login's step pages (Story 4.1), on the built bundle as Host.Hosted serves it.
@@ -96,6 +98,8 @@ export default defineConfig({
     { name: 'hosted-setup', testMatch: 'hosted-setup.spec.ts', use: { baseURL: `http://127.0.0.1:${hostedStep.port}` } },
     // Blocked account (Story 5.4), on the same harness.
     { name: 'hosted-blocked', testMatch: 'hosted-blocked.spec.ts', use: { baseURL: `http://127.0.0.1:${hostedStep.port}` } },
+    // Story 6.1: the Passkey offer, at localhost: an IP address is never a WebAuthn RP ID.
+    { name: 'hosted-passkey', testMatch: 'hosted-passkey.spec.ts', use: { baseURL: `http://localhost:${hostedStep.port}` } },
     { name: fixture.name, testMatch: 'controls.spec.ts', use: { baseURL: `http://127.0.0.1:${fixture.port}` } },
     // The data display (Story 1.15), on the same fixture build at ?page=data.
     { name: 'data', testMatch: 'data.spec.ts', use: { baseURL: `http://127.0.0.1:${fixture.port}` } },
@@ -238,6 +242,12 @@ export default defineConfig({
     {
       name: 'admin-rbac',
       testMatch: 'admin-rbac.spec.ts',
+      use: { baseURL: `http://localhost:${adminHost.port}` },
+    },
+    // A Tenant's Passkeys page and its offer switch (Story 6.1), from localhost, with the API intercepted.
+    {
+      name: 'admin-passkeys',
+      testMatch: 'admin-passkeys.spec.ts',
       use: { baseURL: `http://localhost:${adminHost.port}` },
     },
   ],

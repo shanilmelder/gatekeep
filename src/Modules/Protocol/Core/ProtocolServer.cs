@@ -2,6 +2,7 @@ using System.Globalization;
 using Gatekeep.Kernel.Audit;
 using Gatekeep.Kernel.Jobs;
 using Gatekeep.Kernel.Limits;
+using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Protocol.Adapters;
@@ -94,7 +95,13 @@ internal static class ProtocolServer
             AuthenticationContract.CreateAccountSetup(
                 provider.GetRequiredService<IAuditAppender>(),
                 provider.GetRequiredService<TimeProvider>(),
-                provider.GetRequiredService<IPasswordHashGate>())));
+                provider.GetRequiredService<IPasswordHashGate>()),
+            // Story 6.1: the Passkey offer, verified by the host's stateless WebAuthn adapter, its notice through the enqueuer.
+            AuthenticationContract.CreatePasskeyOffer(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IJobEnqueuer>(),
+                provider.GetRequiredService<IWebAuthnVerifier>())));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

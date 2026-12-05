@@ -16,10 +16,10 @@ flowchart TD
   Operations[Operations]
   AdaptersLogging[Adapters.Logging]
   AdaptersHosting[Adapters.Hosting]
+  AdaptersFido2[Adapters.Fido2]
   HostAdmin[Host.Admin]
   Management[Management]
   Admins[Admins]
-  AdaptersFido2[Adapters.Fido2]
   HostWorker[Host.Worker]
   Cli[Cli]
   Keys[Keys]
@@ -41,6 +41,7 @@ flowchart TD
   HostHosted --> Operations
   HostHosted --> AdaptersLogging
   HostHosted --> AdaptersHosting
+  HostHosted -.-> AdaptersFido2
   HostAdmin --> Management
   HostAdmin --> Admins
   HostAdmin --> Audit

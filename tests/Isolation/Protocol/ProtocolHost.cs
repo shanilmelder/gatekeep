@@ -124,6 +124,8 @@ internal sealed class ProtocolHost : IAsyncDisposable
             Gatekeep.Modules.Operations.Contracts.OperationsContract.CreateEnqueuer(
                 Gatekeep.Modules.Operations.Contracts.OperationsContract.ProductionRegistry, custody));
         builder.Services.AddSingleton<Gatekeep.Kernel.Jobs.IJobEnqueuer>(jobs);
+        // Story 6.1: Host.Hosted's WebAuthn adapter, for the Passkey offer.
+        builder.Services.AddSingleton(Gatekeep.Adapters.Fido2.Fido2WebAuthn.Create());
         if (hashLimits is not null)
         {
             builder.Services.AddSingleton(hashLimits);

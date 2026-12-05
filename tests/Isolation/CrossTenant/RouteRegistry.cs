@@ -109,6 +109,9 @@ public static class RouteRegistry
         new("GET", "/api/v1/tenants/{tenantId}/connections/database/applications", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/settings", CaseKind.TenantPath),
         new("PUT", "/api/v1/tenants/{tenantId}/settings", CaseKind.TenantPath, Body: """{"termsUrl":"https://cross-tenant.example/terms","emailVerificationOff":false,"defaultAudience":null}"""),
+        // Story 6.1: the Passkeys page's switch.
+        new("GET", "/api/v1/tenants/{tenantId}/settings/passkeys", CaseKind.TenantPath),
+        new("PUT", "/api/v1/tenants/{tenantId}/settings/passkeys", CaseKind.TenantPath, Body: """{"promptOff":true}"""),
         new("GET", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users/{userId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
@@ -210,6 +213,11 @@ public static class RouteRegistry
         // Story 5.3: Set password from an Admin's account setup link, opened at /login/verify-email, on a link whose Tenant
         // prefix is checked before any lookup.
         new("POST", "/login/api/setup/complete", CaseKind.HostResolved),
+
+        // Story 6.1: the Passkey offer's options, created credential and "Not now", each on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/passkey/options", CaseKind.HostResolved),
+        new("POST", "/login/api/passkey", CaseKind.HostResolved),
+        new("POST", "/login/api/passkey/skip", CaseKind.HostResolved),
 
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),

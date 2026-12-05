@@ -5,6 +5,9 @@ import {
   postIdentifier,
   postLogout,
   postNewLink,
+  postPasskey,
+  postPasskeyOptions,
+  postPasskeySkip,
   postPassword,
   postPasswordBack,
   postResend,
@@ -22,9 +25,16 @@ import { useExpiry } from './expiry';
 import { LOGIN_PATH, forgetQuery, go, goBack, leaveForApplication, queryToken } from './navigate';
 import type { Step } from './step';
 import { StepScreen, isFailed } from './StepScreen';
+import { createWithSheet, isCancelled, type PasskeyCredential } from './webauthn';
 
 /** The steps that stand on a live sign-in transaction, whose life is counted and can be extended. */
-const LIVE_STEPS: ReadonlySet<Step['step']> = new Set(['login', 'signup', 'password', 'verify_email', 'forgot_password', 'link_sent']);
+const LIVE_STEPS: ReadonlySet<Step['step']> = new Set(['login', 'signup', 'password', 'verify_email', 'forgot_password', 'link_sent', 'passkey']);
+
+/**
+ * Story 6.1: how long options fetched ahead stay usable: under the server's 5-minute challenge life, so a stale challenge is
+ * never sent to the browser's sheet.
+ */
+const PASSKEY_OPTIONS_LIFE_MS = 4 * 60 * 1000;
 
 /** The email a step carries, as its field starts. */
 function emailOf(step: Step): string {
@@ -32,7 +42,7 @@ function emailOf(step: Step): string {
 }
 
 /**
- * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3). It shows the step the server sent and follows the next one each
+ * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11, 4.13, 5.3 and 6.1). It shows the step the server sent and follows the next one each
  * request answers with, holding no flow logic: Continue posts the email, the Password step's Log in posts the password and
  * its Edit goes back to Login, Sign up opens Signup carrying it, Create account
  * posts the email and password, the verification step's actions ask the server again, "Forgot password?" leads to
@@ -40,7 +50,9 @@ function emailOf(step: Step): string {
  * with (kept in memory once the address bar drops it), as a setup link's Set password does, a redirect step is opened with a
  * top-level GET, the logout confirmation posts "Log out" (and "Stay signed in" goes back with no request), a completed
  * logout with a target leaves for the Application by a top-level GET, and while a step has a life, its expiry warning shows two minutes before the end. "Keep going" extends
- * the life without a reload; at expiry the page goes to Login, which restarts with the email kept.
+ * the life without a reload; at expiry the page goes to Login, which restarts with the email kept. The Passkey offer's
+ * "Create passkey" asks for options, opens the browser's sheet and posts the credential it creates; a cancelled sheet
+ * returns to the card with no error and nothing sent.
  */
 export function App({ initial }: { initial: Step }) {
   const messages = useMessages();
@@ -67,6 +79,9 @@ export function App({ initial }: { initial: Step }) {
   // steps shown, so an answer to a request made on a step since replaced is dropped rather than shown over the newer one.
   const inFlight = useRef(false);
   const shownCount = useRef(0);
+  // Story 6.1: the Passkey offer's creation options, fetched as soon as the card shows, so "Create passkey" opens the
+  // browser's sheet at once, within the click's user activation (Safari ends it at the first await of a request).
+  const prefetched = useRef<{ shown: number; at: number; offer: Step } | null>(null);
 
   const counted = LIVE_STEPS.has(step.step) ? step.expiresInSeconds : null;
   useExpiry(
@@ -80,6 +95,22 @@ export function App({ initial }: { initial: Step }) {
     if (step.step === 'redirect') go(step.data.location);
     // Story 4.13: a completed logout with a target goes back to the Application at once, the one external navigation.
     if (step.step === 'logged_out' && step.data.redirectTo !== null) leaveForApplication(step.data.redirectTo);
+  }, [step]);
+
+  // Story 6.1: options for the card on screen, fetched ahead, and again for each card shown after a cancel or a failure,
+  // since every create consumes the challenge. An answer for a card since replaced is dropped.
+  useEffect(() => {
+    prefetched.current = null;
+    if (step.step !== 'passkey' || step.csrfToken === null || step.data.options !== null) return;
+    const forShown = shownCount.current;
+    let current = true;
+    void postPasskeyOptions(step.stepVersion, step.csrfToken, step.data.tenant).then((offer) => {
+      if (current && shownCount.current === forShown && offer.step === 'passkey' && offer.data.options !== null && offer.csrfToken !== null)
+        prefetched.current = { shown: forShown, at: Date.now(), offer };
+    });
+    return () => {
+      current = false;
+    };
   }, [step]);
 
   // A verification link's page: its token leaves the address bar once the page has it.
@@ -252,6 +283,59 @@ export function App({ initial }: { initial: Step }) {
     }
   }
 
+  /**
+   * Story 6.1: "Create passkey". The browser's sheet opens at once with the options fetched ahead, or, with none ready
+   * yet, after an options request; the sheet and the create request are one action: Create stays pending, and no other
+   * request starts, until it ends. A sheet the User or the browser cancelled returns to the card with no error and sends
+   * nothing; any other failure of the sheet shows the error, also sending nothing.
+   */
+  async function onPasskeyCreate() {
+    if (step.step !== 'passkey' || step.csrfToken === null || inFlight.current) return;
+    inFlight.current = true;
+    const sentOn = shownCount.current;
+    setPending(true);
+    const finish = (next: Step) => {
+      setPending(false);
+      inFlight.current = false;
+      if (shownCount.current === sentOn) show(next);
+    };
+
+    // No await before the sheet when options are ready: it must open within the click's user activation.
+    const ready = prefetched.current;
+    prefetched.current = null;
+    const offered =
+      ready !== null && ready.shown === sentOn && Date.now() - ready.at < PASSKEY_OPTIONS_LIFE_MS
+        ? ready.offer
+        : await postPasskeyOptions(step.stepVersion, step.csrfToken, step.data.tenant);
+    if (offered.step !== 'passkey' || offered.data.options === null || offered.csrfToken === null) {
+      finish(offered);
+      return;
+    }
+
+    const card = (error: string | null): Step => ({ ...offered, data: { ...offered.data, options: null, error } });
+    let credential: PasskeyCredential | null;
+    try {
+      credential = await createWithSheet(offered.data.options);
+    } catch (error) {
+      finish(card(isCancelled(error) ? null : 'passkey_failed'));
+      return;
+    }
+
+    if (credential === null) {
+      finish(card('passkey_failed'));
+      return;
+    }
+
+    finish(await postPasskey(offered.stepVersion, credential, offered.csrfToken, offered.data.tenant));
+  }
+
+  /** Story 6.1: the Passkey offer's "Not now". */
+  function onPasskeySkip() {
+    if (step.step !== 'passkey' || step.csrfToken === null) return;
+    const { stepVersion, csrfToken } = step;
+    void send(() => postPasskeySkip(stepVersion, csrfToken, step.data.tenant));
+  }
+
   async function onKeepGoing() {
     if (!LIVE_STEPS.has(step.step) || step.csrfToken === null || extending.current) return;
     extending.current = true;
@@ -297,6 +381,8 @@ export function App({ initial }: { initial: Step }) {
     onSendNewLink,
     onLogOut,
     onStay,
+    onPasskeyCreate: () => void onPasskeyCreate(),
+    onPasskeySkip,
     stayed,
     pending,
     resending,
