@@ -49,10 +49,14 @@ internal sealed class TokenEndpointServices(
     PasswordResetLimits? passwordResetLimits = null,
     bool credentialStepOffered = false,
     IAccountSetup? accountSetup = null,
-    IPasskeyOffer? passkeyOffer = null)
+    IPasskeyOffer? passkeyOffer = null,
+    IRecoveryCodeOffer? recoveryCodeOffer = null)
 {
     /// <summary>Hosted Login's Passkey offer after a sign-up's verified email (Story 6.1).</summary>
     public IPasskeyOffer PasskeyOffer { get; } = passkeyOffer ?? throw new ArgumentNullException(nameof(passkeyOffer));
+
+    /// <summary>"Save your recovery codes" after a first enrolment (Story 6.2).</summary>
+    public IRecoveryCodeOffer RecoveryCodeOffer { get; } = recoveryCodeOffer ?? throw new ArgumentNullException(nameof(recoveryCodeOffer));
 
     /// <summary>An Admin-created User's first password from an account setup link (Story 5.3), sharing sign-up's hashing gate.</summary>
     public IAccountSetup AccountSetup { get; } = accountSetup ?? throw new ArgumentNullException(nameof(accountSetup));

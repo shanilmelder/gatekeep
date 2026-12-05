@@ -30,7 +30,8 @@ public sealed class PasskeyCreateTests(PostgresFixture postgres, OpenBaoFixture 
 
     /// <summary>
     /// FR-48's "Passkey added" trigger: a Passkey created from the offer ends every other Session and Token Family of the User
-    /// through <c>ISessions.RevokeAccessAsync</c>, never the acting one, and the sign-in then completes.
+    /// through <c>ISessions.RevokeAccessAsync</c>, never the acting one, and the sign-in then completes, once (Story 6.2) the User
+    /// saved the Recovery Codes it issued.
     /// </summary>
     [Fact]
     [Trait("FR-48", "Passkey added")]
@@ -59,7 +60,8 @@ public sealed class PasskeyCreateTests(PostgresFixture postgres, OpenBaoFixture 
         using var authenticator = new SoftwareAuthenticator();
         using var created = await CreateAsync(browser, options, authenticator.Attest(Options(options), browser.Http.Origin));
 
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(created));
+        // Story 6.2: a first Passkey shows the User's new Recovery Codes before the redirect.
+        Assert.Equal(StepNames.RecoveryCodes, SignUpFlow.Name(created));
 
         // Public material only, of kind passkey, the backup flags as reported.
         Assert.Equal(1L, await flow.RowsAsync(
@@ -84,9 +86,12 @@ public sealed class PasskeyCreateTests(PostgresFixture postgres, OpenBaoFixture 
         Assert.Equal(user, notice.UserId);
         Assert.Null(notice.Credential);
 
-        // The challenge is gone, and the redirect resumes the authorization request with a code.
+        // The challenge is gone, and once the codes are saved the redirect resumes the authorization request with a code.
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "passkey_challenge_sha256 IS NOT NULL"));
-        using var resumed = await browser.FollowAsync(SignUpFlow.Data(created).GetProperty("location").GetString()!);
+        using var saved = await browser.PostAsync(
+            ProtocolContract.RecoveryCodesConfirmPath, new { stepVersion = SignUpBrowser.Version(created), saved = true }, SignUpBrowser.Csrf(created));
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(saved));
+        using var resumed = await browser.FollowAsync(SignUpFlow.Data(saved).GetProperty("location").GetString()!);
         Assert.Equal(HttpStatusCode.Found, resumed.StatusCode);
         Assert.StartsWith(CodeFlowSetup.Callback, resumed.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.Contains("code=", resumed.Headers.Location!.Query, StringComparison.Ordinal);
@@ -357,7 +362,7 @@ public sealed class PasskeyCreateTests(PostgresFixture postgres, OpenBaoFixture 
         // That consumed the second challenge too: a third request's options work.
         using var third = await OptionsAsync(browser, offer);
         using var created = await CreateAsync(browser, third, authenticator.Attest(Options(third), browser.Http.Origin));
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(created));
+        Assert.Equal(StepNames.RecoveryCodes, SignUpFlow.Name(created));
         Assert.Equal(1L, await flow.RowsAsync("webauthn_credential"));
     }
 

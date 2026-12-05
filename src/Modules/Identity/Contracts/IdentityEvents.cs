@@ -126,4 +126,15 @@ public static class IdentityEvents
         "A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data.",
         AuditOutcome.Success,
         TenantLogClass.Factor);
+
+    /// <summary>
+    /// Written when a User confirms they saved the Recovery Codes their first Passkey brought (Story 6.2, FR-27), in the same
+    /// command that confirms them and clears the pending set from the sign-in transaction. The User is both Actor and target.
+    /// It holds no detail: never a code, an HMAC or a ciphertext.
+    /// </summary>
+    public static readonly AuditEventDefinition RecoveryCodesIssued = new(
+        new AuditTypeCode("identity.recovery_codes.issued"),
+        "A User confirmed they saved the Recovery Codes their first enrolment issued; only from then do the codes count. The User is Actor and target; no code.",
+        AuditOutcome.Success,
+        TenantLogClass.RecoveryCode);
 }

@@ -167,6 +167,15 @@ export interface PasskeyData {
   options: PasskeyCreationOptions | null;
 }
 
+/**
+ * "Save your recovery codes"'s props (Story 6.2): an error's code, or null. The step holds no code: the client asks for them
+ * separately, and keeps them only in memory.
+ */
+export interface RecoveryCodesData {
+  tenant: string;
+  error: string | null;
+}
+
 /** A redirect's props (Story 4.2): the same-origin path the client opens with a top-level GET. */
 export interface RedirectData {
   tenant: string;
@@ -200,6 +209,7 @@ export type Step = StepMeta &
     | { step: 'logged_out'; data: LoggedOutData }
     | { step: 'blocked'; data: BlockedData }
     | { step: 'passkey'; data: PasskeyData }
+    | { step: 'recovery_codes'; data: RecoveryCodesData }
   );
 
 type StepName = Step['step'];
@@ -289,6 +299,9 @@ export const RESET_PASSWORD_ERRORS: readonly string[] = Object.freeze(['password
 
 /** The Passkey offer's error codes (Story 6.1): one, whatever refused the registration. */
 export const PASSKEY_ERRORS: readonly string[] = Object.freeze(['passkey_failed']);
+
+/** "Save your recovery codes"' error codes (Story 6.2): Continue without the saved box ticked. */
+export const RECOVERY_CODES_ERRORS: readonly string[] = Object.freeze(['recovery_codes_unsaved']);
 
 /** Email verification required's error codes (Story 4.7). */
 export const VERIFY_EMAIL_ERRORS: readonly string[] = Object.freeze(['not_verified_yet']);
@@ -495,6 +508,12 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     // A missing or null options is the card alone; options that don't fit are an unreadable step.
     const options = data.options === undefined || data.options === null ? null : readPasskeyOptions(data.options);
     return tenant === undefined || error === undefined || options === undefined || !live(meta) ? undefined : { tenant, error, options };
+  },
+  // Story 6.2: a step with no code in it, on the live transaction.
+  recovery_codes: (data, meta) => {
+    const tenant = text(data.tenant);
+    const error = knownCode(data.error, RECOVERY_CODES_ERRORS);
+    return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error };
   },
   logged_out: (data) => {
     const tenant = text(data.tenant);

@@ -40,9 +40,9 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     private const string Purge = "identity.user.purge";
 
     /// <summary>The User's rows as <see cref="CountsAsync"/> counts them, once <see cref="SeedEverythingAsync"/> has run.</summary>
-    private const string Everything = "2/1/1/3/1/1/1/1/1";
+    private const string Everything = "2/1/1/3/1/1/1/1/8/1";
 
-    private const string Nothing = "0/0/0/0/0/0/0/0/0";
+    private const string Nothing = "0/0/0/0/0/0/0/0/0/0";
 
     private static readonly string[] Stages = ["identity.user.purge"];
 
@@ -640,6 +640,9 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
             INSERT INTO webauthn_credential (tenant_id, id, user_id, kind, credential_id, public_key, sign_count, aaguid, backup_eligible, backed_up)
             VALUES ('{tenant}', gen_random_uuid(), '{user}', 'passkey', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), decode('01', 'hex'), 0,
                     gen_random_uuid(), false, false);
+            INSERT INTO recovery_code (tenant_id, id, user_id, code_hmac, hmac_key_version, confirmed_at)
+            SELECT '{tenant}', gen_random_uuid(), '{user}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 1, CASE WHEN n % 2 = 0 THEN now() END
+            FROM generate_series(1, 8) AS n;
             INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at)
             VALUES ('{tenant}', gen_random_uuid(), '{user}', '{credential}', 'password_reset', sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
                     now() + interval '30 minutes');
@@ -648,7 +651,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
 
     /// <summary>
     /// The User's tokens (by family or subject), families, Sessions, sign-in transactions (by their seed mark), links,
-    /// passwords, password history, Passkeys and its own row, counted, as <c>t/a/s/x/o/p/h/w/u</c>.
+    /// passwords, password history, Passkeys, (Story 6.2) Recovery Codes and its own row, counted, as <c>t/a/s/x/o/p/h/w/r/u</c>.
     /// </summary>
     private static Task<string> CountsAsync(AdminHost host, Guid tenant, Guid user) =>
         host.ScalarAsync<string>($"""
@@ -664,6 +667,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT count(*) FROM password_credential WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM password_history WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM webauthn_credential WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
+              (SELECT count(*) FROM recovery_code WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM "user" WHERE tenant_id = '{tenant}' AND id = '{user}'))
             """);
 
@@ -681,6 +685,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT string_agg(to_jsonb(p)::text, ',' ORDER BY p.id) FROM password_credential p WHERE p.tenant_id = '{tenant}' AND p.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(h)::text, ',' ORDER BY h.id) FROM password_history h WHERE h.tenant_id = '{tenant}' AND h.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(w)::text, ',' ORDER BY w.id) FROM webauthn_credential w WHERE w.tenant_id = '{tenant}' AND w.user_id = '{user}'),
+              (SELECT string_agg(to_jsonb(r)::text, ',' ORDER BY r.id) FROM recovery_code r WHERE r.tenant_id = '{tenant}' AND r.user_id = '{user}'),
               (SELECT to_jsonb(u)::text FROM "user" u WHERE u.tenant_id = '{tenant}' AND u.id = '{user}'))
             """);
 

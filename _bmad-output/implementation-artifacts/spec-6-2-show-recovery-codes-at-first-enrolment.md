@@ -2,14 +2,22 @@
 title: 'Story 6.2: Show Recovery Codes at first enrolment'
 type: 'feature'
 created: '2026-12-06'
-status: 'ready-for-dev'
+baseline_revision: '4e86f23e2a4323756b6dade0d0be6179a4bfb1dd'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-1-create-a-passkey.md'
 warnings: ['oversized']
-deferred: []
+deferred:
+  - summary: >-
+      A User whose sign-in transaction expires or is abandoned on "Save your recovery codes" keeps the Passkey with no confirmed codes and is never offered them again; the 8 unconfirmed recovery_code rows stay until the User is deleted.
+    evidence: |-
+      The codes are offered only inside PasskeyOfferService.FinishAsync; the pending ciphertext dies with the transaction, and no later sign-in re-offers (Passkey sign-in is 6.3, regeneration 16.6). Fix: at the next sign-in of a User with a Passkey and no confirmed codes, issue and offer a fresh set (6.3/6.7), and purge unconfirmed rows older than the transaction lifetime.
+    location: >-
+      src/Modules/Authentication/Core/PasskeyOfferService.cs FinishAsync
+    severity: medium
 ---
 
 <intent-contract>
@@ -158,6 +166,48 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-06 — Review pass
+- verdicts: 39 findings — high 2, medium 11, low 22, false 4, maybe-false 0
+- findings:
+  - `[high]` `[patch]` Blind: `string.Join('` followed by a raw line break in RecoveryCodeIssueTests won't compile (CS1010) — patched: `'\n'`.
+  - `[low]` `[reject]` Blind: two tabs issuing for one new User at once can confirm the other tab's set — needs two concurrent first-Passkey creations for a just-verified User; the fix gives each set an identity, which is new schema for a rare race.
+  - `[medium]` `[defer]` Blind: an expired or abandoned codes step leaves a Passkey with no codes, never offered again — deferred: the re-offer belongs at the next sign-in (6.3/6.7).
+  - `[medium]` `[defer]` Blind: unconfirmed rows from abandoned flows are never cleaned up — same root cause and deferral as the previous row.
+  - `[low]` `[patch]` Blind: the threat model's HMAC label shows a space, not `\0` — patched: it held a literal NUL byte, now written as the escaped `\0`.
+  - `[false]` `[reject]` Blind: an `hmac` key rotation breaks the one-lookup claim and the unique guard — `rotate-transit-keys` never rotates HMAC keys (RotateTransitKeysCommand skips them), so the version stays fixed.
+  - `[medium]` `[patch]` Blind: the screen lets a User confirm codes they never saw, while loading or after a bfcache restore — patched: the checkbox, Continue, Copy and Download are disabled or hidden until codes show, and the reveal is refetched whenever the step shows with no codes.
+  - `[low]` `[reject]` Blind: confirm silently does nothing when the Session has ended — the sign-in can't complete with an ended Session anyway, and the codes then never count; the case needs a Session ended mid-flow.
+  - `[low]` `[reject]` Blind: running out of HMAC redraws gives a 500 — 16 consecutive 40-bit collisions in one Tenant is negligible.
+  - `[low]` `[patch]` Blind: the "every plaintext buffer zeroed" claims are overstated — patched: the docs now say only the byte buffers are zeroed.
+  - `[medium]` `[patch]` Blind: untested resume guard, ended Session, expiry, concurrency and redraw — patched: the resume-guard test (see Verification Gap finding 1); the rest are covered by rejected or deferred rows here.
+  - `[low]` `[reject]` Blind: the audit starts only at confirmation, and reveals aren't audited or counted — the event marks the codes becoming usable; a reveal needs a live transaction with its CSRF token.
+  - `[low]` `[reject]` Blind: the ProtocolContract docs over-describe custody at confirm — wording only; no caller is affected.
+  - `[low]` `[reject]` Blind: the downloaded file holds only 8 bare lines — the spec and design define its content; a header is a product choice.
+  - `[low]` `[reject]` Intent: no test runs the real bundle against the real server — the project's browser-suite convention; the server is covered over HTTP.
+  - `[low]` `[reject]` Intent: Back after Continue is tested server-side, with only a synthetic `pagehide` in the browser — the stub can't hold state; the server is what withholds the codes.
+  - `[low]` `[reject]` Intent: "two columns" is checked only by item count — the layout comes from the reviewed `recovery-code-block` tokens.
+  - `[false]` `[reject]` Intent: custody runs after some writes, an ordering rule versus an outcome rule — the matrix defines the outcome ("the whole command rolls back"), and the test proves nothing is kept.
+  - `[low]` `[reject]` Intent: confirm adds an unstated live-Session condition — same as Blind's confirm row.
+  - `[low]` `[patch]` Intent: `UserRecoveryCode` Normalize, Display and GenerateSet are untested, though 6.8 depends on them — patched: unit tests added.
+  - `[low]` `[reject]` Intent: the export exclusion has no output test — an excluded table is never read by the export, and the registry test pins the exclusion.
+  - `[false]` `[reject]` Intent: no evidence of the bundle budget — CI's checks job runs `check-bundle-budget.mjs` (104.9 kB measured).
+  - `[low]` `[reject]` Intent: `{tenant}` in the filename is the display name, not the subdomain — either reading meets UX-DR29; unsafe characters are replaced.
+  - `[low]` `[patch]` Intent: a literal NUL in the threat model makes git treat it as binary — patched with Blind finding 5.
+  - `[medium]` `[patch]` Verification Gap: no test that a resume URL can't skip unconfirmed codes — patched: `A_resume_URL_cant_skip_the_recovery_codes`.
+  - `[medium]` `[patch]` Verification Gap: the client's handling of a reveal answering an error step or a malformed array is never run — patched: failing and malformed fixtures with a browser test.
+  - `[low]` `[reject]` Verification Gap: the ended-Session confirm branch is untested — worth adding with 6.8, when confirmed codes first become usable (the reviewer's own disposition).
+  - `[medium]` `[patch]` Verification Gap (other): checkbox and Continue live while codes are null — patched with Blind finding 7.
+  - `[medium]` `[patch]` Verification Gap (other): a bfcache restore never asks for the codes again — patched with Blind finding 7.
+  - `[high]` `[patch]` Edge: the raw-newline char literal won't compile — same as Blind finding 1; patched.
+  - `[low]` `[reject]` Edge: concurrent first-Passkey transactions mix sets — same as Blind finding 2.
+  - `[medium]` `[defer]` Edge: an abandoned step leaves no usable codes and orphan rows — same as Blind finding 3; deferred.
+  - `[medium]` `[patch]` Edge: a bfcache restore shows no codes but Continue confirms — patched with Blind finding 7.
+  - `[medium]` `[patch]` Edge: confirm is possible while codes are null — patched with Blind finding 7.
+  - `[low]` `[patch]` Edge: a reveal answer dropped by a concurrent `show()` is never refetched — patched: the reveal is refetched whenever the step shows with no codes.
+  - `[false]` `[reject]` Edge: pending with a null ciphertext loops the step — unreachable: only confirm clears the ciphertext, and it records `recovery_codes` in the same command.
+  - `[low]` `[reject]` Edge: redraw exhaustion gives a 500 — same as Blind finding 9.
+  - `[low]` `[patch]` Edge: the threat model's label would mislead 6.8 — patched with Blind finding 5.
+  - `[low]` `[reject]` Edge: codes from an ended Session never count, while the User believes otherwise — same as Blind's confirm row.
 ## Design Notes
 
 - **Pending ciphertext, not generate-on-reveal.** AD-24 says "A pending value is Transit ciphertext until confirmed". HMAC rows written at create make the codes durable in the same command as the passkey, and a reload before Continue shows the same set rather than a different one the User may have half-saved.
@@ -168,3 +218,47 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker (`dotnet build` and `pnpm -r build`). Regenerate the audit catalogue with the Architecture Generator. The OpenAPI document is unchanged (Hosted isn't in it).
+
+## Auto Run Result
+
+**Summary:** A User's first Passkey on the 6.1 offer now issues 8 Recovery Codes in the same command.
+- **Storage:** each code is an unconfirmed HMAC (Tenant `hmac` key, label `gatekeep-recovery-code\0`) in the new `recovery_code` table. The plaintext set is kept only as `totp` ciphertext on `signin_transaction`.
+- **Reveal:** Hosted Login answers the new `recovery_codes` step with no codes in it. The client fetches them from `POST /login/api/recovery-codes` as `RevealOnce<string[]>` (no-store), shows a two-column list with Copy and Download (`{tenant}-recovery-codes.txt`), and requires the "saved" checkbox.
+- **Confirm:** `POST /login/api/recovery-codes/confirm` confirms the rows, clears the ciphertext, writes `identity.recovery_codes.issued` and redirects. After that the codes never return.
+- **Nothing issued:** "Not now", a User who already has confirmed codes, and a custody failure (503, nothing kept) issue no codes.
+
+**Files changed:**
+- **Database:** migration `Migration20261212000000CreateRecoveryCodes.cs`, plus the `TableRegistry` entries.
+- **Identity:** `UserRecoveryCode`, the `IRecoveryCodes`/`RecoveryCodes` store, both purges, the export exclusion and the event.
+- **Authentication:** `RecoveryCodeSets`, `RecoveryCodeOfferService`, and the issue step in `PasskeyOfferService`.
+- **Protocol:** `HostedRecoveryCodes.cs`, Current and the resume guard, and the custody 503.
+- **Hosted host:** custody wiring.
+- **UI:** `RecoveryCodesScreen.tsx`, `RecoveryCodeList` in `@gatekeep/ui`, the Hosted Login reveal, refetch, download and pagehide handling, and the messages.
+- **Docs:** threat model and audit catalogue.
+- **Tests:**
+  - new: `RecoveryCodeIssueTests`, `UserRecoveryCodeTests` and `hosted-recovery-codes.spec.ts`;
+  - updated: `PasskeyCreateTests`, `EventClassTests`, and the route, seed, purge, table, migration-count and RevealOnce pins.
+
+**Review:** 39 findings: 2 high, 11 medium, 22 low, 4 false.
+- **Patched:**
+  - the uncompilable test literal;
+  - the threat model's NUL byte and the zeroing wording;
+  - Continue disabled until codes show;
+  - the reveal refetched on bfcache restore or after a dropped answer;
+  - a resume-guard test;
+  - failing and malformed reveal browser tests;
+  - `UserRecoveryCode` unit tests.
+- **Deferred (1):** an abandoned codes step leaves a Passkey with no codes, never offered again, plus orphan unconfirmed rows. To be handled with 6.3/6.7.
+- **Rejected:** 21, with reasons in the triage log.
+
+**Follow-up review recommended:** true. A high finding was patched (a compile error), and the client's reveal and refetch logic changed after review without a run.
+
+**Verification:** No tests were run locally (CI is the only test run).
+- **Build:** the Docker build of the whole solution, including `tests/Isolation`, passes with `-warnaserror`, 0 warnings and 0 errors.
+- **Frontend:** `pnpm -r build` passes. The Hosted bundle is 105.1 kB gzip of the 150 kB limit.
+- **Catalogue:** regenerated.
+
+**Residual risks:**
+- The deferred abandoned-step gap.
+- Codes from an ended Session stay unconfirmed but the sign-in moves on.
+- Two concurrent first-Passkey transactions for one User can confirm the other's set.

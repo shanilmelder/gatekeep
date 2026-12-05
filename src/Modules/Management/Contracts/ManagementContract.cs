@@ -305,5 +305,7 @@ public static class ManagementContract
         ["token"] = "Credential-equivalent: its reference IDs and payloads are tokens. The grants they carry are exported through authorization.",
         ["one_time_token"] = "A credential-equivalent link: a verification, reset or account setup link's hash.",
         ["signin_transaction"] = "Transient: it lives for minutes, and holds a sign-in's request parameters only.",
+        // Story 6.2: never exported, as a code is never shown again.
+        ["recovery_code"] = "Credential-equivalent HMACs: a User's Recovery Codes, which are never shown again.",
     };
 }

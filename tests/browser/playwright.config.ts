@@ -41,6 +41,7 @@
 // Story 5.3: an Admin-created User's setup link, Set password and its Password set (hosted-setup.spec.ts), on that same server.
 // Story 5.4: Blocked account after a blocked User's correct password (hosted-blocked.spec.ts), on that same server.
 // Story 6.1: the Passkey offer after a verified email, with a virtual authenticator (hosted-passkey.spec.ts), on that same server.
+// Story 6.2: "Save your recovery codes" after a first Passkey (hosted-recovery-codes.spec.ts), on that same server.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -81,7 +82,7 @@ export default defineConfig({
       name,
       // Every spec that isn't another project's own, so a new spec runs by default.
       testMatch: '*.spec.ts',
-      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'admin-roles.spec.ts', 'admin-rbac.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts', 'hosted-setup.spec.ts', 'hosted-blocked.spec.ts', 'hosted-passkey.spec.ts', 'admin-passkeys.spec.ts'],
+      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'admin-roles.spec.ts', 'admin-rbac.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts', 'hosted-setup.spec.ts', 'hosted-blocked.spec.ts', 'hosted-passkey.spec.ts', 'admin-passkeys.spec.ts', 'hosted-recovery-codes.spec.ts'],
       use: { baseURL: `http://127.0.0.1:${port}` },
     })),
     // Hosted Login's step pages (Story 4.1), on the built bundle as Host.Hosted serves it.
@@ -100,6 +101,8 @@ export default defineConfig({
     { name: 'hosted-blocked', testMatch: 'hosted-blocked.spec.ts', use: { baseURL: `http://127.0.0.1:${hostedStep.port}` } },
     // Story 6.1: the Passkey offer, at localhost: an IP address is never a WebAuthn RP ID.
     { name: 'hosted-passkey', testMatch: 'hosted-passkey.spec.ts', use: { baseURL: `http://localhost:${hostedStep.port}` } },
+    // Story 6.2: "Save your recovery codes", on the same harness.
+    { name: 'hosted-recovery-codes', testMatch: 'hosted-recovery-codes.spec.ts', use: { baseURL: `http://127.0.0.1:${hostedStep.port}` } },
     { name: fixture.name, testMatch: 'controls.spec.ts', use: { baseURL: `http://127.0.0.1:${fixture.port}` } },
     // The data display (Story 1.15), on the same fixture build at ?page=data.
     { name: 'data', testMatch: 'data.spec.ts', use: { baseURL: `http://127.0.0.1:${fixture.port}` } },

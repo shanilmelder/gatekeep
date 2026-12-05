@@ -59,6 +59,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `directory.user.role_removed` | Directory | Success | A Role was removed from a User, or deleted while the User held it: their next token or refresh no longer carries its Permissions. Names the User only. | None |
 | `identity.passkey.created` | Identity | Success | A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data. | Factor events |
 | `identity.password.reset` | Identity | Success | A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target. | Password resets |
+| `identity.recovery_codes.issued` | Identity | Success | A User confirmed they saved the Recovery Codes their first enrolment issued; only from then do the codes count. The User is Actor and target; no code. | Recovery Code events |
 | `identity.user.blocked` | Identity | Success | An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target. | None |
 | `identity.user.created` | Identity | Success | An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email. | None |
 | `identity.user.deleted` | Identity | Success | An Admin deleted a User: hidden at once, every Session and Token Family of theirs ended, and their rows purged by an Operation. The Admin is Actor and the User the target; never the email. | None |
@@ -110,7 +111,7 @@ Each class a Tenant's Log must cover, and the codes that prove it. A pending cla
 | Password resets | `identity.password.reset` | Proved |
 | Email changes | None yet | Pending: Story 16.8 |
 | Factor events | `identity.passkey.created` | Proved |
-| Recovery Code events | None yet | Pending: Story 6.8 |
+| Recovery Code events | `identity.recovery_codes.issued` | Proved |
 | Session and token revocation | `sessions.access.revoked` | Proved |
 | Admin changes | None yet | Pending: Story 8.2 |
 | Key operations | `keys.signing_key.created`, `keys.signing_key.promoted`, `keys.signing_key.promoted_unaged`, `keys.signing_key.revoked`, `keys.signing_key.rotated` | Proved |
