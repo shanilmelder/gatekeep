@@ -522,3 +522,18 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-5-9-erase-a-user-s-data.md`
   summary: Erase the Log detail of a User deleted before an erasure was asked for (an ID-only erasure path).
   evidence: Story 5.9 review (BH7, IA). Today that is a 404 and T-69 records it as a follow-up.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-copy-evidence-off-the-server.md`
+  summary: Measure the audit ship pass against Tenant count; it opens one transaction per Tenant every 5 seconds even when nothing is new.
+  evidence: Story 7.2 review, unverified (same root as Story 7.1's seal-pass deferral). One query finding chains with sealed rows past their audit_shipment position would fix it.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-copy-evidence-off-the-server.md`
+  summary: Decide which reversal codes (identity.user.unblocked), Role and Permission removals and future Passkey or Factor removals join ReplayableRevocations.
+  evidence: Story 7.2 review. Replaying a block without its later unblock would block a User unblocked after the backup. Every event ships in seq order in the record's events array; Story 12.4 decides.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-copy-evidence-off-the-server.md`
+  summary: Revocation entries carry only the envelope's coarse IDs (a client secret revocation targets the Application, not the secret).
+  evidence: Story 7.2 review. AuditEvent has only actor and target. Story 12.4 replays at the coarse target or has writers add finer references.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-copy-evidence-off-the-server.md`
+  summary: Check chains against the off-server heads in audit verify, with an Operator-held read credential, and bind each signed record to its object key when read back.
+  evidence: AD-16 wants verify to walk every off-server head; the server's bucket credential can't read (Story 1.30). Belongs with Epic 12's restore and verify work.
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-copy-evidence-off-the-server.md`
+  summary: Cap a retention cut at the chain's shipped position, so a range that never shipped isn't deleted.
+  evidence: Story 7.2 review. Only a bucket outage longer than 90 days reaches it; the heartbeat (Story 11.3) would alert first.

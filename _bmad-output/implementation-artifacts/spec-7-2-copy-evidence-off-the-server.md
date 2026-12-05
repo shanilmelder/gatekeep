@@ -2,7 +2,7 @@
 title: 'Story 7.2: Copy evidence off the server'
 type: 'feature'
 created: '2026-12-06'
-status: 'in-review'
+status: 'done'
 baseline_revision: '1801211607f4d90ff9d193c2d851c4d916804f6b'
 review_loop_iteration: 0
 followup_review_recommended: false
@@ -193,3 +193,25 @@ deferred:
 **Commands:**
 - `dotnet build Gatekeep.slnx` (in a `mcr.microsoft.com/dotnet/sdk:10.0` container, since the host lacks SDK 10.0.403) -- expected: 0 warnings, 0 errors.
 - Tests run in CI only (project rule): the `build` job's Architecture and Isolation suites -- expected: all pass.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** `Host.Worker` now copies every sealed audit chain off the server. An Operations ship loop runs as `gk_sealer` every 5 seconds over the Deployment chain and each Tenant chain, deleted ones included. Each batch of up to 500 sealed events in one epoch becomes one signed `audit_segment` record, written through `OffServerRecordWriter` to the Object Lock bucket. The record holds the chain, range, head, every event's canonical envelope with `prev_hash` and `hash`, and an internal-ID-only entry for each event in the code-owned `ReplayableRevocations` table. The chain's position in the new control table `audit_shipment` moves only after a 2xx, in the reading transaction, under a per-chain ship lock.
+
+**Files:**
+- `src/Adapters/Postgres/Migrations/Migration20261212000000ShipAuditEvidence.cs`, `Schema/TableRegistry.cs` -- `audit_shipment` with `gk_sealer`-only grants.
+- `src/Modules/Audit/Contracts/IAuditShipping.cs`, `Core/AuditShipping.cs`, `AuditContract.cs` -- read unshipped sealed rows, move the position, build a shipped event.
+- `src/Modules/Operations/Contracts/ReplayableRevocations.cs`, `IAuditShipLoop.cs`, `Core/AuditShipLoop.cs`, `OperationsContract.cs` -- the revocation table and the loop.
+- `src/Gatekeep.Host.Worker/WorkerJobs.cs` -- `AuditShipService` (5 s).
+- `tests/Isolation/OffServer/AuditEvidenceShipTests.cs`, `ReplayableRevocationTests.cs`, `Jobs/WorkerStartupTests.cs`, `MigrateCommandTests.cs` (58), `Canary/CanaryScanTests.cs` (bookkeeping table excluded from the audit-table scan check).
+- `docs/threat-model.md` -- T-31, T-32, T-33, TB-6.
+
+**Review:** 31 findings across four layers. 4 patched, all low: a retention-checkpoint ship test, an accurate failure log line, a position commit that a shutdown can't cancel after a 2xx, and T-32/T-33 notes. 5 deferred: pass cost against Tenant count (medium, unverified), the completeness of the replayable table and reversals (medium), coarse revocation IDs (medium), verify against off-server heads (medium), and retention cutting an unshipped range (low). 22 rejected, each with its reason in the triage log.
+
+**Follow-up review:** not recommended. Patched counts: high 0, medium 0, low 4.
+
+**Verification:** `dotnet build Gatekeep.slnx` in `mcr.microsoft.com/dotnet/sdk:10.0.403-noble`: 0 warnings, 0 errors. CI run 47567548769 on PR #94 passed every job on the first full run: architecture (817/817), the 4 isolation shards, checks, conformance, stack and release. Every new test appears in the log, including the MinIO test of arrival within 60 seconds and refused delete and retention.
+
+**Residual risks:** the 60-second arrival is shown with in-process loops and a stand-in signer, because a spawned Worker can't reach a private bucket through EgressHttp. The real Worker test shows only that the loop starts. Replay, verifying against off-server heads, and stopping retention from cutting unshipped rows are deferred.
