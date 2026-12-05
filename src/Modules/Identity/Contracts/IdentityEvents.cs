@@ -101,6 +101,6 @@ public static class IdentityEvents
     /// </summary>
     public static readonly AuditEventDefinition UserExported = new(
         new AuditTypeCode("identity.user.exported"),
-        "A Tenant Owner, or a machine client holding tenant.user_data.export, exported a User's data, logged before any of it was sent. The Admin or client is Actor and the User the target; nothing of the export.",
+        "A Tenant Owner or machine client exported a User's data, logged before any of it was sent. The Admin or client is Actor and the User the target; nothing of the export.",
         AuditOutcome.Success);
 }

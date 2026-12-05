@@ -237,7 +237,7 @@ internal static class UserExportApi
         UserExportStatus status;
         try
         {
-            await using var scope = await TenantScope.BeginAsync(services.Source, path.TenantId, cancellationToken);
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
             status = await services.Users.ExportAsync(scope.CreateCommandContext(), principal, path.Grant, path.TenantId, userId, cancellationToken);
             if (status == UserExportStatus.Done)
             {
@@ -261,7 +261,7 @@ internal static class UserExportApi
         var exportedAt = DateTimeOffset.UtcNow;
         try
         {
-            await using var scope = await TenantScope.BeginAsync(services.Source, path.TenantId, cancellationToken);
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
             var tenantContext = scope.CreateCommandContext();
             var read = await services.Users.ReadExportProfileAsync(tenantContext, principal, path.Grant, path.TenantId, userId, cancellationToken);
             if (read.Status != UserExportStatus.Done)
