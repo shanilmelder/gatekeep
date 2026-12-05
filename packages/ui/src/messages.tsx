@@ -1169,6 +1169,14 @@ export interface Messages {
   userExport: string;
   userExported: string;
   userExportFailed: string;
+  /** Story 5.9: the Actions menu's Erase data, Owners only, its typed confirmation, its toast and its failure. */
+  userErase: string;
+  userEraseTitle: string;
+  userEraseBody: string;
+  userEraseConfirmLabel: string;
+  userEraseConfirm: string;
+  userErased: string;
+  userEraseFailed: string;
   /** Story 5.6: the Roles page, its Create role modal, and one Role's page with its Permissions and Delete role. */
   rolesTitle: string;
   rolesDescription: string;
@@ -2108,6 +2116,13 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   userExport: 'Export data',
   userExported: 'Export downloaded',
   userExportFailed: "Couldn't export the user's data.",
+  userErase: 'Erase data',
+  userEraseTitle: "Erase {email}'s data?",
+  userEraseBody: 'This permanently removes the user, their sessions and sign-in data, and the personal detail (email, IP address, User-Agent) of their events in the Log. The Log keeps its record of the events themselves. This cannot be undone.',
+  userEraseConfirmLabel: 'Type {email} to confirm',
+  userEraseConfirm: 'Erase data',
+  userErased: 'User erased',
+  userEraseFailed: "Couldn't erase the user's data.",
   rolesTitle: 'Roles',
   rolesDescription: 'Bundles of API permissions you assign to users.',
   rolesColumnRole: 'Role',

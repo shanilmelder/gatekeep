@@ -644,6 +644,13 @@ internal static class CanaryFlows
             + "Nothing of it is stored or logged; refusals are logged by fixed code only.",
             "Story 5.8 build review",
             new DateOnly(2026, 12, 5)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/erase"),
+            "The erasure has no body: it sets two timestamps on the User, revokes its access through the one revocation path "
+            + "and writes ID-only events, then answers the purge Operation's ID, type, status and times, as Delete user does. "
+            + "The purge deletes rows and Log detail and writes no value; refusals are logged by fixed code only.",
+            "Story 5.9 build review",
+            new DateOnly(2026, 12, 5)),
     ];
 
     /// <summary>Every production surface: the job and Operation registries, the Cli's commands and the hosts.</summary>

@@ -20,6 +20,11 @@
 // while it runs, the answer saved as a download under the server's file name with the body untouched, the toast "Export
 // downloaded", a refusal's banner with its reference, and a 404 as "This no longer exists."; Editors and Viewers never see
 // it. The server's side is UserExportApiTests.cs's.
+//
+// Story 5.9: Erase data, after Export data and before Delete user, only with tenant.user_data.erase (Owners), in the
+// destructive tone: a modal typing the email exactly, saying the Log keeps its record but not the personal detail, then the
+// POST once, the Users list and the toast "User erased"; a 404 as "This no longer exists."; refusals in the modal; Editors
+// and Viewers never see it. The server's side is UserEraseApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -47,8 +52,8 @@ const EDITOR = [
   'tenant.settings.manage',
   'tenant.users.manage',
 ];
-/** An Owner (Story 5.8): an Editor's capabilities and the export. */
-const OWNER = [...EDITOR, 'tenant.log_detail.read', 'tenant.user_data.export'];
+/** An Owner (Stories 5.8 and 5.9): an Editor's capabilities, the export and the erasure. */
+const OWNER = [...EDITOR, 'tenant.log_detail.read', 'tenant.user_data.export', 'tenant.user_data.erase'];
 const TRACE = 'd'.repeat(32);
 const VIEW_ONLY = 'You have view-only access to this Tenant.';
 
@@ -180,6 +185,8 @@ interface State {
   rolesReadAnswer: ((route: Route) => Promise<void>) | null;
   /** Answers an export before the default 200 download, such as a 403, a 404 or a slow answer (Story 5.8). */
   exportAnswer: ((route: Route) => Promise<void>) | null;
+  /** Answers an erasure before the default 202, such as a 404 or a 503 (Story 5.9). */
+  eraseAnswer: ((route: Route) => Promise<void>) | null;
   /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
   expired: boolean;
 }
@@ -210,6 +217,8 @@ interface Api {
   roleWrites: Action[];
   /** Each export, as sent (Story 5.8). */
   exports: Action[];
+  /** Each erasure, as sent (Story 5.9). */
+  erasures: Action[];
   /** Every sign-in completion, the renewal's. */
   completes: () => number;
   state: State;
@@ -228,6 +237,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
   const deletes: Action[] = [];
   const roleWrites: Action[] = [];
   const exports: Action[] = [];
+  const erasures: Action[] = [];
   const details: Record<string, Detail> = structuredClone(DETAILS);
   let completes = 0;
   const state: State = {
@@ -241,6 +251,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     tenantRoles: TENANT_ROLES,
     rolesReadAnswer: null,
     exportAnswer: null,
+    eraseAnswer: null,
     expired: false,
     ...initial,
   };
@@ -370,6 +381,24 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
           body: exportBody(id),
         });
       }
+      const erased = /^\/api\/v1\/tenants\/[^/]+\/users\/([^/]+)\/erase$/.exec(pathname);
+      if (erased && method === 'POST') {
+        erasures.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
+        if (state.eraseAnswer) return state.eraseAnswer(route);
+        const id = decodeURIComponent(erased[1]!);
+        if (!details[id]) return problem(route, 404, 'not_found');
+        delete details[id];
+        return json(route, 202, {
+          id: `op_${'o'.repeat(25)}a`,
+          type: 'identity.user.purge',
+          tenantId: TENANT,
+          status: 'running',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          finishedAt: null,
+          steps: [],
+        });
+      }
       if (pathname.startsWith(`${USERS_API}/`) && method === 'DELETE') {
         deletes.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
         if (state.deleteAnswer) return state.deleteAnswer(route);
@@ -398,7 +427,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, sends, actions, deletes, roleWrites, exports, completes: () => completes, state };
+  return { reads, sends, actions, deletes, roleWrites, exports, erasures, completes: () => completes, state };
 }
 
 /** The file name the server gives a User's export (Story 5.8). */
@@ -1123,13 +1152,13 @@ test.describe('Export data (Story 5.8)', () => {
     await openUser(page, MAYA);
     await expect(title(page)).toHaveText('maya@example.test');
     await menu.getByRole('button', { name: 'Actions' }).click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Block user', 'Export data', 'Delete user']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Block user', 'Export data', 'Erase data', 'Delete user']);
     await page.keyboard.press('Escape');
 
     await openUser(page, NEW);
     await expect(title(page)).toHaveText('new@example.test');
     await menu.getByRole('button', { name: 'Actions' }).click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Send verification email', 'Block user', 'Export data', 'Delete user']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Send verification email', 'Block user', 'Export data', 'Erase data', 'Delete user']);
     // Not in the destructive tone: it changes nothing.
     const bad = await page.getByRole('menuitem', { name: 'Delete user' }).evaluate((item) => getComputedStyle(item).color);
     expect(await page.getByRole('menuitem', { name: 'Export data' }).evaluate((item) => getComputedStyle(item).color)).not.toBe(bad);
@@ -1245,6 +1274,155 @@ test.describe('Export data (Story 5.8)', () => {
     await expect(page.getByTestId('toast')).toHaveCount(0);
     expect(downloads).toBe(0);
     expect(api.exports).toHaveLength(4);
+  });
+});
+
+test.describe('Erase data (Story 5.9)', () => {
+  const ERASE_BODY =
+    'This permanently removes the user, their sessions and sign-in data, and the personal detail (email, IP address, User-Agent) of their events in the Log. The Log keeps its record of the events themselves. This cannot be undone.';
+
+  test('an Owner sees Erase data after Export data, in the destructive tone, and Editors and Viewers never do', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    const menu = page.getByTestId('user-actions');
+
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    await menu.getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Block user', 'Export data', 'Erase data', 'Delete user']);
+    const colourOf = (name: string) => page.getByRole('menuitem', { name }).evaluate((item) => getComputedStyle(item).color);
+    expect(await colourOf('Erase data')).toBe(await colourOf('Delete user'));
+    await page.keyboard.press('Escape');
+
+    api.state.tenantCapabilities = EDITOR;
+    await openUser(page, NEW);
+    await expect(title(page)).toHaveText('new@example.test');
+    await menu.getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Send verification email', 'Block user', 'Delete user']);
+    await page.keyboard.press('Escape');
+
+    api.state.tenantCapabilities = VIEWER;
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByText('Erase data')).toHaveCount(0);
+    expect(api.erasures).toHaveLength(0);
+  });
+
+  test('Erase data types the email to confirm, erases once, and goes back to Users with "User erased"', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+
+    await pickAction(page, 'Erase data');
+    const modal = page.getByTestId('erase-user');
+    await expect(modal.getByRole('heading')).toHaveText("Erase maya@example.test's data?");
+    await expect(modal).toContainText(ERASE_BODY);
+    const field = modal.getByLabel('Type maya@example.test to confirm');
+    const confirm = modal.getByRole('button', { name: 'Erase data' });
+    await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+
+    // A mismatch by case or space keeps it disabled, and sends nothing.
+    for (const typed of ['MAYA@example.test', ' maya@example.test']) {
+      await field.fill(typed);
+      await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+      await confirm.click({ force: true });
+    }
+
+    // Cancel sends nothing.
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modal).toBeHidden();
+    expect(api.erasures).toEqual([]);
+
+    await pickAction(page, 'Erase data');
+    await field.fill('maya@example.test');
+    await expect(confirm).not.toHaveAttribute('aria-disabled', 'true');
+    expect(await axe(page), 'erase modal').toEqual([]);
+    await confirm.click();
+
+    await expect(page).toHaveURL(new RegExp(`${USERS}$`));
+    await expect(page.getByTestId('toast')).toHaveText('User erased');
+    await expect(listRows(page)).toHaveCount(2);
+    expect(api.erasures).toHaveLength(1);
+    expect(api.erasures[0]!.path).toBe(`${USERS_API}/${MAYA}/erase`);
+    expect(api.erasures[0]!.method).toBe('POST');
+    expect(api.erasures[0]!.body).toBeNull();
+    expect(api.erasures[0]!.headers['x-gatekeep-csrf']).toBe(CSRF);
+    expect(api.erasures[0]!.headers['x-gatekeep-tenant']).toBe(TENANT);
+    expect(api.deletes).toEqual([]);
+  });
+
+  test('a 404 on Erase data, the User gone meanwhile, is "This no longer exists."', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    await openUser(page, MAYA);
+    api.state.eraseAnswer = (route) => problem(route, 404, 'not_found');
+
+    await pickAction(page, 'Erase data');
+    const modal = page.getByTestId('erase-user');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+    await modal.getByRole('button', { name: 'Erase data' }).click();
+
+    await expect(modal).toBeHidden();
+    await expect(page.getByTestId('user-not-found')).toContainText('This no longer exists.');
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    expect(api.erasures).toHaveLength(1);
+  });
+
+  test('a refused erasure stays in its modal: 503 with its reference, and 403', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Erase data');
+    const modal = page.getByTestId('erase-user');
+    const failed = page.getByTestId('erase-user-failed');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+
+    api.state.eraseAnswer = (route) => problem(route, 503, 'unavailable');
+    await modal.getByRole('button', { name: 'Erase data' }).click();
+    await expect(failed).toContainText("Couldn't erase the user's data.");
+    await expect(failed).toContainText(TRACE);
+    await expect(modal).toBeVisible();
+
+    api.state.eraseAnswer = (route) => problem(route, 403, 'access_denied');
+    await modal.getByRole('button', { name: 'Erase data' }).click();
+    await expect(failed).toHaveText("You can't do this in this session.");
+    await expect(modal).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}$`));
+    expect(api.erasures).toHaveLength(2);
+  });
+
+  test("a 401 the renewal answered keeps Erase data's modal open and says nothing was changed, never resending", async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    await openUser(page, MAYA);
+    await pickAction(page, 'Erase data');
+    const modal = page.getByTestId('erase-user');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+
+    api.state.expired = true;
+    await modal.getByRole('button', { name: 'Erase data' }).click();
+    await expect.poll(() => api.completes()).toBe(1);
+    await expect(page.getByTestId('erase-user-failed')).toHaveText(SIGNED_IN_AGAIN);
+    await expect(modal).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}$`));
+    expect(api.erasures).toEqual([]);
+  });
+
+  test('a 409 tenant_mismatch on Erase data leaves the modal to the shell banner: no failure banner, no toast, and the page stays', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    await openUser(page, MAYA);
+    api.state.eraseAnswer = (route) => problem(route, 409, 'tenant_mismatch');
+
+    await pickAction(page, 'Erase data');
+    const modal = page.getByTestId('erase-user');
+    await modal.getByLabel('Type maya@example.test to confirm').fill('maya@example.test');
+    await modal.getByRole('button', { name: 'Erase data' }).click();
+
+    await expect.poll(() => api.erasures.length).toBe(1);
+    // As DeleteUserModal: the shell's banner names both Tenants, and the modal stays for Cancel.
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Erase data' })).toBeEnabled();
+    await expect(page.getByTestId('erase-user-failed')).toHaveCount(0);
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}$`));
   });
 });
 

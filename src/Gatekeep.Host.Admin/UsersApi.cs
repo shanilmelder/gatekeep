@@ -505,6 +505,87 @@ internal static partial class UsersApi
         }
     }
 
+    /// <summary>
+    /// Erase (Story 5.9, FR-49, FR-48, NFR-14): in the Tenant's own scope the User is marked deleted and for erasure, so it is
+    /// unknown everywhere at once, every Session and Token Family of it ends through the one revocation path, and its event
+    /// is written; in a Deployment scope the Tenant's <c>identity.user.purge</c> Operation is started, found, or retried when
+    /// it failed, as Delete does. That purge removes the User's rows and the Log detail about it, never an event. The Tenant
+    /// scope commits first, then the Deployment one. 202 with that Operation, and its Tenant-path Location. A malformed ID is
+    /// the same 404 as an unknown one, a deleted one, or another Tenant's.
+    /// </summary>
+    public static async Task EraseAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        // A malformed ID names no User: the same 404 as an unknown one, after the capability, before the database.
+        if (!PublicId.TryParse(PublicIdType.User, context.GetRouteValue(UserRouteValue) as string, out var userId))
+        {
+            await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+            return;
+        }
+
+        UserEraseResult result;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            await using var deployment = await services.BeginAsync(cancellationToken);
+            result = await services.Users.EraseAsync(
+                scope.CreateCommandContext(),
+                deployment.CreateCommandContext(),
+                AdminRequestChecks.Principal(context),
+                path.Grant,
+                path.TenantId,
+                userId,
+                cancellationToken);
+
+            if (result.Status is UserEraseStatus.Started or UserEraseStatus.PurgeNotStarted)
+            {
+                // The erasure first, then its purge: a client gone now mustn't undo either. A purge that didn't start still
+                // keeps the erasure, hidden, revoked and marked, for the hourly sweep's purge.
+                await scope.CommitAsync(CancellationToken.None);
+                if (result.Status == UserEraseStatus.Started)
+                {
+                    await deployment.CommitAsync(CancellationToken.None);
+                }
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            // Nothing is kept, or, once the erasure has committed, its purge didn't start: the hourly sweep starts it.
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        switch (result.Status)
+        {
+            case UserEraseStatus.Started:
+                var operation = result.Operation!;
+                context.Response.StatusCode = StatusCodes.Status202Accepted;
+                context.Response.Headers.Location =
+                    $"/api/v1/tenants/{PublicId.Format(PublicIdType.Tenant, path.TenantId)}/operations/{PublicId.Format(PublicIdType.Operation, operation.Id)}";
+                await AdminResponses.JsonAsync(context, TenantsApi.Operation(operation), cancellationToken: CancellationToken.None);
+                return;
+
+            case UserEraseStatus.NotFound:
+                await RefuseAsync(context, StatusCodes.Status404NotFound, AdminResponses.NotFound);
+                return;
+
+            case UserEraseStatus.PurgeNotStarted:
+                LogRefusal(context, "purge_not_started");
+                await AdminResponses.UnavailableAsync(context);
+                return;
+
+            case UserEraseStatus.Forbidden:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+
+            default:
+                throw new System.Diagnostics.UnreachableException($"Unhandled erasure status {result.Status}.");
+        }
+    }
+
     private static async Task BlockOrUnblockAsync(HttpContext context, AdminApiServices services, bool block)
     {
         var path = AdminRequestChecks.PathTenantGrant(context);

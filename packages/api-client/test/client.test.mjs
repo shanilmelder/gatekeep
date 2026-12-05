@@ -556,6 +556,32 @@ describe('api-client', () => {
     assert.equal(result.data.type, 'identity.user.purge');
   });
 
+  it('erases a User with a body-less POST to its erase route, both IDs encoded, and reads the 202 Operation', async () => {
+    const operation = {
+      id: 'op_a',
+      type: 'identity.user.purge',
+      tenantId: 'ten_a',
+      status: 'pending',
+      createdAt: '2026-12-05T00:00:00Z',
+      updatedAt: '2026-12-05T00:00:00Z',
+      finishedAt: null,
+      steps: [],
+    };
+    const { calls, fetch } = fakeFetch(202, JSON.stringify(operation));
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    const result = await client.eraseUser('ten_a/b', 'usr_c?d');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd/erase');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.body, undefined);
+    assert.equal(calls[0].init.headers[CSRF_HEADER], 'csrf-1');
+    assert.equal(calls[0].init.headers[TENANT_HEADER], 'ten_a');
+    assert.equal(result.ok, true);
+    assert.equal(result.status, 202);
+    assert.equal(result.data.type, 'identity.user.purge');
+  });
+
   it("opens one Tenant Log event as a read, both IDs encoded", async () => {
     const event = { id: 'evt_a', occurredAt: '2026-11-14T09:30:00.000Z', type: 'a.b.c', outcome: 'success', summary: 'S', actor: { kind: 'system', id: null }, target: null, raw: null };
     const { calls, fetch } = fakeFetch(200, JSON.stringify(event));

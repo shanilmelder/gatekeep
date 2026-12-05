@@ -16,8 +16,8 @@ namespace Gatekeep.Modules.Management.Core;
 
 /// <summary>
 /// The Users page's list and search (Story 5.1), the User detail (Story 5.2), Create user and Send verification (Story
-/// 5.3), Block, Unblock and the Session revokes (Story 5.4, through the one revocation path), and Delete (Story 5.5, with its
-/// purge Operation), over Identity's contract
+/// 5.3), Block, Unblock and the Session revokes (Story 5.4, through the one revocation path), Delete (Story 5.5, with its
+/// purge Operation) and Erase (Story 5.9, through the same purge), over Identity's contract
 /// and, for a User's Sessions, Sessions', with the database Connection read through
 /// Directory's and the verification email queued through Operations': Host.Admin never reaches any of them itself. The
 /// capability is decided again here (AD-5).
@@ -365,6 +365,47 @@ internal sealed partial class UserManagement(IAuditAppender appender) : IUserMan
         return await StartPurgeAsync(deploymentContext, tenantId, cancellationToken) is { } operation
             ? new UserDeleteResult(UserDeleteStatus.Started, TenantManagement.Managed(operation))
             : new UserDeleteResult(UserDeleteStatus.PurgeNotStarted);
+    }
+
+    public async Task<UserEraseResult> EraseAsync(
+        CommandContext tenantContext,
+        CommandContext deploymentContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(deploymentContext);
+        if (deploymentContext.TenantId is not null)
+        {
+            throw new InvalidOperationException("A User's purge starts in a Deployment context.");
+        }
+
+        ArgumentNullException.ThrowIfNull(principal);
+
+        // 1. Authorization runs in the module too (AD-5), from the grant the checks read: Owners only.
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantUserDataErase, principal, grant, tenantId))
+        {
+            return new UserEraseResult(UserEraseStatus.Forbidden);
+        }
+
+        // 2. Both marks, the event and the revocation, in the Tenant's own context, to be committed together.
+        var actor = ActorOf(principal);
+        if (userId == Guid.Empty || !await _identity.EraseUserAsync(tenantContext, actor, userId, cancellationToken))
+        {
+            return new UserEraseResult(UserEraseStatus.NotFound);
+        }
+
+        // FR-48: erasure deletes the User, so the one revocation path (AD-13) runs in the same command, by the same actor.
+        await _sessions.RevokeAccessAsync(
+            tenantContext, new RevocationScope.User(userId), exceptSessionId: null, RevocationReason.UserDeleted, actor, cancellationToken);
+
+        // 3. The Tenant's one purge, which reads the erase mark and erases the Log detail too.
+        return await StartPurgeAsync(deploymentContext, tenantId, cancellationToken) is { } operation
+            ? new UserEraseResult(UserEraseStatus.Started, TenantManagement.Managed(operation))
+            : new UserEraseResult(UserEraseStatus.PurgeNotStarted);
     }
 
     /// <summary>

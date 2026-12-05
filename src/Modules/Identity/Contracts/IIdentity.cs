@@ -29,8 +29,11 @@ public sealed record Registration(RegisteredUser? Registered, Guid? ExistingUser
     public static Registration Taken { get; } = new(null, null);
 }
 
-/// <summary>A deleted User its purge hasn't removed yet (Story 5.5): its ID, and its email, which sign-in state may name.</summary>
-public sealed record DeletedUser(Guid Id, string? Email);
+/// <summary>
+/// A deleted User its purge hasn't removed yet (Story 5.5): its ID, and its email, which sign-in state may name. Story 5.9:
+/// and whether an Owner asked for its erasure, so its purge deletes the Log detail about it too.
+/// </summary>
+public sealed record DeletedUser(Guid Id, string? Email, bool EraseRequested);
 
 /// <summary>
 /// A User as password sign-in reads it (Story 4.9), by address: its ID, its <c>active</c> password credential's ID, PHC
@@ -417,4 +420,17 @@ public interface IIdentity
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]
     Task<bool> RecordExportAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Erases <paramref name="userId"/> as a Tenant Owner asked (Story 5.9, FR-49): in one statement, which locks the live
+    /// User's row, its <c>deleted_at</c> and <c>erase_requested_at</c> are both set to now, only while it isn't deleted, so
+    /// every read treats it as unknown at once, writing <see cref="IdentityEvents.UserErased"/> by <paramref name="actor"/>,
+    /// the User as target, with no detail. False, writing nothing, for an unknown User, another Tenant's, or one deleted
+    /// already. No row is removed: the <c>identity.user.purge</c> Operation removes its rows and, for it, the Log detail
+    /// about it. The caller ends the User's access in the same command. It reads and sets only the columns <c>gk_admin</c>
+    /// is granted.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<bool> EraseUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
 }

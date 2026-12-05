@@ -23,6 +23,7 @@ import { day, failureOf } from './ApplicationsPage';
 import { BlockUserModal, UserActionModal, userActionOutcome, type UserActionEnd } from './BlockUserModal';
 import { useCapabilities } from './capabilities';
 import { DeleteUserModal } from './DeleteUserModal';
+import { EraseUserModal } from './EraseUserModal';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UserDetailPage.module.css';
@@ -134,6 +135,11 @@ export interface UserDetailPageProps {
  * modal: it runs at once, the item aria-disabled while it does, and the answer is saved through a Blob and an object URL,
  * revoked once the download has started, under the file name the server gave, with the toast "Export downloaded". Its
  * refusals are a banner, as Send verification's are; a 404 is "This no longer exists."
+ *
+ * Story 5.9 adds Erase data, after Export data and before Delete user, destructive, shown only with tenant.user_data.erase
+ * (Owners), whatever the status: a confirmation typing the email exactly, saying the Log keeps its record of the events
+ * but their personal detail goes, then the POST. A 202 goes back to the Users list with "User erased"; a 404 is "This no
+ * longer exists."; other refusals as Delete user's.
  */
 export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProps) {
   const messages = useMessages();
@@ -142,6 +148,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   const viewOnly = ![...tenantCapabilities].some((capability) => capability.startsWith('tenant.') && capability.endsWith('.manage'));
   const canManage = has('tenant.users.manage');
   const canExport = has('tenant.user_data.export');
+  const canErase = has('tenant.user_data.erase');
   const [exporting, setExporting] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -153,6 +160,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   const [revoking, setRevoking] = useState<RevokeTarget | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [erasing, setErasing] = useState(false);
   // Where focus goes when the Revoke that opened the modal is gone with its row.
   const focusAfter = useRef<number | null>(null);
   // Set at once, before React re-renders, so a second press sends nothing.
@@ -474,17 +482,19 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
     block: messages.userBlock,
     unblock: messages.userUnblock,
     export: messages.userExport,
+    erase: messages.userErase,
     delete: messages.userDelete,
   } as const;
-  const actions: MenuItem[] = userActions(ready.status, canManage, canExport).map((action) => ({
+  const actions: MenuItem[] = userActions(ready.status, canManage, canExport, canErase).map((action) => ({
     key: action,
     label: actionLabels[action],
-    tone: action === 'block' || action === 'delete' ? ('destructive' as const) : undefined,
+    tone: action === 'block' || action === 'erase' || action === 'delete' ? ('destructive' as const) : undefined,
     disabled: action === 'export' && exporting ? true : undefined,
     onSelect: () => {
       if (action === 'sendVerification') void sendVerification();
       else if (action === 'block') setBlocking(true);
       else if (action === 'export') void exportData();
+      else if (action === 'erase') setErasing(true);
       else if (action === 'delete') setDeleting(true);
       else void unblock();
     },
@@ -659,6 +669,21 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
         }}
         onGone={() => {
           setDeleting(false);
+          setLoad({ kind: 'notFound' });
+        }}
+      />
+      <EraseUserModal
+        user={erasing ? { id: ready.id, email: ready.email ?? null } : null}
+        request={request}
+        tenantId={tenantId}
+        onClose={() => setErasing(false)}
+        onErased={() => {
+          setErasing(false);
+          navigate(listHref);
+          toast(messages.userErased);
+        }}
+        onGone={() => {
+          setErasing(false);
           setLoad({ kind: 'notFound' });
         }}
       />

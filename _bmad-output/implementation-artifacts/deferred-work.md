@@ -516,3 +516,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-5-8-export-a-user-s-data.md`
   summary: Pin a Session's families' newest-first order and the null-Application shape in the User export.
   evidence: Story 5.8 review (VG3).
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-9-erase-a-user-s-data.md`
+  summary: Hold value-only tenant tables that keep User data (job_payload's encrypted email, tenant_attempt's email-derived subject_hash) to an erase path or a stated exclusion in the erase registry.
+  evidence: Story 5.9 review (BH5, EC6), unverified. The registry only walks FK-reaching and exported tables.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-9-erase-a-user-s-data.md`
+  summary: Erase the Log detail of a User deleted before an erasure was asked for (an ID-only erasure path).
+  evidence: Story 5.9 review (BH7, IA). Today that is a 404 and T-69 records it as a follow-up.

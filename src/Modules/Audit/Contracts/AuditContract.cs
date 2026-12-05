@@ -15,6 +15,12 @@ public static class AuditContract
     /// <summary>Retention cuts and purges (AD-16). It must run as <c>gk_retention</c>, the only role that may delete events.</summary>
     public static IAuditRetention CreateRetention() => new AuditRetention();
 
+    /// <summary>
+    /// A User's Log detail erasure (Story 5.9). It deletes <c>audit_detail</c> rows only, never an event, in the caller's
+    /// Tenant scope: <c>gk_worker</c> runs it.
+    /// </summary>
+    public static IAuditErasure CreateErasure() => new AuditErasure();
+
     /// <summary>The chain verifier (AD-16, FR-40). It only reads: <c>gk_cli</c> runs it.</summary>
     public static IAuditVerifier CreateVerifier() => new AuditVerifier();
 

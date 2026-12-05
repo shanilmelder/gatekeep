@@ -103,4 +103,15 @@ public static class IdentityEvents
         new AuditTypeCode("identity.user.exported"),
         "A Tenant Owner or machine client exported a User's data, logged before any of it was sent. The Admin or client is Actor and the User the target; nothing of the export.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when a Tenant Owner erases a User's data (Story 5.9, FR-49, NFR-14), in the same command that deletes the User
+    /// and ends every Session and Token Family of it (<c>sessions.access.revoked</c>). The <c>identity.user.purge</c>
+    /// Operation then removes its rows and the Log detail about it; the Log's events stay, by internal reference. The Admin
+    /// (or machine client) is Actor and the User the target; it holds no detail.
+    /// </summary>
+    public static readonly AuditEventDefinition UserErased = new(
+        new AuditTypeCode("identity.user.erased"),
+        "A Tenant Owner or machine client erased a User: deleted, access ended, and their rows and Log detail queued for purge. The Admin or client is Actor and the User the target.",
+        AuditOutcome.Success);
 }

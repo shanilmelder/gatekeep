@@ -662,10 +662,11 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     /// 5.3: it also reads whether an Admin created a User, which it never removes. Story 5.4: and whether one is blocked, which it never removes either.
     /// Story 5.5: a deleted User's purge also reads whether a User was deleted, and the User references it deletes by: a
     /// Session's User, a family's and a token's subject, a password history row's User, and a sign-in transaction's identifier and
-    /// authenticated Session. Story 5.7: a User's Roles are purged by their User.
+    /// authenticated Session. Story 5.7: a User's Roles are purged by their User. Story 5.9: and whether a deleted User's
+    /// erasure was asked for, which erases its Log detail too.
     /// </summary>
     [Theory]
-    [InlineData("user", "blocked_at,created_by_admin_at,deleted_at,email,email_verified_at,id,tenant_id")]
+    [InlineData("user", "blocked_at,created_by_admin_at,deleted_at,email,email_verified_at,erase_requested_at,id,tenant_id")]
     [InlineData("user_session", "absolute_expires_at,ended_at,id,idle_expires_at,tenant_id,user_id")]
     [InlineData("authorization", "application_id,id,subject,tenant_id,user_session_id")]
     [InlineData("token", "application_id,authorization_id,expiration_date,subject,tenant_id")]
