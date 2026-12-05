@@ -33,10 +33,18 @@ public class RevealOnceRuleTests
         ("src/Modules/Directory/Contracts/IDirectory.cs", "ClientSecretWrite"),
         ("src/Modules/Management/Contracts/IApplicationManagement.cs", "ApplicationSecretsResult"),
         ("src/Gatekeep.Host.Admin/ApplicationSecretsApi.cs", "ApplicationSecretCreatedResponse"),
+        // Story 6.2: a User's pending Recovery Codes, revealed by Hosted Login's /login/api/recovery-codes only, never in a page.
+        ("src/Modules/Protocol/Contracts/StepResponse.cs", "RecoveryCodesReveal"),
     ];
 
     /// <summary>Where one may be built: the handler that sends the reviewed response.</summary>
-    private static readonly string[] Builders = ["src/Gatekeep.Host.Admin/RecoveryCodeApi.cs", "src/Modules/Directory/Core/DirectoryService.cs"];
+    private static readonly string[] Builders =
+    [
+        "src/Gatekeep.Host.Admin/RecoveryCodeApi.cs",
+        "src/Modules/Directory/Core/DirectoryService.cs",
+        // Story 6.2: the reveal of a User's pending Recovery Codes.
+        "src/Modules/Protocol/Core/HostedRecoveryCodes.cs",
+    ];
 
     /// <summary>Where it may be named for its schema only.</summary>
     private static readonly string[] SchemaNames = ["src/Gatekeep.Host.Admin/AdminOpenApi.cs"];

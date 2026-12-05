@@ -20,7 +20,9 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// the correct password of a User whose email isn't verified records <see cref="Registered"/> after it. From Story 4.11,
 /// "Forgot password?" records <see cref="Reset"/> after <see cref="Identifier"/>, and a reset request <see cref="ResetSent"/>.
 /// From Story 6.1, a verified sign-up's authentication may record <see cref="PasskeyOffered"/> with it, and the offer's
-/// resolution <see cref="Passkey"/>.
+/// resolution <see cref="Passkey"/>. From Story 6.2, a created Passkey that issued the User's first Recovery Codes records
+/// <see cref="RecoveryCodesOffered"/> with <see cref="Passkey"/>, and the User's confirmation that they saved them
+/// <see cref="RecoveryCodes"/>.
 /// </summary>
 public static class SignInSteps
 {
@@ -56,6 +58,15 @@ public static class SignInSteps
 
     /// <summary>Story 6.1: the Passkey offer was resolved, by a created Passkey or "Not now".</summary>
     public const string Passkey = "passkey";
+
+    /// <summary>
+    /// Story 6.2: a first enrolment issued the User's Recovery Codes, recorded with the step that enrolled: the transaction
+    /// stands at "Save your recovery codes" until <see cref="RecoveryCodes"/> confirms them.
+    /// </summary>
+    public const string RecoveryCodesOffered = "recovery_codes_offered";
+
+    /// <summary>Story 6.2: the User confirmed they saved their Recovery Codes, which are never shown again.</summary>
+    public const string RecoveryCodes = "recovery_codes";
 }
 
 /// <summary>
@@ -69,6 +80,10 @@ public static class SignInSteps
 /// <param name="SignupCredentialId">The pending credential its sign-up made (Story 4.7). Only that credential's activation signs this transaction in.</param>
 /// <param name="PasskeyChallengeSha256">The SHA-256 of a pending Passkey registration's challenge (Story 6.1), or null with none.</param>
 /// <param name="PasskeyChallengeExpiresAt">When that challenge expires (Story 6.1), or null with none.</param>
+/// <param name="RecoveryCodesCiphertext">
+/// The pending Recovery Codes (Story 6.2), as Transit ciphertext under the Tenant's <c>totp</c> key, until the User confirms
+/// them; null with none. It prints no value.
+/// </param>
 public sealed record SignInTransaction(
     Guid Id,
     Guid ApplicationId,
@@ -82,7 +97,8 @@ public sealed record SignInTransaction(
     Guid? SignupUserId = null,
     Guid? SignupCredentialId = null,
     byte[]? PasskeyChallengeSha256 = null,
-    DateTimeOffset? PasskeyChallengeExpiresAt = null)
+    DateTimeOffset? PasskeyChallengeExpiresAt = null,
+    KeyCiphertext? RecoveryCodesCiphertext = null)
 {
     /// <summary>Whether <paramref name="step"/> has passed.</summary>
     public bool HasPassed(string step) => CompletedSteps.Contains(step, StringComparer.Ordinal);
@@ -93,6 +109,13 @@ public sealed record SignInTransaction(
     /// </summary>
     public bool PasskeyOfferPending =>
         HasPassed(SignInSteps.Authenticated) && HasPassed(SignInSteps.PasskeyOffered) && !HasPassed(SignInSteps.Passkey);
+
+    /// <summary>
+    /// Whether it stands at "Save your recovery codes" (Story 6.2): authenticated, with Recovery Codes issued and not yet
+    /// confirmed. Until then its current step is that one, never the redirect.
+    /// </summary>
+    public bool RecoveryCodesPending =>
+        HasPassed(SignInSteps.Authenticated) && HasPassed(SignInSteps.RecoveryCodesOffered) && !HasPassed(SignInSteps.RecoveryCodes);
 
     /// <summary>Whether its sliding life has run out at <paramref name="now"/>.</summary>
     public bool IsExpiredAt(DateTimeOffset now) => ExpiresAt <= now;

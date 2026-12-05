@@ -109,6 +109,8 @@ const HOSTED = [
   'IdentifierChip',
   // Story 6.1: the Passkey offer's ticks.
   'TickList',
+  // Story 6.2: a User's Recovery Codes.
+  'RecoveryCodeList',
 ];
 // The admin entry's own exports, exactly: anything else it gains fails the check.
 const ADMIN_ONLY = [

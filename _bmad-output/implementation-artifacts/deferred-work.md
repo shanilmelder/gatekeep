@@ -522,6 +522,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-5-9-erase-a-user-s-data.md`
   summary: Erase the Log detail of a User deleted before an erasure was asked for (an ID-only erasure path).
   evidence: Story 5.9 review (BH7, IA). Today that is a 404 and T-69 records it as a follow-up.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-2-show-recovery-codes-at-first-enrolment.md`
+  summary: Re-offer Recovery Codes at the next sign-in of a User with a Passkey and no confirmed codes, and purge unconfirmed recovery_code rows left by abandoned flows.
+  evidence: Story 6.2 review (BH3, BH4, EC3). Codes are offered only inside PasskeyOfferService.FinishAsync; the pending ciphertext dies with the transaction.
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-copy-evidence-off-the-server.md`
   summary: Measure the audit ship pass against Tenant count; it opens one transaction per Tenant every 5 seconds even when nothing is new.
   evidence: Story 7.2 review, unverified (same root as Story 7.1's seal-pass deferral). One query finding chains with sealed rows past their audit_shipment position would fix it.

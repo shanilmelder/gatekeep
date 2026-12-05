@@ -122,15 +122,32 @@ public static class AuthenticationContract
     /// Hosted Login's Passkey offer after a sign-up's verified email (Story 6.1) over the Kernel audit port. Ceremonies are
     /// verified by <paramref name="verifier"/>, the host's stateless WebAuthn adapter; the challenge expires by
     /// <paramref name="time"/>. The security notice is enqueued through <paramref name="enqueuer"/>, and access ends
-    /// through Sessions' own <c>ISessions</c>; the Passkey is stored by Identity.
+    /// through Sessions' own <c>ISessions</c>; the Passkey is stored by Identity. From Story 6.2 a User's first Passkey issues
+    /// their Recovery Codes through <paramref name="custody"/>, the host's: HMACs under the Tenant's <c>hmac</c> key, and the
+    /// pending set encrypted under its <c>totp</c> key. With no custody, that issue fails and nothing is kept.
     /// </summary>
-    public static IPasskeyOffer CreatePasskeyOffer(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IWebAuthnVerifier verifier) =>
+    public static IPasskeyOffer CreatePasskeyOffer(
+        IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IWebAuthnVerifier verifier, IKeyCustody? custody) =>
         new PasskeyOfferService(
             time,
             SessionsContract.CreateSessions(audit, time),
             IdentityContract.CreatePasskeys(audit),
             enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)),
-            verifier ?? throw new ArgumentNullException(nameof(verifier)));
+            verifier ?? throw new ArgumentNullException(nameof(verifier)),
+            IdentityContract.CreateRecoveryCodes(audit, custody),
+            custody);
+
+    /// <summary>
+    /// "Save your recovery codes" after a first enrolment (Story 6.2) over the Kernel audit port: the pending set decrypted
+    /// through <paramref name="custody"/>, the host's, at the moment it is shown, and the User's confirmation, which Identity
+    /// records with its event. <paramref name="time"/> slides the transaction's life.
+    /// </summary>
+    public static IRecoveryCodeOffer CreateRecoveryCodeOffer(IAuditAppender audit, TimeProvider time, IKeyCustody? custody) =>
+        new RecoveryCodeOfferService(
+            time,
+            SessionsContract.CreateSessions(audit, time),
+            IdentityContract.CreateRecoveryCodes(audit, custody),
+            custody);
 
     /// <summary>
     /// An Admin-created User's first password through Hosted Login (Story 5.3) over the Kernel audit port, from the account

@@ -201,7 +201,7 @@ Status: done
 **Summary:** `Host.Worker` now copies every sealed audit chain off the server. An Operations ship loop runs as `gk_sealer` every 5 seconds over the Deployment chain and each Tenant chain, deleted ones included. Each batch of up to 500 sealed events in one epoch becomes one signed `audit_segment` record, written through `OffServerRecordWriter` to the Object Lock bucket. The record holds the chain, range, head, every event's canonical envelope with `prev_hash` and `hash`, and an internal-ID-only entry for each event in the code-owned `ReplayableRevocations` table. The chain's position in the new control table `audit_shipment` moves only after a 2xx, in the reading transaction, under a per-chain ship lock.
 
 **Files:**
-- `src/Adapters/Postgres/Migrations/Migration20261212000000ShipAuditEvidence.cs`, `Schema/TableRegistry.cs` -- `audit_shipment` with `gk_sealer`-only grants.
+- `src/Adapters/Postgres/Migrations/Migration20261214000000ShipAuditEvidence.cs`, `Schema/TableRegistry.cs` -- `audit_shipment` with `gk_sealer`-only grants.
 - `src/Modules/Audit/Contracts/IAuditShipping.cs`, `Core/AuditShipping.cs`, `AuditContract.cs` -- read unshipped sealed rows, move the position, build a shipped event.
 - `src/Modules/Operations/Contracts/ReplayableRevocations.cs`, `IAuditShipLoop.cs`, `Core/AuditShipLoop.cs`, `OperationsContract.cs` -- the revocation table and the loop.
 - `src/Gatekeep.Host.Worker/WorkerJobs.cs` -- `AuditShipService` (5 s).
@@ -215,3 +215,5 @@ Status: done
 **Verification:** `dotnet build Gatekeep.slnx` in `mcr.microsoft.com/dotnet/sdk:10.0.403-noble`: 0 warnings, 0 errors. CI run 47567548769 on PR #94 passed every job on the first full run: architecture (817/817), the 4 isolation shards, checks, conformance, stack and release. Every new test appears in the log, including the MinIO test of arrival within 60 seconds and refused delete and retention.
 
 **Residual risks:** the 60-second arrival is shown with in-process loops and a stand-in signer, because a spawned Worker can't reach a private bucket through EgressHttp. The real Worker test shows only that the loop starts. Replay, verifying against off-server heads, and stopping retention from cutting unshipped rows are deferred.
+
+**Merge note:** Story 6.2 (PR #95) merged first with `Migration20261212000000CreateRecoveryCodes`, so this story's migration was renamed to `20261214000000` (Story 7.6 holds `20261213000000`), and `MigrateCommandTests` now counts 59.

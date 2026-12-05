@@ -13,8 +13,8 @@ namespace Gatekeep.Adapters.Postgres.Migrations;
 /// inserts and updates only the position and its time, never the chain. It changes no earlier migration.
 /// </summary>
 [DbContext(typeof(MigrationsContext))]
-[Migration("20261212000000_ShipAuditEvidence")]
-public sealed class Migration20261212000000ShipAuditEvidence : Migration
+[Migration("20261214000000_ShipAuditEvidence")]
+public sealed class Migration20261214000000ShipAuditEvidence : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) =>
         migrationBuilder.Sql(

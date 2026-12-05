@@ -37,6 +37,9 @@ internal sealed class TestStepPages(StepPageTemplate template) : IStepPages
 
     public Task WriteJsonAsync(HttpContext http, int statusCode, StepResponse step, CancellationToken cancellationToken) =>
         StepPageTemplate.WriteJsonAsync(http, statusCode, step.ToJson(), cancellationToken);
+
+    public Task WriteRevealAsync(HttpContext http, RecoveryCodesReveal reveal, CancellationToken cancellationToken) =>
+        StepPageTemplate.WriteJsonAsync(http, StatusCodes.Status200OK, reveal.ToJson(), cancellationToken);
 }
 
 /// <summary>Reads and checks a Hosted Login step page (Story 4.1).</summary>

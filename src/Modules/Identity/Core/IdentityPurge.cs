@@ -4,7 +4,7 @@ using Gatekeep.Modules.Identity.Contracts;
 namespace Gatekeep.Modules.Identity.Core;
 
 /// <summary>
-/// Identity's Tenant purge (Story 1.29): its Users, with their verification links, password credentials, password history (Stories 4.6 and 4.7) and WebAuthn credentials (Story 6.1), once Sessions' purge has removed what references them.
+/// Identity's Tenant purge (Story 1.29): its Users, with their verification links, password credentials, password history (Stories 4.6 and 4.7), WebAuthn credentials (Story 6.1) and Recovery Codes (Story 6.2), once Sessions' purge has removed what references them.
 /// It runs in the Tenant's own scope, so row-level security holds it to that Tenant too, and deletes nothing of any other module (AD-1). A second run deletes nothing.
 /// </summary>
 internal sealed class IdentityPurge : ITenantPurge
@@ -18,6 +18,8 @@ internal sealed class IdentityPurge : ITenantPurge
         "DELETE FROM password_history WHERE tenant_id = @tenant_id",
         // Story 6.1: a WebAuthn credential references its User.
         "DELETE FROM webauthn_credential WHERE tenant_id = @tenant_id",
+        // Story 6.2: and a Recovery Code its User.
+        "DELETE FROM recovery_code WHERE tenant_id = @tenant_id",
         "DELETE FROM \"user\" WHERE tenant_id = @tenant_id",
     ];
 
@@ -70,6 +72,8 @@ internal static class IdentityUserPurge
         $"DELETE FROM password_history WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",
         // Story 6.1: and a WebAuthn credential its User.
         $"DELETE FROM webauthn_credential WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",
+        // Story 6.2: and a Recovery Code its User.
+        $"DELETE FROM recovery_code WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",
         "DELETE FROM \"user\" WHERE tenant_id = @tenant_id AND id = ANY (@user_ids) AND deleted_at IS NOT NULL",
     ];
 
