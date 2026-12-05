@@ -25,6 +25,11 @@
 // destructive tone: a modal typing the email exactly, saying the Log keeps its record but not the personal detail, then the
 // POST once, the Users list and the toast "User erased"; a 404 as "This no longer exists."; refusals in the modal; Editors
 // and Viewers never see it. The server's side is UserEraseApiTests.cs's.
+//
+// Story 7.6: the History tab (?tab=history): the Tenant Log searched with the User's usr_ ID, newest first, 50 a page with
+// Load more sending the cursor, "No events yet", a failed read's Retry; a row opens the Logs page's event drawer, the raw
+// JSON with Copy JSON only when the server sends raw (an Editor's), the limited note and no detail otherwise (a Viewer's).
+// The server's usr_ search is tests/Isolation/Audit/TenantLogSearchTests.cs's, its raw decision TenantLogEventTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -161,6 +166,59 @@ const DETAILS: Record<string, Detail> = {
   },
 };
 
+const LOGS_API = `/api/v1/tenants/${TENANT}/logs`;
+/** Maya's internal reference, as a Log event names her (Story 7.6). */
+const MAYA_REF = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+const CLIENT_REF = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+/** The detail an Editor's raw carries: never on the page for a Viewer (Story 7.6). */
+const DETAIL = { ipAddress: '198.51.100.76', userAgent: 'HistoryAgent/7.6', email: 'detail-maya@example.test' };
+const HASH = 'c3'.repeat(32);
+
+interface LogEvent {
+  id: string;
+  occurredAt: string;
+  type: string;
+  outcome: 'success' | 'failure';
+  summary: string;
+  actor: { kind: string; id: string | null };
+  target: { kind: string; id: string | null } | null;
+}
+
+/** A distinct, well-formed evt_ ID for each `n`: its base-26 digits as letters. */
+function evt(n: number): string {
+  let digits = '';
+  let rest = n;
+  do {
+    digits = String.fromCharCode(97 + (rest % 26)) + digits;
+    rest = Math.floor(rest / 26);
+  } while (rest > 0);
+  return `evt_${digits.padStart(25, 'a')}a`;
+}
+
+/** `count` of Maya's events, newest first: every fifth an Admin revoking her access, the rest her sign-in Sessions. */
+function historyEvents(count: number): LogEvent[] {
+  return Array.from({ length: count }, (_, i) => {
+    const n = count - i;
+    const revoked = n % 5 === 0;
+    return {
+      id: evt(n),
+      occurredAt: new Date(Date.UTC(2026, 11, 6, 9, 0, n)).toISOString(),
+      type: revoked ? 'sessions.access.revoked' : 'sessions.session.started',
+      outcome: 'success',
+      summary: revoked ? "An Admin revoked a User's access." : "A User's Session started.",
+      actor: revoked ? { kind: 'admin', id: ADMIN_ID } : { kind: 'user', id: MAYA_REF },
+      target: revoked ? { kind: 'user', id: MAYA_REF } : { kind: 'client', id: CLIENT_REF },
+    };
+  });
+}
+
+/** An opened event as the server answers it: the row's fields, and raw only when `withRaw`. */
+function opened(event: LogEvent, withRaw: boolean) {
+  const { id, occurredAt, type, actor, target } = event;
+  const seal = { seq: 4, prevHash: 'a1'.repeat(32), hash: HASH };
+  return { ...event, raw: withRaw ? { id, occurredAt, type, actor, target, seal, detail: DETAIL } : null };
+}
+
 const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const problem = (route: Route, status: number, code: string) =>
   route.fulfill({ status, contentType: 'application/problem+json', body: JSON.stringify({ code, traceId: TRACE }) });
@@ -189,6 +247,14 @@ interface State {
   eraseAnswer: ((route: Route) => Promise<void>) | null;
   /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
   expired: boolean;
+  /** The Log events the History tab's search answers, newest first (Story 7.6). */
+  history: LogEvent[];
+  /** Answers a Log search before the default, such as a 503 (Story 7.6). */
+  logsAnswer: ((route: Route) => Promise<void>) | null;
+  /** Whether an opened event's answer carries raw, as the server sends it to an Editor or Owner (Story 7.6). */
+  raw: boolean;
+  /** Answers an event read before the default, such as a 503 (Story 7.6). */
+  eventAnswer: ((route: Route) => Promise<void>) | null;
 }
 
 interface Action {
@@ -219,6 +285,10 @@ interface Api {
   exports: Action[];
   /** Each erasure, as sent (Story 5.9). */
   erasures: Action[];
+  /** Each Log search's query string, as sent (Story 7.6). */
+  logReads: URLSearchParams[];
+  /** Each event read's evt_ ID, as sent (Story 7.6). */
+  eventReads: string[];
   /** Every sign-in completion, the renewal's. */
   completes: () => number;
   state: State;
@@ -238,6 +308,8 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
   const roleWrites: Action[] = [];
   const exports: Action[] = [];
   const erasures: Action[] = [];
+  const logReads: URLSearchParams[] = [];
+  const eventReads: string[] = [];
   const details: Record<string, Detail> = structuredClone(DETAILS);
   let completes = 0;
   const state: State = {
@@ -253,6 +325,10 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     exportAnswer: null,
     eraseAnswer: null,
     expired: false,
+    history: historyEvents(3),
+    logsAnswer: null,
+    raw: false,
+    eventAnswer: null,
     ...initial,
   };
   /** A User's Roles, by name, and its effective Permissions, distinct, by API name then value, as the server answers. */
@@ -423,11 +499,28 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
         const detail = details[id];
         return detail ? json(route, 200, detail) : problem(route, 404, 'not_found');
       }
+      if (pathname === LOGS_API && method === 'GET') {
+        logReads.push(url.searchParams);
+        if (state.logsAnswer) return state.logsAnswer(route);
+        // The server filters by the User; here every event is the User's.
+        const cursor = url.searchParams.get('cursor');
+        const start = cursor ? state.history.findIndex((e) => e.id === cursor) + 1 : 0;
+        const slice = state.history.slice(start, start + 50);
+        const next = start + 50 < state.history.length ? slice[slice.length - 1]!.id : null;
+        return json(route, 200, { events: slice, nextCursor: next });
+      }
+      if (pathname.startsWith(`${LOGS_API}/`) && method === 'GET') {
+        const id = decodeURIComponent(pathname.slice(LOGS_API.length + 1));
+        eventReads.push(id);
+        if (state.eventAnswer) return state.eventAnswer(route);
+        const event = state.history.find((e) => e.id === id);
+        return event ? json(route, 200, opened(event, state.raw)) : problem(route, 404, 'not_found');
+      }
       return route.fulfill({ status: 404 });
     },
   );
 
-  return { reads, sends, actions, deletes, roleWrites, exports, erasures, completes: () => completes, state };
+  return { reads, sends, actions, deletes, roleWrites, exports, erasures, logReads, eventReads, completes: () => completes, state };
 }
 
 /** The file name the server gives a User's export (Story 5.8). */
@@ -1616,5 +1709,158 @@ test.describe('Roles & permissions (Story 5.7)', () => {
     await expect(page.getByTestId('forbidden')).toBeVisible();
     await expect(page.getByTestId('forbidden-reference')).toContainText(TRACE);
     await expect(page.getByTestId('user-roles')).toHaveCount(0);
+  });
+});
+
+test.describe('History (Story 7.6)', () => {
+  const LIMITED = "Raw detail is limited by role, and yours can't see it.";
+  const history = (page: Page) => page.getByTestId('user-history');
+  const historyRows = (page: Page) => history(page).getByRole('table').locator('tbody tr');
+  const drawer = (page: Page) => page.getByTestId('log-event');
+  const isOpen = (page: Page) => drawer(page).evaluate((element) => (element as HTMLDialogElement).open);
+
+  test("a Viewer sees the User's events by its usr_ ID, and a row's drawer has the summary and the limited note, never the detail", async ({ page }) => {
+    const api = await answerApi(page);
+    await openUser(page, MAYA);
+
+    await expect(page.getByRole('tab')).toHaveText(['Details', 'Sessions & devices', 'Roles & permissions', 'History']);
+    await tab(page, 'History').click();
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}\\?tab=history$`));
+    await expect(history(page).getByRole('table').locator('thead th')).toHaveText(['Time (UTC)', 'Type', 'Description', 'Application']);
+    await expect(historyRows(page)).toHaveCount(3);
+    await expect(historyRows(page).first()).toContainText('2026-12-06 09:00:03');
+    await expect(historyRows(page).first().locator('[data-badge="code"]')).toHaveText('sessions.session.started');
+    await expect(historyRows(page).first().locator('[data-gk-row-link]')).toHaveText("A User's Session started.");
+    await expect(historyRows(page).first()).toContainText(CLIENT_REF);
+    expect(api.logReads).toHaveLength(1);
+    expect(api.logReads[0]!.get('user')).toBe(MAYA);
+    expect(api.logReads[0]!.get('cursor')).toBeNull();
+
+    await historyRows(page).first().locator('td').first().click();
+    await expect.poll(() => isOpen(page)).toBe(true);
+    expect(api.eventReads).toEqual([api.state.history[0]!.id]);
+    await expect(historyRows(page).first()).toHaveAttribute('aria-current', 'true');
+    await expect(drawer(page).getByText(LIMITED)).toBeVisible();
+    await expect(drawer(page).locator('[data-badge="code"]')).toHaveText('sessions.session.started');
+    await expect(drawer(page).locator('dl dt')).toHaveText(['Time (UTC)', 'Actor', 'Target', 'User', 'Application']);
+    await expect(drawer(page).locator('[data-event-raw]')).toHaveCount(0);
+    await expect(drawer(page).getByRole('button', { name: /JSON/ })).toHaveCount(0);
+    const html = await page.evaluate(() => document.documentElement.outerHTML);
+    for (const planted of [HASH, DETAIL.ipAddress, DETAIL.userAgent, DETAIL.email]) expect(html).not.toContain(planted);
+
+    // Esc closes it, and the drawer isn't kept in the URL.
+    await page.keyboard.press('Escape');
+    await expect.poll(() => isOpen(page)).toBe(false);
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}\\?tab=history$`));
+
+    // The tab survives a reload.
+    await page.reload();
+    await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
+    await expect(historyRows(page)).toHaveCount(3);
+  });
+
+  test("an Editor's row, opened from the keyboard, shows the raw JSON with Copy JSON and the detail rows", async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const api = await answerApi(page, { tenantCapabilities: EDITOR, raw: true });
+    await openUser(page, MAYA, '?tab=history');
+    const event = api.state.history[1]!;
+
+    const link = historyRows(page).nth(1).locator('[data-gk-row-link]');
+    await link.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => isOpen(page)).toBe(true);
+    expect(api.eventReads).toEqual([event.id]);
+    await expect(drawer(page).locator('dl dt')).toHaveText(['Time (UTC)', 'Actor', 'Target', 'User', 'Application', 'IP address', 'User-Agent', 'Email']);
+    const viewer = drawer(page).getByRole('region', { name: 'Raw event' });
+    await expect(viewer).toContainText(HASH);
+    await expect(viewer).toContainText(DETAIL.email);
+    await expect(drawer(page).getByText(LIMITED)).toHaveCount(0);
+
+    await drawer(page).getByRole('button', { name: 'Copy JSON' }).click();
+    await expect(drawer(page).getByRole('button', { name: 'Copied JSON' })).toBeVisible();
+    const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(copied).toEqual(opened(event, true).raw);
+
+    await drawer(page).getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => isOpen(page)).toBe(false);
+  });
+
+  test('a User with no events shows "No events yet"', async ({ page }) => {
+    await answerApi(page, { history: [] });
+    await openUser(page, NEW, '?tab=history');
+
+    await expect(history(page)).toContainText('No events yet');
+    await expect(page.getByTestId('user-history-load-more')).toHaveCount(0);
+  });
+
+  test("a failed read is a banner with the server's reference and Retry, which reads again", async ({ page }) => {
+    const api = await answerApi(page);
+    api.state.logsAnswer = (route) => problem(route, 503, 'unavailable');
+    await openUser(page, MAYA, '?tab=history');
+
+    const failed = page.getByTestId('user-history-failed');
+    await expect(failed).toContainText(TRACE);
+    expect(api.logReads).toHaveLength(1);
+
+    api.state.logsAnswer = null;
+    await failed.getByRole('button', { name: 'Retry' }).click();
+    await expect(historyRows(page)).toHaveCount(3);
+    await expect(failed).toHaveCount(0);
+    expect(api.logReads).toHaveLength(2);
+    expect(api.logReads[1]!.get('user')).toBe(MAYA);
+  });
+
+  test('more than 50 events: Load more sends the cursor and appends the next page; a failure offers Retry', async ({ page }) => {
+    const api = await answerApi(page, { history: historyEvents(62) });
+    await openUser(page, MAYA, '?tab=history');
+
+    await expect(historyRows(page)).toHaveCount(50);
+    const load = page.getByTestId('user-history-load-more');
+    api.state.logsAnswer = (route) => route.fulfill({ status: 503 });
+    await load.click();
+    const failed = page.getByTestId('user-history-more-failed');
+    await expect(failed).toBeVisible();
+    await expect(historyRows(page)).toHaveCount(50);
+
+    api.state.logsAnswer = null;
+    await failed.getByRole('button', { name: 'Retry' }).click();
+    await expect(historyRows(page)).toHaveCount(62);
+    await expect(load).toHaveCount(0);
+    const last = api.logReads[api.logReads.length - 1]!;
+    expect(last.get('user')).toBe(MAYA);
+    expect(last.get('cursor')).toBe(api.state.history[49]!.id);
+  });
+
+  test('without tenant.logs.read there is no History tab and no Log read', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: VIEWER.filter((c) => c !== 'tenant.logs.read') });
+    await openUser(page, MAYA, '?tab=history');
+
+    await expect(page.getByRole('tab')).toHaveText(['Details', 'Sessions & devices', 'Roles & permissions']);
+    await expect(history(page)).toHaveCount(0);
+    expect(api.logReads).toHaveLength(0);
+  });
+
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`axe finds no violations on the History tab, ${scheme}: the events, the drawer and "No events yet"`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await answerApi(page, { tenantCapabilities: EDITOR, raw: true });
+
+      await openUser(page, MAYA, '?tab=history');
+      await expect(historyRows(page)).toHaveCount(3);
+      expect(await axe(page), 'events').toEqual([]);
+
+      await historyRows(page).first().locator('td').first().click();
+      await expect(drawer(page).locator('[data-event-raw]')).toHaveCount(1);
+      expect(await axe(page), 'drawer').toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect.poll(() => isOpen(page)).toBe(false);
+    });
+  }
+
+  test('axe finds no violations on an empty History tab', async ({ page }) => {
+    await answerApi(page, { history: [] });
+    await openUser(page, NEW, '?tab=history');
+    await expect(history(page)).toContainText('No events yet');
+    expect(await axe(page)).toEqual([]);
   });
 });

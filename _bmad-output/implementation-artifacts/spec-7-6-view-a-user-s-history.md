@@ -2,7 +2,8 @@
 title: "Story 7.6: View a User's history"
 type: 'feature'
 created: '2026-12-06'
-status: 'ready-for-dev'
+status: 'in-progress'
+baseline_revision: 'c86ad5770fe76b3e15db1b5525d33d51c1fe1b32'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -71,12 +72,12 @@ deferred: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/Gatekeep.Host.Admin/TenantLogsApi.cs`, `src/Gatekeep.Host.Admin/AdminApi.cs` -- accept a `usr_` public ID for `user`, and update the doc and OpenAPI descriptions -- so the User page can search by the ID it has.
-- [ ] `docs/api/openapi-v1.json`, `packages/api-client/src/schema.generated.ts` -- regenerate -- the contract drift check.
-- [ ] `tests/Isolation/Audit/TenantLogSearchTests.cs` -- the `usr_` filter case and malformed rows -- proves the server side against a real database.
-- [ ] `apps/admin-dashboard/src/shell/LogEventDrawer.tsx` (new), `LogsPage.tsx` -- extract the event drawer -- one drawer for Logs and History.
-- [ ] `apps/admin-dashboard/src/shell/UserHistory.tsx` (new), `UserDetailPage.tsx`, `packages/ui/src/messages.tsx` -- the History tab -- the screen.
-- [ ] `tests/browser/admin-user-detail.spec.ts` -- History cases: Viewer sees rows and a drawer with the limited note and no raw section or planted detail; Editor's row opens raw JSON; "No events yet"; 503 then Retry; Load more sends `cursor`; the search request carries `user=<usr_ id>`; `?tab=history` survives a reload; axe on the History tab (light and dark, one width is enough).
+- [x] `src/Gatekeep.Host.Admin/TenantLogsApi.cs`, `src/Gatekeep.Host.Admin/AdminApi.cs` -- accept a `usr_` public ID for `user`, and update the doc and OpenAPI descriptions -- so the User page can search by the ID it has.
+- [x] `docs/api/openapi-v1.json`, `packages/api-client/src/schema.generated.ts` -- regenerate -- the contract drift check.
+- [x] `tests/Isolation/Audit/TenantLogSearchTests.cs` -- the `usr_` filter case and malformed rows -- proves the server side against a real database.
+- [x] `apps/admin-dashboard/src/shell/LogEventDrawer.tsx` (new), `LogsPage.tsx` -- extract the event drawer -- one drawer for Logs and History.
+- [x] `apps/admin-dashboard/src/shell/UserHistory.tsx` (new), `UserDetailPage.tsx`, `packages/ui/src/messages.tsx` -- the History tab -- the screen.
+- [x] `tests/browser/admin-user-detail.spec.ts` -- History cases: Viewer sees rows and a drawer with the limited note and no raw section or planted detail; Editor's row opens raw JSON; "No events yet"; 503 then Retry; Load more sends `cursor`; the search request carries `user=<usr_ id>`; `?tab=history` survives a reload; axe on the History tab (light and dark, one width is enough).
 
 **Acceptance Criteria:**
 - Given a Viewer on a User's History tab, when it loads and a row opens, then they see each event's summary, and neither the list nor the drawer holds raw personal detail (no raw JSON section, no IP address, User-Agent or email).
