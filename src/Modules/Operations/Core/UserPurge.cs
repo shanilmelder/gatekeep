@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Gatekeep.Kernel.Persistence;
+using Gatekeep.Modules.Audit.Contracts;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
@@ -25,8 +26,13 @@ namespace Gatekeep.Modules.Operations.Core;
 /// A row that still references what it deletes (<c>23503</c>, or <c>23001</c> for <c>ON DELETE RESTRICT</c>), such as a
 /// Session started while it ran, a serialization failure (<c>40001</c>), a deadlock (<c>40P01</c>) or a lock timeout
 /// (<c>55P03</c>) keeps nothing of that one User's purge, and the stage goes on with the others: every other User's purge is
-/// kept, and the step fails <c>purge_conflict</c>, for a retry. The Log's <c>audit_event</c> and <c>audit_detail</c> rows are
-/// never touched. It has no completion.
+/// kept, and the step fails <c>purge_conflict</c>, for a retry. It has no completion.
+/// </para>
+/// <para>
+/// The Log's <c>audit_event</c> rows are never touched, so the envelope and the hash chain stay as they were. A deleted
+/// User's <c>audit_detail</c> rows are kept too, unless an Owner erased it (Story 5.9): then, first and under the same
+/// savepoint, the detail of every event whose Actor or target is the User, and every detail row holding its email
+/// (case-insensitively), is deleted through Audit's erasure, so a conflict keeps none of it either.
 /// </para>
 /// </summary>
 internal static class UserPurge
@@ -63,6 +69,23 @@ internal static class UserPurge
         "user",
     ];
 
+    /// <summary>
+    /// Every <c>tenant</c> table an erasure (Story 5.9) deletes a User's rows from: <see cref="Tables"/>, plus
+    /// <c>audit_detail</c>, whose rows about the User go first.
+    /// </summary>
+    public static readonly IReadOnlyList<string> EraseTables = ["audit_detail", .. Tables];
+
+    /// <summary>
+    /// Every <c>tenant</c> table holding a User's data that an erasure leaves, each with its reason. The registry test holds
+    /// <see cref="EraseTables"/> and this together to the migrated catalogue.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> EraseExcludedTables = new Dictionary<string, string>
+    {
+        ["audit_event"] =
+            "An immutable, hash-chained envelope of type codes and internal references only (AD-30): it names the User by " +
+            "ID, never personal data, and deleting or changing a row would break the chain.",
+    };
+
     /// <summary>The most deleted Users one read of the stage purges.</summary>
     public const int UsersPerPass = 100;
 
@@ -81,6 +104,8 @@ internal static class UserPurge
     private const string LockNotAvailable = "55P03";
 
     private const string Savepoint = "user_purge";
+
+    private static readonly IAuditErasure Erasure = AuditContract.CreateErasure();
 
     public static readonly OperationDefinition Definition = new(
         Type,
@@ -154,7 +179,10 @@ internal static class UserPurge
         return conflicted.Count == 0 ? OperationStepResult.Success() : OperationStepResult.Failure(TenantDeletion.PurgeConflict);
     }
 
-    /// <summary>One User's rows, module by module, under a savepoint: a conflict keeps nothing of this User's purge.</summary>
+    /// <summary>
+    /// One User's rows, module by module, under a savepoint: a conflict keeps nothing of this User's purge. Story 5.9: for a
+    /// User whose erasure was asked for, the Log detail about it goes first, under the same savepoint.
+    /// </summary>
     /// <returns>False on a conflict.</returns>
     private static async Task<bool> PurgeOneAsync(CommandContext context, DeletedUser user, CancellationToken cancellationToken)
     {
@@ -164,6 +192,12 @@ internal static class UserPurge
         await OperationStore.ExecuteAsync(context, $"SAVEPOINT {Savepoint}", cancellationToken);
         try
         {
+            if (user.EraseRequested)
+            {
+                // Detail only: every audit_event row, and so the chain, stays as it was.
+                await Erasure.EraseUserDetailAsync(context, user.Id, user.Email, cancellationToken);
+            }
+
             var sessions = await SessionsContract.UserSessionIdsAsync(context, ids, cancellationToken);
             await SessionsContract.PurgeUsersAsync(context, ids, cancellationToken);
             await AuthenticationContract.PurgeUsersAsync(context, ids, sessions, emails, cancellationToken);

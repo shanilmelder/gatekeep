@@ -150,6 +150,17 @@ public static class OperationsContract
     public static IReadOnlyList<string> UserPurgeTables => UserPurge.Tables;
 
     /// <summary>
+    /// Every <c>tenant</c> table a User's erasure (Story 5.9) deletes its rows from: <see cref="UserPurgeTables"/>, plus
+    /// <c>audit_detail</c>, whose rows about an erased User the same purge deletes first. Every <c>tenant</c> table holding a
+    /// User's data, by foreign key to <c>"user"</c> or as the export's data, must be here or in
+    /// <see cref="UserEraseExcludedTables"/> (the registry test holds it).
+    /// </summary>
+    public static IReadOnlyList<string> UserEraseTables => UserPurge.EraseTables;
+
+    /// <summary>The <c>tenant</c> tables holding a User's data that its erasure leaves, each with its reason (Story 5.9).</summary>
+    public static IReadOnlyDictionary<string, string> UserEraseExcludedTables => UserPurge.EraseExcludedTables;
+
+    /// <summary>
     /// The code-owned production Operation types: <see cref="PurgeChainOperation"/>,
     /// <see cref="TenantCreationOperation"/>, <see cref="TenantDeletionOperation"/>, <see cref="ApplicationPurgeOperation"/>
     /// and <see cref="UserPurgeOperation"/>.

@@ -73,7 +73,8 @@ public static class IdentityContract
     /// <summary>
     /// At most <paramref name="limit"/> of the context Tenant's deleted Users (Story 5.5), by ID order, with each one's email,
     /// skipping <paramref name="skip"/>: the ones whose rows the <c>identity.user.purge</c> Operation removes next. Sessions'
-    /// and Authentication's purges take them, so neither reads Identity's tables. It only reads.
+    /// and Authentication's purges take them, so neither reads Identity's tables. Story 5.9: each says whether an Owner asked
+    /// for its erasure, whose purge also erases the Log detail about it. It only reads.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> isn't positive.</exception>

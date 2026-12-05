@@ -321,6 +321,8 @@ public static class TableRegistry
         // Story 5.5: Delete, as gk_admin, reads and sets only when a User was deleted; the identity.user.purge Operation, as
         // gk_worker, reads it to find the Users it deletes. gk_hosted never writes it, and user_guard_update keeps it set.
         // Story 5.8: a User's data export, as gk_admin, also reads the Admin mark and the terms the User accepted.
+        // Story 5.9: Erase, as gk_admin, reads and sets erase_requested_at with deleted_at; the identity.user.purge Operation,
+        // as gk_worker, reads it to also erase a marked User's Log detail. gk_hosted never writes it.
         new("user", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select],
@@ -333,15 +335,15 @@ public static class TableRegistry
                 new ColumnGrant(Update, ["email_verified_at", "terms_accepted_url", "terms_accepted_at"]),
             ],
             // Story 4.7: the expired-state purge also finds an abandoned, unverified sign-up's User.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at", "blocked_at", "deleted_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at", "blocked_at", "deleted_at", "erase_requested_at"])],
             [Admin] =
             [
                 new ColumnGrant(Select, [
                     "tenant_id", "id", "email", "email_verified_at", "created_at", "blocked_at", "deleted_at",
-                    "created_by_admin_at", "terms_accepted_url", "terms_accepted_at",
+                    "created_by_admin_at", "terms_accepted_url", "terms_accepted_at", "erase_requested_at",
                 ]),
                 new ColumnGrant(Insert, ["tenant_id", "id", "email", "created_at", "created_by_admin_at"]),
-                new ColumnGrant(Update, ["blocked_at", "deleted_at"]),
+                new ColumnGrant(Update, ["blocked_at", "deleted_at", "erase_requested_at"]),
             ],
         }, ["tenant_row_guard", "user_guard_update"]),
         // Story 4.6: a User's earlier password hashes, created empty. Host.Hosted keeps and reads them (Stories 4.7 and

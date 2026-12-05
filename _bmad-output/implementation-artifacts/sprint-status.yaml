@@ -111,7 +111,7 @@ development_status:
   4-14-run-openid-conformance-on-real-sign-in: done
   epic-4-retrospective: optional
 
-  epic-5: backlog
+  epic-5: done
   5-1-search-users-by-field: done
   5-2-view-a-user-s-profile-and-sessions: done
   5-3-create-a-user-and-send-verification: done
@@ -120,7 +120,7 @@ development_status:
   5-6-manage-roles: done
   5-7-assign-roles-and-put-permissions-in-tokens: done
   5-8-export-a-user-s-data: done
-  5-9-erase-a-user-s-data: backlog
+  5-9-erase-a-user-s-data: done
   epic-5-retrospective: optional
 
   epic-6: backlog

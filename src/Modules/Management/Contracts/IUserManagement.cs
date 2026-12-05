@@ -304,6 +304,32 @@ public sealed record UserExportLogPage(UserExportStatus Status, IReadOnlyList<Ma
 /// <summary>A User's deletion's result: the <c>identity.user.purge</c> Operation when <see cref="Status"/> is <see cref="UserDeleteStatus.Started"/>.</summary>
 public sealed record UserDeleteResult(UserDeleteStatus Status, ManagedOperation? Operation = null);
 
+/// <summary>How a User's erasure ended (Story 5.9).</summary>
+public enum UserEraseStatus
+{
+    /// <summary>
+    /// The User is marked deleted and for erasure, its Sessions and Token Families are ended and its event written in the
+    /// Tenant context; the result holds the purge Operation, started now in the Deployment context, or the active one for the
+    /// Tenant (a failed one reopened by a retry). The caller commits the Tenant context, then the Deployment one.
+    /// </summary>
+    Started,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was written.</summary>
+    Forbidden,
+
+    /// <summary>The path Tenant has no live User by that ID: an unknown one, a deleted one and another Tenant's alike. Nothing was written.</summary>
+    NotFound,
+
+    /// <summary>
+    /// No purge Operation could be started or found. The erasure is written in the Tenant context, which the caller commits;
+    /// the hourly sweep's purge finishes it. The route answers it as unavailable.
+    /// </summary>
+    PurgeNotStarted,
+}
+
+/// <summary>A User's erasure's result: the <c>identity.user.purge</c> Operation when <see cref="Status"/> is <see cref="UserEraseStatus.Started"/>.</summary>
+public sealed record UserEraseResult(UserEraseStatus Status, ManagedOperation? Operation = null);
+
 /// <summary>
 /// A Tenant's Users (Stories 5.1 and 5.2, FR-30): listed, searched and viewed with <c>tenant.users.read</c>, in the path Tenant's own context,
 /// deciding the capability again (AD-5) from the grant the request checks read; created and sent a password setup link with
@@ -450,6 +476,32 @@ public interface IUserManagement
     /// </exception>
     [StateChanging]
     Task<UserDeleteResult> DeleteAsync(
+        CommandContext tenantContext,
+        CommandContext deploymentContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Erases the path Tenant's User <paramref name="userId"/>'s data (Story 5.9, FR-49, FR-48, NFR-14, AD-30) with
+    /// <c>tenant.user_data.erase</c>. In <paramref name="tenantContext"/>, the path Tenant's own: the capability, then, in one
+    /// statement locking the live User, its deletion and erasure marks at the same instant, so every read treats it as
+    /// unknown at once; every Session and Token Family of the User ended through the one revocation path with the reason
+    /// <c>user_deleted</c> (<c>sessions.access.revoked</c>); and <c>identity.user.erased</c> by the caller, with no detail.
+    /// Then, in <paramref name="deploymentContext"/>, the Tenant's <c>identity.user.purge</c> Operation is started, found or
+    /// retried exactly as <see cref="DeleteAsync"/> does; its stage removes the User's rows and, for a User so marked, every
+    /// <c>audit_detail</c> row about it, never an <c>audit_event</c> row. The caller commits the Tenant context first and
+    /// the Deployment one only once that has committed, and on <see cref="UserEraseStatus.PurgeNotStarted"/> commits the
+    /// Tenant context alone, for the hourly sweep. On <see cref="UserEraseStatus.Forbidden"/> and
+    /// <see cref="UserEraseStatus.NotFound"/> it commits neither.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="tenantContext"/> isn't <paramref name="tenantId"/>'s, or <paramref name="deploymentContext"/> has a Tenant.
+    /// </exception>
+    [StateChanging]
+    Task<UserEraseResult> EraseAsync(
         CommandContext tenantContext,
         CommandContext deploymentContext,
         Principal principal,

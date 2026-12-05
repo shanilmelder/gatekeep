@@ -83,6 +83,9 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         { TableRegistry.Hosted, "UPDATE \"user\" SET deleted_at = NULL" },
         { TableRegistry.Worker, "UPDATE \"user\" SET deleted_at = now()" },
         { TableRegistry.Admin, "UPDATE \"user\" SET deleted_at = now(), email = 'x@example.com'" },
+        // Story 5.9: only gk_admin sets the erase mark; a Hosted request or a job can't.
+        { TableRegistry.Hosted, "UPDATE \"user\" SET erase_requested_at = NULL" },
+        { TableRegistry.Worker, "UPDATE \"user\" SET erase_requested_at = NULL" },
         // And the purge reads no hash or content of a password history row, only its User.
         { TableRegistry.Worker, "SELECT password_hash FROM password_history" },
     };

@@ -177,20 +177,26 @@ export function canSendVerification(status: UserResponse['status'], canManage: b
   return canManage && status === 'unverified';
 }
 
-/** One item of a User's Actions menu (Stories 5.4, 5.5 and 5.8), in the menu's order. */
-export type UserAction = 'sendVerification' | 'block' | 'unblock' | 'export' | 'delete';
+/** One item of a User's Actions menu (Stories 5.4, 5.5, 5.8 and 5.9), in the menu's order. */
+export type UserAction = 'sendVerification' | 'block' | 'unblock' | 'export' | 'erase' | 'delete';
 
 /**
  * The Actions menu's items for a User (Story 5.4). With tenant.users.manage: Send verification email while unverified, then
  * Block user, or Unblock user for a blocked User. With tenant.user_data.export (Story 5.8), Owners only: Export data,
- * whatever the status. With tenant.users.manage again (Story 5.5): Delete user last, whatever the status. The server decides
- * each again.
+ * whatever the status. With tenant.user_data.erase (Story 5.9), Owners only: Erase data, whatever the status. With
+ * tenant.users.manage again (Story 5.5): Delete user last, whatever the status. The server decides each again.
  */
-export function userActions(status: UserResponse['status'], canManage: boolean, canExport = false): UserAction[] {
+export function userActions(
+  status: UserResponse['status'],
+  canManage: boolean,
+  canExport = false,
+  canErase = false,
+): UserAction[] {
   const actions: UserAction[] = [];
   if (canSendVerification(status, canManage)) actions.push('sendVerification');
   if (canManage) actions.push(status === 'blocked' ? 'unblock' : 'block');
   if (canExport) actions.push('export');
+  if (canErase) actions.push('erase');
   if (canManage) actions.push('delete');
   return actions;
 }

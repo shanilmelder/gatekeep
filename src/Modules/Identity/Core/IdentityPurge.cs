@@ -50,7 +50,7 @@ internal static class IdentityUserPurge
     // At most @limit of them, skipping the ones a run already found conflicting, oldest IDs first.
     private const string Deleted =
         """
-        SELECT id, email FROM "user"
+        SELECT id, email, erase_requested_at IS NOT NULL FROM "user"
         WHERE tenant_id = @tenant_id AND deleted_at IS NOT NULL AND NOT (id = ANY (@skip))
         ORDER BY id
         LIMIT @limit
@@ -85,7 +85,7 @@ internal static class IdentityUserPurge
         var users = new List<DeletedUser>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            users.Add(new DeletedUser(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+            users.Add(new DeletedUser(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetBoolean(2)));
         }
 
         return users;

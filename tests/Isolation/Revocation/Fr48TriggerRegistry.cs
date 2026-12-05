@@ -75,6 +75,8 @@ public static class Fr48TriggerRegistry
         ["Recovery Code used"] = Fr48Trigger.Pending("6-8"),
         ["email change"] = Fr48Trigger.Pending("16-8"),
         ["User blocked"] = Fr48Trigger.Covered("UserBlockApiTests.Blocking_ends_every_Session_and_Token_Family_of_the_User_and_names_the_Admin"),
+        // Story 5.9: an erasure deletes the User too, through the same RevokeAccess call with UserDeleted; its test,
+        // UserEraseApiTests.Erasing_deletes_the_User_ends_its_access_and_names_the_Owner, carries this trigger as well.
         ["User deleted"] = Fr48Trigger.Covered("UserDeleteApiTests.Deleting_hides_the_User_ends_every_Session_and_Token_Family_and_names_the_Admin"),
         ["Factor reset"] = Fr48Trigger.Pending("6-10"),
         ["Admin revoke"] = Fr48Trigger.Covered("UserBlockApiTests.Revoking_one_Session_ends_it_and_its_Token_Family_and_spares_the_others"),

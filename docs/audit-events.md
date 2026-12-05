@@ -62,6 +62,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `identity.user.created` | Identity | Success | An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email. | None |
 | `identity.user.deleted` | Identity | Success | An Admin deleted a User: hidden at once, every Session and Token Family of theirs ended, and their rows purged by an Operation. The Admin is Actor and the User the target; never the email. | None |
 | `identity.user.email_verified` | Identity | Success | A User's email was verified by a link, which activated the password it was sent for and removed any other pending one. Names the User only. | None |
+| `identity.user.erased` | Identity | Success | A Tenant Owner or machine client erased a User: deleted, access ended, and their rows and Log detail queued for purge. The Admin or client is Actor and the User the target. | None |
 | `identity.user.exported` | Identity | Success | A Tenant Owner or machine client exported a User's data, logged before any of it was sent. The Admin or client is Actor and the User the target; nothing of the export. | None |
 | `identity.user.password_set` | Identity | Success | A User set their first password with an Admin's link, which verified their email. The User is Actor and target. | None |
 | `identity.user.signed_up` | Identity | Success | A sign-up gave a User a new password, pending its email's verification unless a Dev Tenant turned that off. Names the User only, never the email or password. | None |

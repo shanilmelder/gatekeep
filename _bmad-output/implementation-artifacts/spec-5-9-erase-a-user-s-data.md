@@ -2,15 +2,30 @@
 title: "Story 5.9: Erase a User's data"
 type: 'feature'
 created: '2026-12-05'
-status: 'ready-for-dev'
+baseline_revision: '2ac38760cdf32795160877b522d99b7a471f2e09'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-5-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-5-5-delete-a-user.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-5-8-export-a-user-s-data.md'
 warnings: ['oversized']
-deferred: []
+deferred:
+  - summary: >-
+      The erase registry test only checks tenant tables reached by foreign key or listed in UserExportTables, so tables holding User data by value (job_payload with an encrypted email, tenant_attempt with an email-derived subject_hash) are in neither erase list and no test fails.
+    evidence: |-
+      UserEraseRegistryTests.Unlisted takes the FK walk plus ManagementContract.UserExportTables, as the spec's Always section scopes it. job_payload and tenant_attempt are TableClass.Tenant in TableRegistry. Unverified: whether either keeps a purged User's data past its own retention; settle by reading their retention and write paths.
+    location: >-
+      tests/Isolation/Users/UserEraseRegistryTests.cs
+    severity: medium (unverified)
+  - summary: >-
+      A User deleted before an erasure was asked for can't be erased; their Log detail is kept once their purge runs.
+    evidence: |-
+      The intent's Never clause makes erasing an already-deleted User a 404, and T-69 records it as a follow-up. Covering them needs an ID-only erasure path for rows that may no longer exist.
+    location: >-
+      src/Modules/Management/Core/UserManagement.cs EraseAsync
+    severity: medium
 ---
 
 <intent-contract>
@@ -155,6 +170,42 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-05 — Review pass
+- verdicts: 33 findings — high 0, medium 6, low 15, false 10, maybe-false 2
+- findings:
+  - `[false]` `[reject]` Blind: the OpenAPI document and schema.generated.ts are missing from the patch — they were excluded from the review diff on purpose; both were regenerated in Docker, and CI's api-contract check compares them to the code.
+  - `[medium]` `[patch]` Blind: `lower(email) = lower(@email)` can't use `audit_detail_search_email`, so each erased User scans the Tenant's detail — patched: an expression index on `audit_detail (tenant_id, lower(email)) WHERE email IS NOT NULL` added in the same migration, and the match now adds `email IS NOT NULL` so it uses that partial index.
+  - `[false]` `[reject]` Blind: the target arm also deletes the acting Admin's IP address and User-Agent on events about the User — the intent requires it: a User's detail rows include every event with `target_kind = 'user'` and `target_id` = the User.
+  - `[false]` `[reject]` Blind: events targeting the User's Sessions, Token Families or credentials are missed — `audit_event.target_kind` only allows tenant, admin, user, client and api, so no such target exists.
+  - `[maybe-false]` `[defer]` Blind: the registry only covers FK-reaching or exported tables, so value-only tables are never reported — deferred, medium (unverified); see Edge Case finding 6.
+  - `[false]` `[reject]` Blind: a 503 for PurgeNotStarted or a post-commit failure leaves the modal saying the erase failed — the intent mandates 503 with the erasure kept for the sweep, as 5.5's Delete does; this is not a defect in this change.
+  - `[medium]` `[defer]` Blind: no way to erase a User deleted before this story — the intent's Never clause makes this a 404; deferred as the recorded follow-up.
+  - `[low]` `[reject]` Blind: the erasure SQL is built by string concatenation — it is correct as written, and the fix is a rewrite with typed nullable parameters, not a direct correction.
+  - `[low]` `[patch]` Blind: browser coverage misses Erase's 401, 409 and a double press — patched together with Verification Gap finding 2 (401 and 409 tests); the double-press guard is a copy of Delete's tested one.
+  - `[low]` `[reject]` Blind: EraseUserModal duplicates DeleteUserModal — a refactor with no named breakage now; fixing it means a shared component.
+  - `[low]` `[patch]` Blind: the `identity.user.erased` summary says the rows were "purged" when the purge runs later — patched: reworded to "queued for purge", identically in all three catalogue files.
+  - `[false]` `[reject]` Blind: the gk_worker UPDATE refusal test sets NULL on a live row, so it proves nothing — Postgres checks column UPDATE privilege before reading any value, so a refusal proves the grant is missing whatever the value.
+  - `[medium]` `[patch]` Verification Gap: the erase route's PurgeNotStarted and refused-Deployment-commit paths are untested — patched: a theory over both, asserting the 503, the kept erasure and that the sweep erases the detail.
+  - `[low]` `[patch]` Verification Gap: EraseUserModal's 401 and 409 `tenant_mismatch` branches are untested — patched: two browser tests that mirror Delete user's.
+  - `[low]` `[reject]` Verification Gap (other): the broad email match is untested on another User's event — T-69 records it as an accepted residual; a test would only pin a stated design choice.
+  - `[medium]` `[patch]` Intent: the PurgeNotStarted 503 is never run — same root cause as Verification Gap finding 1; patched there.
+  - `[low]` `[reject]` Intent: no HTTP test erases as a machine client — CapabilityRuleTests pins the flag, and the Management-level machine check matches 5.5 and 5.8's pattern.
+  - `[low]` `[reject]` Intent: the Editor and Viewer cases don't assert the standing `admin.access.denied` row — existing refusal tests cover that row, and here the absence of every erase effect is asserted.
+  - `[low]` `[reject]` Intent: Log events are seeded by the superuser rather than produced by real flows — this is the established 5.5 technique; the erasure's own event is real and the chain verifies over the mix.
+  - `[false]` `[reject]` Intent: the purge conflict uses a static RESTRICT FK, not a real racing Session — the matrix says "as in 5.5's conflict test", which is exactly this technique.
+  - `[false]` `[reject]` Intent: the registry's made-up cases don't change the real contract — the live test reads the real `UserExportTables` and catalogue; the helper tests only prove failures name the table.
+  - `[low]` `[reject]` Intent: the broad email rule is untested on another User's event — same as Verification Gap's other finding; a documented residual.
+  - `[medium]` `[defer]` Intent: Users deleted before an erasure keep their detail — same root cause as Blind finding 7; deferred.
+  - `[low]` `[reject]` Intent: no test checks log output for the erased email — the only new log entry is the fixed code `purge_not_started`, and no logging path takes the email.
+  - `[low]` `[reject]` Intent: the dashboard is tested against a fake API — the project's browser-suite convention; the server is covered by isolation tests.
+  - `[false]` `[reject]` Intent: the OpenAPI changes weren't reviewed — same as Blind finding 1; CI's api-contract check verifies them.
+  - `[low]` `[reject]` Edge: gk_admin could clear `erase_requested_at` on a deleted User — no code path does it; a guard trigger is extra complexity for defense in depth only.
+  - `[low]` `[reject]` Edge: the CHECK allows a mark that differs from `deleted_at` — the only writer sets both to one `@now`; the spec's CHECK is as written.
+  - `[medium]` `[patch]` Edge: no index for the email match risks a statement timeout — same root cause as Blind finding 2; patched there.
+  - `[false]` `[reject]` Edge: a 503 after the erasure committed misleads the modal — same as Blind finding 6; the intent mandates it.
+  - `[low]` `[reject]` Edge: a failed request with no problem body gives ErrorReference an empty trace ID — the same convention as DeleteUserModal and the shared component; not met in everyday use.
+  - `[maybe-false]` `[defer]` Edge: job_payload and tenant_attempt hold User data by value and are in neither erase list — deferred, medium (unverified); settle by checking their retention.
+  - `[false]` `[reject]` Edge: anonymous attempts naming the address after the purge keep their detail — those are new events after the erasure, not detail about the erased User's past records.
 ## Design Notes
 
 - **Mark and sweep, not a per-User Operation.**
@@ -170,3 +221,37 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker and regenerate the contract with `docker compose -f deploy/compose.dev.yaml run --rm --build -v "<repo>:/out" tests sh deploy/docker/api-contract.sh --write /out`. Expected: only the erase route and its schemas are added.
+
+## Auto Run Result
+
+**Summary:** A Tenant Owner (or machine client) can erase a User through `POST /users/{usr_}/erase`. One Tenant-scope command deletes the User, sets the new `erase_requested_at` mark at the same instant, revokes their access through the one revocation path, and writes `identity.user.erased`. It then starts or retries the Tenant's `identity.user.purge` Operation. For a marked User, that purge first deletes their `audit_detail` rows: events they caused, events about them, and rows carrying their email in any letter case. It does this under the same savepoint and never touches `audit_event`. The dashboard has an "Erase data" action with typed email confirmation.
+
+**Files changed:**
+- `Migration20261210000000UserErase.cs`: the `erase_requested_at` column, its CHECK, the gk_admin and gk_worker column grants, and the `audit_detail_erase_email` expression index.
+- `TableRegistry.cs`: grants for the new column.
+- `IAuditErasure.cs`, `AuditErasure.cs`, `AuditContract.cs`: Audit's detail erasure, run as gk_worker.
+- `IdentityService.cs`, `IIdentity.cs`, `IdentityContract.cs`, `IdentityPurge.cs`: `EraseUserAsync`, and `DeletedUser.EraseRequested`.
+- `IdentityEvents.cs`, `LogCatalogue.Generated.cs`, `docs/audit-events.md`: the `identity.user.erased` event.
+- `UserManagement.cs`, `IUserManagement.cs`: `EraseAsync`, which re-checks the capability.
+- `UserPurge.cs`, `OperationsContract.cs`: the detail erasure inside the purge, plus `UserEraseTables` and `UserEraseExcludedTables`.
+- `UsersApi.cs`, `AdminApi.cs`, `openapi-v1.json`, `schema.generated.ts`, `client.ts`: the route and the client call.
+- `EraseUserModal.tsx`, `UserDetailPage.tsx`, `users.ts`, `messages.tsx`: the dashboard action.
+- `docs/threat-model.md`: T-69.
+- Tests: `UserEraseApiTests.cs` and `UserEraseRegistryTests.cs` are new. The browser spec, `users.test.mjs` and `client.test.mjs` are updated, along with the route, capability, canary, FR-48, grant and migration-count pins.
+
+**Review:** 33 findings: 4 patched, 2 deferred, 27 rejected. Every finding's reason is in the triage log above.
+- **Patched (2 medium, 2 low):**
+  - the email-match index;
+  - a test for a purge that didn't start, or a Deployment commit refused after the erasure;
+  - browser tests for Erase's 401 and 409;
+  - a reworded event summary.
+- **Deferred:** the registry doesn't see value-only tables (`job_payload`, `tenant_attempt`); Users deleted before an erasure can't be erased.
+
+**Follow-up review recommended:** true. Two medium entries were patched. The specific unverified risk is the new email-index migration and the PurgeNotStarted theory, which no run has executed yet.
+
+**Verification:** No tests were run locally (CI is the only test run). The .NET solution builds in Docker with 0 warnings and 0 errors, and every TypeScript workspace builds. The OpenAPI document and the generated schema were regenerated in Docker; only the erase route was added.
+
+**Residual risks:**
+- The email match also removes detail from another User's or an Admin's event that holds the erased address (T-69).
+- Admins' IP address and User-Agent on events about the User are erased, as the intent defines.
+- CI is the first real run of the trigger-based and seal-and-compare tests.

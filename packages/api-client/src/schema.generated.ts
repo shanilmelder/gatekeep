@@ -1376,6 +1376,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenantId}/users/{userId}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase one of the path Tenant's Users: delete it and end its access now, and purge its rows and its Log detail by an Operation.
+         * @description Tenant Owners, and machine principals that hold tenant.user_data.erase; no fresh assertion and no body. In one transaction, in the Tenant's own scope, it locks the live User and marks it deleted and for erasure at the same instant, so the Users list, search, detail, every User route and Hosted Login treat it as unknown at once; ends every Session of the User and revokes every Token Family anchored to them, with the reason user_deleted and sessions.access.revoked by the caller; and writes identity.user.erased by the caller, the User as target, with no detail. Access tokens already issued stay valid until they expire. There is no undo. Then it starts the Tenant's identity.user.purge Operation, exactly as DELETE /users/{userId} does: it removes the User's rows and, for an erased User, every Log detail row (IP address, User-Agent, email) of an event whose Actor or target is the User, and every detail row holding its email, compared case-insensitively. The Log's events themselves stay, by internal reference, and the hash chain is unchanged. 202 with that Operation, and Location naming it under /api/v1/tenants/{tenantId}/operations. When one is already running for the Tenant, it is that one; when one has failed, it is retried, rerunning only its failed steps. The erasure commits first and the purge's start after it; a failure before the erasure commits is 503 unavailable with nothing written, and a 503 after it, or a purge that couldn't start, keeps the erasure, which an hourly sweep's Operation finishes. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or one already deleted is the same 404 not_found, with nothing written. An Editor or Viewer is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        post: operations["EraseUserData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{tenantId}/apis/{apiId}/roles": {
         parameters: {
             query?: never;
@@ -7364,6 +7384,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserExportResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    EraseUserData: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationResponse"];
                 };
             };
             /** @description Unauthorized */

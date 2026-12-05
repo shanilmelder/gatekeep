@@ -173,6 +173,16 @@ describe('Block, unblock and revoke', () => {
     for (const status of ['active', 'unverified', 'blocked']) assert.equal(userActions(status, true, false).includes('export'), false);
   });
 
+  it('offers Erase data with tenant.user_data.erase, after Export and before Delete, whatever the status', () => {
+    assert.deepEqual(userActions('unverified', true, true, true), ['sendVerification', 'block', 'export', 'erase', 'delete']);
+    assert.deepEqual(userActions('active', true, true, true), ['block', 'export', 'erase', 'delete']);
+    assert.deepEqual(userActions('blocked', true, true, true), ['unblock', 'export', 'erase', 'delete']);
+    // The capability alone: Erase data only.
+    for (const status of ['active', 'unverified', 'blocked']) assert.deepEqual(userActions(status, false, false, true), ['erase']);
+    // An Editor holds neither Owner capability: no Erase.
+    for (const status of ['active', 'unverified', 'blocked']) assert.equal(userActions(status, true, false, false).includes('erase'), false);
+  });
+
   it('saves an export under the server\'s file name only when it is the expected shape', () => {
     const id = 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa';
     const good = `gatekeep-user-${id}-20261205T101112Z.json`;

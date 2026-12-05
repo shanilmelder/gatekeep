@@ -305,6 +305,14 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         WHERE tenant_id = @tenant_id AND id = @id AND deleted_at IS NULL
         """;
 
+    // Story 5.9: deletion and the erase mark at one instant, only while the User is live, so a second Erase, or an Erase of a
+    // deleted User, changes nothing. The UPDATE locks the row, so a Session's hold or a Role change serialises with it.
+    private const string EraseUser =
+        """
+        UPDATE "user" SET deleted_at = @now, erase_requested_at = @now
+        WHERE tenant_id = @tenant_id AND id = @id AND deleted_at IS NULL
+        """;
+
     /// <summary>The longest PHC string a credential holds, as the table checks.</summary>
     private const int MaxHashLength = 512;
 
@@ -959,6 +967,24 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         // No detail: the Log keeps the record by internal reference only, never the email.
         await _audit.AppendAsync(
             context, new AuditEvent(IdentityEvents.UserDeleted.Code, actor, AuditTargetKind.User, userId), detail: null, cancellationToken);
+        return true;
+    }
+
+    public async Task<bool> EraseUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(actor);
+        var tenantId = TenantOf(context);
+
+        if (await ExecuteAsync(context, EraseUser, cancellationToken, ("tenant_id", tenantId), ("id", userId), ("now", _time.GetUtcNow())) != 1)
+        {
+            // An unknown User, another Tenant's, or one deleted already: nothing was written.
+            return false;
+        }
+
+        // No detail: the event names the User by internal reference only, and outlives the erasure.
+        await _audit.AppendAsync(
+            context, new AuditEvent(IdentityEvents.UserErased.Code, actor, AuditTargetKind.User, userId), detail: null, cancellationToken);
         return true;
     }
 

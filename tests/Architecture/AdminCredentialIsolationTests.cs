@@ -15,7 +15,7 @@ namespace Gatekeep.Tests.Architecture;
 /// block mark and Session revocation (a Session's public ID and a family's Session), Story 5.5's deletion mark, and Story 5.8's
 /// data export exemption (a User's Admin mark and accepted terms, a password's times, a password history count by
 /// <c>tenant_id</c> and <c>user_id</c>, a Session's <c>end_reason</c>, and a family's scopes and creation time; never a hash,
-/// subject or token), which hold no credential; and neither Admins nor the Fido2 adapter reaches
+/// subject or token), and Story 5.9's erase mark, which hold no credential; and neither Admins nor the Fido2 adapter reaches
 /// those modules, directly or through another module, in the edge list the build enforces.
 /// </summary>
 public class AdminCredentialIsolationTests
@@ -56,9 +56,10 @@ public class AdminCredentialIsolationTests
             // and a family's Session, which the revocation path's Session and User scopes name. Story 5.5: Delete reads and sets
             // when a User was deleted. Story 5.8: a User's data export reads the Admin mark and accepted terms, a password's
             // creation and update times, the count of earlier passwords by User, a Session's end reason and a family's scopes
-            // and creation time; never a hash, subject, token or properties. Each table's exemptions are merged, so one named
+            // and creation time; never a hash, subject, token or properties. Story 5.9: Erase reads and sets when a User's
+            // erasure was asked for. Each table's exemptions are merged, so one named
             // twice must match them all.
-            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants, UserExportGrants }
+            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants, UserExportGrants, UserEraseGrants }
                 .Where(e => e.ContainsKey(name))
                 .ToList();
             if (exemptions.Count != 0)
@@ -142,6 +143,15 @@ public class AdminCredentialIsolationTests
         ["password_history"] = ["SELECT tenant_id,user_id"],
         ["user_session"] = ["SELECT end_reason"],
         ["authorization"] = ["SELECT creation_date,scopes"],
+    };
+
+    /// <summary>
+    /// Story 5.9's named exemption: gk_admin reads and sets only when a User's erasure was asked for, with its deletion.
+    /// Merged with the earlier stories' for <c>"user"</c>.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> UserEraseGrants = new(StringComparer.Ordinal)
+    {
+        ["user"] = ["SELECT erase_requested_at", "UPDATE erase_requested_at"],
     };
 
     /// <summary>Story 5.3: gk_admin's only table-level grant on a User module table, sorted.</summary>
