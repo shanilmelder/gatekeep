@@ -528,8 +528,12 @@ services:
       - openbao-socket:/run/openbao:ro
       - backup-outbox:/var/lib/gatekeep/backup-outbox
     networks: [egress]
+    # backup gives the outbox its group and setgid mode before it reports healthy; until then
+    # the shipper would refuse an outbox it can't write.
     depends_on:
       openbao:
+        condition: service_healthy
+      backup:
         condition: service_healthy
 
   # Writes a new Master Key, generation 1, and its ID into master/. Refuses to replace either.
