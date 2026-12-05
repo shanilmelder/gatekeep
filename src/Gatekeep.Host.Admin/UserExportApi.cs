@@ -278,7 +278,8 @@ internal static class UserExportApi
             response.Headers.ContentDisposition =
                 $"attachment; filename=\"gatekeep-user-{PublicId.Format(PublicIdType.User, profile.Id)}-{exportedAt.UtcDateTime.ToString(FileTime, CultureInfo.InvariantCulture)}.json\"";
 
-            await using var writer = new Utf8JsonWriter(response.Body);
+            // A pipe, not the stream: the serializer's own flushes only commit to it, and the body is sent by the async flushes below.
+            await using var writer = new Utf8JsonWriter(response.BodyWriter);
             writer.WriteStartObject();
             writer.WriteString("format", ManagementContract.UserExportFormat);
             writer.WriteString("exportedAt", ApplicationsApi.Timestamp(exportedAt));
@@ -314,7 +315,7 @@ internal static class UserExportApi
                 Value = p.Value,
                 Description = p.Description,
             }).ToList());
-            await writer.FlushAsync(cancellationToken);
+            await FlushAsync(writer, response, cancellationToken);
 
             // Sessions, a page at a time, each written and flushed before the next is read.
             writer.WriteStartArray("sessions");
@@ -332,7 +333,7 @@ internal static class UserExportApi
                     JsonSerializer.Serialize(writer, Session(session), Json);
                 }
 
-                await writer.FlushAsync(cancellationToken);
+                await FlushAsync(writer, response, cancellationToken);
                 after = page.Next;
             }
             while (after is not null);
@@ -355,14 +356,14 @@ internal static class UserExportApi
                     JsonSerializer.Serialize(writer, LogEvent(logged), Json);
                 }
 
-                await writer.FlushAsync(cancellationToken);
+                await FlushAsync(writer, response, cancellationToken);
                 older = page.Next;
             }
             while (older is not null);
 
             writer.WriteEndArray();
             writer.WriteEndObject();
-            await writer.FlushAsync(cancellationToken);
+            await FlushAsync(writer, response, cancellationToken);
             await scope.CommitAsync(cancellationToken);
         }
         catch (DbException e) when (!context.Response.HasStarted)
@@ -463,6 +464,13 @@ internal static class UserExportApi
         AuditTargetKind.Role => PublicId.Format(PublicIdType.Role, id),
         _ => throw new System.Diagnostics.UnreachableException($"Unhandled target kind {kind}."),
     };
+
+    /// <summary>Commits the writer's bytes to the response pipe and sends them, never with synchronous I/O.</summary>
+    private static async Task FlushAsync(Utf8JsonWriter writer, HttpResponse response, CancellationToken cancellationToken)
+    {
+        writer.Flush();
+        await response.BodyWriter.FlushAsync(cancellationToken);
+    }
 
     private static string? Timestamp(DateTimeOffset? instant) => instant is { } value ? ApplicationsApi.Timestamp(value) : null;
 

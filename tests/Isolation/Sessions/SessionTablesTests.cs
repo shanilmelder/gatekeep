@@ -101,7 +101,8 @@ public sealed class SessionTablesTests(PostgresFixture postgres)
     /// <summary>
     /// Every runtime role but <c>gk_hosted</c> and <c>gk_worker</c>, on every table: none has any grant.
     /// From Story 1.29 <c>gk_worker</c> deletes them for a Tenant's purge, reading only <c>tenant_id</c>,
-    /// which <c>TenantTablesTests.Worker_reads_no_purged_tables_content</c> holds.
+    /// which <c>TenantTablesTests.Worker_reads_no_purged_tables_content</c> holds. From Story 5.8 <c>gk_admin</c> reads
+    /// every column of <c>"user"</c> (none is a credential) for a User's data export.
     /// </summary>
     public static TheoryData<string, string> UngrantedRoles
     {
@@ -110,7 +111,7 @@ public sealed class SessionTablesTests(PostgresFixture postgres)
             var data = new TheoryData<string, string>();
             foreach (var role in TableRegistry.RuntimeRoles.Where(r => r != TableRegistry.Hosted && r != TableRegistry.Worker))
             {
-                foreach (var table in Tables)
+                foreach (var table in Tables.Where(t => !(role == TableRegistry.Admin && t == "user")))
                 {
                     data.Add(role, table);
                 }
