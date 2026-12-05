@@ -75,12 +75,14 @@ public sealed record BackupShipPass(int Shipped, IReadOnlyList<BackupSetExceptio
 
 /// <summary>
 /// Ships each complete backup set in the outbox (Story 12.1), oldest first, as its own prefix
-/// <c>backups/{label}/</c> of the Object Lock bucket: an OpenBao Raft snapshot taken now at
-/// <c>openbao.snap</c>, every file of the set at <c>pgbackrest/{relative path}</c>, each streamed and
-/// locked in compliance mode, then one signed <c>backup_manifest</c> record listing every object
-/// with its size and SHA-256, the release version, the set's stop time and the Master Key
-/// generation. Only then is the set removed from the outbox. Any failure leaves the set for the next
-/// pass. A <c>{label}.partial</c> directory, or anything not named as a label, is never touched.
+/// <c>backups/{label}/</c> of the Object Lock bucket: every file of the set at
+/// <c>pgbackrest/{relative path}</c>, then an OpenBao Raft snapshot taken now at <c>openbao.snap</c>,
+/// each streamed and locked in compliance mode, then one signed <c>backup_manifest</c> record listing
+/// every object with its size and SHA-256, the release version, the set's stop time, the snapshot's
+/// time and the Master Key generation. The files go first, so a bucket outage fails before a
+/// snapshot is taken. Only then is the set renamed to <c>{label}.shipped</c>, which is never shipped,
+/// and removed. Any failure before the rename leaves the set for the next pass. A
+/// <c>{label}.partial</c> directory, or anything not named as a label, is never shipped.
 /// </summary>
 public sealed partial class BackupShipper(
     IKeyCustody custody,
@@ -100,6 +102,9 @@ public sealed partial class BackupShipper(
     public const string SnapshotObject = "openbao.snap";
 
     public const string ContentType = "application/octet-stream";
+
+    /// <summary>The suffix a shipped set is renamed with before it is removed.</summary>
+    public const string ShippedSuffix = ".shipped";
 
     /// <summary>The prefix every object of set <paramref name="label"/> is written under.</summary>
     public static string Prefix(string label) => $"backups/{label}/";
@@ -125,6 +130,13 @@ public sealed partial class BackupShipper(
     {
         var generation = MasterKeyGeneration.Read(masterKeyIdFile) ?? throw new MasterKeyGenerationException();
 
+        // A shipped set whose removal failed last time: tried again, never shipped again.
+        foreach (var leftover in Directory.EnumerateDirectories(outbox)
+            .Where(d => Path.GetFileName(d) is { } name && name.EndsWith(ShippedSuffix, StringComparison.Ordinal) && IsLabel(name[..^ShippedSuffix.Length])))
+        {
+            await RemoveShippedAsync(leftover);
+        }
+
         var shipped = 0;
         var malformed = new List<BackupSetException>();
         foreach (var label in PendingSets(outbox))
@@ -146,15 +158,28 @@ public sealed partial class BackupShipper(
     private async Task ShipSetAsync(string label, int generation, CancellationToken cancellationToken)
     {
         var directory = Path.Combine(outbox, label);
+        if (new DirectoryInfo(directory).LinkTarget is not null)
+        {
+            throw new BackupSetException(label, "is a link, which is never shipped.");
+        }
+
         var set = ReadSet(directory, label);
         var files = SetFiles(directory, label);
 
         var objects = new JsonArray();
+        foreach (var (key, path) in files)
+        {
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            objects.Add(await PutFileAsync(key, file, cancellationToken));
+        }
+
+        DateTimeOffset snapshotTakenAt;
         var scratch = Path.Combine(outbox, $".snapshot-{label}");
         try
         {
             await using var file = new FileStream(scratch, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
             await snapshot.SaveAsync(file, cancellationToken);
+            snapshotTakenAt = time.GetUtcNow();
             await file.FlushAsync(cancellationToken);
             objects.Add(await PutFileAsync(Prefix(label) + SnapshotObject, file, cancellationToken));
         }
@@ -163,16 +188,11 @@ public sealed partial class BackupShipper(
             TryDelete(scratch);
         }
 
-        foreach (var (key, path) in files)
-        {
-            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            objects.Add(await PutFileAsync(key, file, cancellationToken));
-        }
-
         var payload = new JsonObject
         {
             ["version"] = version,
             ["takenAt"] = set["stop"]!.GetValue<string>(),
+            ["snapshotTakenAt"] = snapshotTakenAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
             ["masterKeyGeneration"] = generation,
             ["label"] = label,
             ["pgbackrest"] = set,
@@ -180,10 +200,27 @@ public sealed partial class BackupShipper(
         };
         var record = await new OffServerRecordWriter(custody, store, time).WriteAsync(ManifestKind, payload, cancellationToken);
 
-        Directory.Delete(directory, recursive: true);
+        // One rename, so a set is either whole and pending or out of the pending list: a removal
+        // that stops part way can't leave a smaller set to ship again under a new manifest.
+        var shippedDirectory = directory + ShippedSuffix;
+        Directory.Move(directory, shippedDirectory);
         await output.WriteLineAsync(string.Create(
             CultureInfo.InvariantCulture,
             $"Shipped backup set {label}: {files.Count} files and the OpenBao snapshot, with the manifest {record.Key}."));
+        await RemoveShippedAsync(shippedDirectory);
+    }
+
+    /// <summary>Removes a shipped set. A failure is said, and the next pass tries again.</summary>
+    private async Task RemoveShippedAsync(string directory)
+    {
+        try
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            await output.WriteLineAsync($"Couldn't remove the shipped set {Path.GetFileName(directory)} from the outbox. It is never shipped again, and the next pass tries to remove it.");
+        }
     }
 
     /// <summary>Hashes <paramref name="file"/> from its start, then streams it from its start to <paramref name="key"/>.</summary>

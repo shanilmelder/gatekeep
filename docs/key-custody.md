@@ -17,7 +17,7 @@ This document never holds a key, token, recovery share, role ID or secret ID, an
 | OpenBao data (Raft) | The `openbao-data` volume | OpenBao's user |
 | Audit log | The `openbao-audit` volume, the file `0640` in a setgid `2750` directory, so a file OpenBao makes again keeps the group `openbao-audit` (gid 4501). Every request and response value in it is an HMAC. Copied within 30 seconds into the Object Lock bucket (Story 1.30) | OpenBao's user writes it. `openbao-audit-shipper` alone reads it, read-only, through that group |
 | OpenBao's socket | The `openbao-socket` volume, mode `0660`, group `gatekeep-custody` (gid 4500) | The hosts, `cli` and `backup-shipper`, which run with that group |
-| AppRole role ID and secret ID per host and the Cli | `approle/{role}/` in the secrets directory, `0400`, owned by that role's container user | That one container, as its Compose secrets `openbao_role_id` and `openbao_secret_id`. The `backup` role's (Story 12.1) are `backup-shipper`'s, uid `10007`: its policy reads `sys/storage/raft/snapshot` and signs with `dep-records`, and nothing else |
+| AppRole role ID and secret ID per host and the Cli | `approle/{role}/` in the secrets directory, `0400`, owned by that role's container user | That one container, as its Compose secrets `openbao_role_id` and `openbao_secret_id`. The `backup` role's (Story 12.1) are `backup-shipper`'s, uid `10007`: its policy reads `sys/storage/raft/snapshot`, signs with `dep-records` and revokes its own token after each snapshot, and nothing else |
 
 The root token is revoked at the end of setup, so none exists afterwards.
 

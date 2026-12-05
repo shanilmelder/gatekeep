@@ -5,7 +5,9 @@
 #
 #   backup.sh [run]           The service's command. Creates the stanza (idempotent) and checks
 #                             it, then runs a full backup every day at GATEKEEP_BACKUP_TIME, in
-#                             UTC (HH:MM, default 02:30), until stopped.
+#                             UTC (HH:MM, default 02:30), until stopped. A day whose backup was
+#                             missed (the service down, or the run failed) is caught up as soon
+#                             as it can be, that same day.
 #   backup.sh now             One full backup now, from inside the running service:
 #                               docker compose -f deploy/compose.yaml exec backup sh /opt/gatekeep/pgbackrest/backup.sh now
 #   backup.sh info [args...]  pgBackRest's info for the stanza, such as --output=json.
@@ -30,6 +32,9 @@ STANZA=gatekeep
 AT="${GATEKEEP_BACKUP_TIME:-02:30}"
 OUTBOX_GROUP=4502
 LOCK=/tmp/gatekeep-backup.lock
+# The UTC date of the last scheduled backup that finished, on the backup-repo volume, so a restart
+# or a busy minute neither skips a day nor runs one twice.
+LAST_RUN="$REPO/.gatekeep-last-scheduled"
 # Written once the stanza is checked: the service's healthcheck, and what `now` waits for.
 READY=/tmp/gatekeep-backup-ready
 
@@ -54,6 +59,9 @@ step() {
     return 1
 }
 
+# Whether the UTC time now is at or after $1 (HH:MM): both as HHMM digits, compared as numbers by expr.
+at_or_after() { expr "$(date -u +%H%M)" '>=' "$(echo "$1" | tr -d :)" > /dev/null; }
+
 prepare() {
     case "$AT" in
         [01][0-9]:[0-5][0-9] | 2[0-3]:[0-5][0-9]) ;;
@@ -68,13 +76,42 @@ prepare() {
     step config sh "$HERE/render-config.sh" || exit 1
     step stanza-create pgbr stanza-create || exit 1
     step check pgbr check || exit 1
+    # A new install's first scheduled backup is at the next GATEKEEP_BACKUP_TIME, not the moment
+    # it starts: `now` takes one sooner.
+    if [ ! -e "$LAST_RUN" ] && at_or_after "$AT"; then
+        date -u +%Y-%m-%d > "$LAST_RUN"
+    fi
     : > "$READY"
     say "ready: a full backup runs every day at $AT UTC."
 }
 
+# Takes the lock: a directory holding the owner's PID. A lock whose owner is gone, such as a
+# killed `now`, is stale, and is taken over.
+take_lock() {
+    if mkdir "$LOCK" 2> /dev/null; then
+        echo "$$" > "$LOCK/pid"
+        return 0
+    fi
+    owner="$(cat "$LOCK/pid" 2> /dev/null || true)"
+    if [ -n "$owner" ] && kill -0 "$owner" 2> /dev/null; then
+        return 1
+    fi
+    # Stale, or its owner hasn't written its PID yet: only an empty or dead PID is taken over.
+    [ -n "$owner" ] || { sleep 1; owner="$(cat "$LOCK/pid" 2> /dev/null || true)"; }
+    if [ -n "$owner" ] && kill -0 "$owner" 2> /dev/null; then
+        return 1
+    fi
+    rm -rf "$LOCK"
+    mkdir "$LOCK" 2> /dev/null || return 1
+    echo "$$" > "$LOCK/pid"
+}
+
 # One full backup into the outbox. $1 is "scheduled", which skips a run while another is going,
-# or "now", which waits for the service to be ready and for any run to finish.
-run_backup() (
+# or "now", which waits for the service to be ready and for any run to finish. It runs as its own
+# process (`backup.sh run-once`), so the PID in the lock is the process doing the backup.
+run_backup() { sh "$HERE/backup.sh" run-once "$1"; }
+
+backup_once() {
     if [ "$1" = now ]; then
         waited=0
         until [ -e "$READY" ]; do
@@ -83,23 +120,24 @@ run_backup() (
             waited=$((waited + 2))
         done
         waited=0
-        until mkdir "$LOCK" 2> /dev/null; do
+        until take_lock; do
             [ "$waited" -lt 3600 ] || { failed "lock: another backup has been running for an hour."; exit 1; }
             sleep 5
             waited=$((waited + 5))
         done
     else
-        mkdir "$LOCK" 2> /dev/null || { failed "lock: another backup is running."; exit 1; }
+        take_lock || { failed "lock: another backup is running."; exit 1; }
     fi
 
     partial=""
-    trap '[ -z "$partial" ] || rm -rf "$partial"; rmdir "$LOCK" 2> /dev/null || true' EXIT
+    trap '[ -z "$partial" ] || rm -rf "$partial"; rm -rf "$LOCK"' EXIT
     trap 'exit 1' TERM INT HUP
 
     step config sh "$HERE/render-config.sh" || exit 1
     step backup pgbr --type=full backup || exit 1
     step expire pgbr expire || exit 1
-    step info pgbr --output=json info || exit 1
+    # Console logging off, so a warning can't end up in the JSON parsed below.
+    step info pgbr --log-level-console=off --output=json info || exit 1
 
     # The newest backup, which retention leaves the only one: label, start and stop (epoch
     # seconds), and its first and last WAL segment.
@@ -129,9 +167,15 @@ run_backup() (
     final="$OUTBOX/$label"
     [ ! -e "$final" ] || { failed "outbox: set $label is already there."; exit 1; }
     partial="$OUTBOX/$label.partial"
-    rm -rf "$partial"
-    step outbox mkdir "$partial" || exit 1
-    step copy cp -R "$REPO/." "$partial/" || exit 1
+    # archive-push can rename a file in the live repository while it's copied, so a failed copy is
+    # tried again, from nothing, up to three times.
+    tries=0
+    until rm -rf "$partial" && mkdir "$partial" && cp -R "$REPO/." "$partial/" 2> /dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 3 ] || { failed "copy."; exit 1; }
+        sleep 1
+    done
+    rm -f "$partial/$(basename "$LAST_RUN")"
     # Regular files and directories only: no symbolic link (pgBackRest's latest) and no
     # half-written archive-push temporary file.
     step copy find "$partial" \( -type l -o -name '*.pgbackrest.tmp' \) -delete || exit 1
@@ -143,16 +187,18 @@ run_backup() (
     step publish mv "$partial" "$final" || exit 1
     partial=""
     say "backup set $label is in the outbox."
-)
+}
 
+# Runs a scheduled backup once a day, at AT or as soon after it as the service is up, unless
+# one already finished today (UTC).
 schedule() {
     trap 'exit 0' TERM INT
-    last=""
     while :; do
         today="$(date -u +%Y-%m-%d)"
-        if [ "$(date -u +%H:%M)" = "$AT" ] && [ "$last" != "$today" ]; then
-            last="$today"
-            run_backup scheduled || true
+        last="$(cat "$LAST_RUN" 2> /dev/null || true)"
+        if [ "$last" != "$today" ] && at_or_after "$AT"; then
+            # A failed run is tried again at the next minute, until one succeeds today.
+            if run_backup scheduled; then echo "$today" > "$LAST_RUN"; fi
         fi
         # Wake just after the next minute starts. In the background, so a stop isn't held up.
         seconds="$(date -u +%S)"
@@ -170,10 +216,13 @@ case "${1:-run}" in
     now)
         run_backup now
         ;;
+    run-once)
+        backup_once "${2:-now}"
+        ;;
     info)
         shift
         step config sh "$HERE/render-config.sh" || exit 1
-        pgbr "$@" info
+        pgbr "$@" --log-level-console=off info
         ;;
     *)
         echo "backup: usage: backup.sh [run | now | info [pgBackRest options]]" >&2

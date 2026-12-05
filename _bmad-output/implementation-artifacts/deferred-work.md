@@ -522,4 +522,15 @@
   evidence: Story 5.9 review (BH5, EC6), unverified. The registry only walks FK-reaching and exported tables.
 - source_spec: `_bmad-output/implementation-artifacts/spec-5-9-erase-a-user-s-data.md`
   summary: Erase the Log detail of a User deleted before an erasure was asked for (an ID-only erasure path).
-  evidence: Story 5.9 review (BH7, IA). Today that is a 404 and T-69 records it as a follow-up.
+  evidence: Story 5.9 review (BH7, IA). Today that is a 404 and T-69 records it as a follow-up.- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Run a real pgBackRest set end to end into a bucket (the stack check stops at the outbox; BackupShipTests ships a synthetic set).
+  evidence: Story 12.1 review (IA). Story 12.2's restore of a real shipped set settles it.
+- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Alert on, or cap, unshipped backup sets piling up in the outbox and pg_wal growing while archive-push fails.
+  evidence: Story 12.1 review (BH5, EC5, EC6). Belongs with Epic 11 health and alerts.
+- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Name the repository key (non-secret ID) in the backup manifest once repository-key rotation exists.
+  evidence: Story 12.1 review (BH9). Only one key exists today.
+- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Run pgbackrest verify on the outbox copy before it is published.
+  evidence: Story 12.1 review (BH10), unverified. Story 12.2's restore exercises the shipped set.

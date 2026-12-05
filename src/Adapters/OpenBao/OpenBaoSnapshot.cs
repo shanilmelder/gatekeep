@@ -40,6 +40,7 @@ public sealed class OpenBaoSnapshot : IDisposable
     private const string TokenHeader = "X-Vault-Token";
     private const string SocketBaseAddress = "http://openbao/";
     private const string SnapshotPath = "v1/sys/storage/raft/snapshot";
+    private const string RevokeSelfPath = "v1/auth/token/revoke-self";
 
     /// <summary>How long one snapshot may take, logging in included: a Raft store is read whole.</summary>
     public static readonly TimeSpan SnapshotTimeout = TimeSpan.FromMinutes(10);
@@ -80,7 +81,30 @@ public sealed class OpenBaoSnapshot : IDisposable
         ArgumentNullException.ThrowIfNull(destination);
 
         var token = await LoginAsync(cancellationToken);
+        try
+        {
+            // HttpClient's timeout ends at the headers, so this bounds the body too.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(SnapshotTimeout);
+            try
+            {
+                return await ReadSnapshotAsync(token, destination, deadline.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new OpenBaoSnapshotException(OpenBaoSnapshotFailure.Unavailable);
+            }
+        }
+        finally
+        {
+            await RevokeAsync(token);
+        }
+    }
 
+    public void Dispose() => _http.Dispose();
+
+    private async Task<long> ReadSnapshotAsync(string token, Stream destination, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, SnapshotPath);
         request.Headers.Add(TokenHeader, token);
         using var response = await SendAsync(request, cancellationToken);
@@ -133,7 +157,21 @@ public sealed class OpenBaoSnapshot : IDisposable
         }
     }
 
-    public void Dispose() => _http.Dispose();
+    /// <summary>Revokes the login's token, so none outlives the snapshot. A failure is ignored: the token expires anyway.</summary>
+    private async Task RevokeAsync(string token)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(_options.Timeout);
+            using var request = new HttpRequestMessage(HttpMethod.Post, RevokeSelfPath) { Content = new ByteArrayContent([]) };
+            request.Headers.Add(TokenHeader, token);
+            using var response = await _http.SendAsync(request, timeout.Token);
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
+        {
+            // Nothing to say: the token's TTL ends it.
+        }
+    }
 
     private async Task<string> LoginAsync(CancellationToken cancellationToken)
     {

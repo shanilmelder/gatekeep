@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Gatekeep.Adapters.Egress;
 using Gatekeep.Adapters.OpenBao;
 using Gatekeep.Cli;
 using Gatekeep.Kernel.Records;
@@ -89,6 +91,9 @@ public sealed class BackupShipTests(OpenBaoFixture bao, ObjectLockFixture bucket
         var payload = record["payload"]!.AsObject();
         Assert.Equal(Version, (string?)payload["version"]);
         Assert.Equal("2026-12-06T02:30:09Z", (string?)payload["takenAt"]);
+        var snapshotTakenAt = DateTimeOffset.ParseExact(
+            (string)payload["snapshotTakenAt"]!, "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+        Assert.InRange(snapshotTakenAt, before.AddSeconds(-1), DateTimeOffset.UtcNow);
         Assert.Equal(3, (int)payload["masterKeyGeneration"]!);
         Assert.Equal(label, (string?)payload["label"]);
         Assert.Equal("000000010000000000000004", (string?)payload["pgbackrest"]!["walStart"]);
@@ -121,10 +126,17 @@ public sealed class BackupShipTests(OpenBaoFixture bao, ObjectLockFixture bucket
         Assert.DoesNotContain(bucket.SecretAccessKey, said, StringComparison.Ordinal);
         Assert.DoesNotContain(bucket.Endpoint.Authority, said, StringComparison.Ordinal);
 
-        // The server's credential can't remove what it shipped, and a second write only adds a version.
-        var (status, _, response) = await bucket.SendAsync(HttpMethod.Delete, ObjectLockFixture.VersionPath(snapshotVersion), asRoot: false);
-        response.Dispose();
-        Assert.False(status is HttpStatusCode.OK or HttpStatusCode.NoContent, $"Delete answered {(int)status}.");
+        // The server's credential can't remove what it shipped, by version or by a plain delete that
+        // would add a delete marker, and a second write only adds a version.
+        foreach (var path in new[] { ObjectLockFixture.VersionPath(snapshotVersion), $"/{ObjectLockFixture.Bucket}/{SigV4.UriEncode(snapshotVersion.Key, path: true)}" })
+        {
+            var (status, _, response) = await bucket.SendAsync(HttpMethod.Delete, path, asRoot: false);
+            response.Dispose();
+            Assert.True(status == HttpStatusCode.Forbidden, $"Delete {path} answered {(int)status}.");
+        }
+
+        Assert.Equal([snapshotVersion], await bucket.VersionsAsync(snapshotVersion.Key));
+        Assert.Equal(SHA256.HashData(snapshot), SHA256.HashData(await bucket.ReadBytesAsync(snapshotVersion)));
         using (var store = bucket.Store())
         {
             await store.PutAsync(snapshotVersion.Key, "over"u8.ToArray(), BackupShipper.ContentType, Cancellation);
@@ -170,7 +182,7 @@ public sealed class BackupShipTests(OpenBaoFixture bao, ObjectLockFixture bucket
         Assert.Equal(1, exit);
         Assert.Equal(BackupShipCommand.SnapshotFailed(OpenBaoSnapshotFailure.Refused), error.ToString().Trim());
         AssertKept(outbox, label);
-        Assert.Empty(await bucket.VersionsAsync(BackupShipper.Prefix(label)));
+        Assert.Empty(await bucket.VersionsAsync(BackupShipper.Prefix(label) + BackupShipper.SnapshotObject));
     }
 
     [Fact]
@@ -267,6 +279,180 @@ public sealed class BackupShipTests(OpenBaoFixture bao, ObjectLockFixture bucket
     }
 
     [Fact]
+    public async Task Malformed_older_set_is_named_and_kept_while_the_valid_newer_one_ships()
+    {
+        var outbox = Outbox();
+        var (older, newer) = Labels();
+        WriteSet(outbox, older);
+        WriteSet(outbox, newer);
+        File.Delete(Path.Combine(outbox, older, BackupShipper.SetFile));
+        var output = new StringWriter();
+        var error = new StringWriter();
+
+        var exit = await ShipOnceAsync(outbox, MasterKeyIdFile("gatekeep-master-1\n"), OpenBaoFixture.Backup, output, error);
+
+        Assert.Equal(1, exit);
+        Assert.Equal($"Backup set {older} has no readable set.json. It wasn't shipped, and stays in the outbox.", error.ToString().Trim());
+        Assert.Contains($"Shipped backup set {newer}:", output.ToString(), StringComparison.Ordinal);
+        Assert.True(Directory.Exists(Path.Combine(outbox, older)));
+        Assert.False(Directory.Exists(Path.Combine(outbox, newer)));
+        Assert.Empty(await bucket.VersionsAsync(BackupShipper.Prefix(older)));
+        Assert.NotEmpty(await bucket.VersionsAsync(BackupShipper.Prefix(newer)));
+    }
+
+    [Theory]
+    [InlineData("file link")]
+    [InlineData("directory link")]
+    [InlineData("label link")]
+    [InlineData("bad key")]
+    public async Task Set_holding_a_link_or_a_path_that_makes_no_key_is_named_kept_and_ships_nothing(string flaw)
+    {
+        var outbox = Outbox();
+        var label = Label();
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_directory, "elsewhere-" + Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(elsewhere, "secret"), "not part of any set");
+        if (flaw == "label link")
+        {
+            // The label directory itself is a link to a set somewhere else.
+            WriteSet(elsewhere, label);
+            Directory.CreateSymbolicLink(Path.Combine(outbox, label), Path.Combine(elsewhere, label));
+        }
+        else
+        {
+            WriteSet(outbox, label);
+            var inside = Path.Combine(outbox, label, "backup", "gatekeep");
+            if (flaw == "file link")
+            {
+                File.CreateSymbolicLink(Path.Combine(inside, "linked"), Path.Combine(elsewhere, "secret"));
+            }
+            else if (flaw == "directory link")
+            {
+                Directory.CreateSymbolicLink(Path.Combine(inside, "linked"), elsewhere);
+            }
+            else
+            {
+                File.WriteAllText(Path.Combine(inside, "bad name"), "x");
+            }
+        }
+
+        var error = new StringWriter();
+
+        var exit = await ShipOnceAsync(outbox, MasterKeyIdFile("gatekeep-master-1\n"), OpenBaoFixture.Backup, new StringWriter(), error);
+
+        Assert.Equal(1, exit);
+        Assert.StartsWith($"Backup set {label} ", error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("It wasn't shipped, and stays in the outbox.", error.ToString(), StringComparison.Ordinal);
+        Assert.True(Directory.Exists(Path.Combine(outbox, label)));
+        Assert.True(File.Exists(Path.Combine(elsewhere, "secret")));
+        Assert.Empty(await bucket.VersionsAsync(BackupShipper.Prefix(label)));
+    }
+
+    [Fact]
+    public async Task Custody_that_cant_sign_the_manifest_leaves_no_manifest_and_keeps_the_set()
+    {
+        var outbox = Outbox();
+        var label = Label();
+        WriteSet(outbox, label);
+        var output = new StringWriter();
+        var error = new StringWriter();
+
+        // The hosted AppRole can't sign with dep-records; the snapshot is the backup role's.
+        using var custody = bao.Custody(OpenBaoFixture.Hosted);
+        using var snapshot = new OpenBaoSnapshot(bao.Options(OpenBaoFixture.Backup));
+        var exit = await BackupShipCommand.ShipAsync(
+            bucket.Options(), custody, snapshot, outbox, MasterKeyIdFile("gatekeep-master-1\n"), Version, ObjectLockFixture.Permitted(),
+            TimeProvider.System, output, error, once: true, BackupShipCommand.Interval, Cancellation);
+
+        Assert.Equal(1, exit);
+        Assert.Contains(error.ToString().Trim(), Enum.GetValues<KeyCustodyFailure>().Select(BackupShipCommand.ManifestUnsigned));
+        Assert.DoesNotContain("manifest records/", output.ToString(), StringComparison.Ordinal);
+        AssertKept(outbox, label);
+    }
+
+    [Fact]
+    public async Task Store_failing_part_way_keeps_the_set_and_the_next_pass_ships_it_under_one_manifest()
+    {
+        var outbox = Outbox();
+        var label = Label();
+        var files = WriteSet(outbox, label);
+        var idFile = MasterKeyIdFile("gatekeep-master-1\n");
+        using var custody = bao.Custody(OpenBaoFixture.Backup);
+        using var snapshot = new OpenBaoSnapshot(bao.Options(OpenBaoFixture.Backup));
+        using var inner = bucket.Store();
+
+        // The third object fails, as a bucket that stops answering would.
+        var puts = 0;
+        var failing = new FailingStore(inner, () => ++puts == 3);
+        await Assert.ThrowsAsync<OffServerStoreException>(
+            () => new BackupShipper(custody, snapshot, failing, outbox, idFile, Version, TimeProvider.System, new StringWriter()).ShipAsync(Cancellation));
+        AssertKept(outbox, label);
+
+        var output = new StringWriter();
+        var pass = await new BackupShipper(custody, snapshot, inner, outbox, idFile, Version, TimeProvider.System, output).ShipAsync(Cancellation);
+
+        Assert.Equal(1, pass.Shipped);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(outbox));
+        var key = Regex.Match(output.ToString(), @"with the manifest (?<key>records/backup_manifest/\S+\.json)\.").Groups["key"].Value;
+        var manifest = JsonNode.Parse(await bucket.ReadAsync(Assert.Single(await bucket.VersionsAsync(key))))!;
+        var listed = manifest["payload"]!["objects"]!.AsArray().Select(o => o!.AsObject()).ToList();
+        var versions = await bucket.VersionsAsync(BackupShipper.Prefix(label));
+        Assert.Equal(files.Count + 1, listed.Count);
+        Assert.Equal(versions.Select(v => v.Key).Distinct().Order(StringComparer.Ordinal), listed.Select(o => (string)o["key"]!).Order(StringComparer.Ordinal));
+        foreach (var listedObject in listed)
+        {
+            // The newest version of each key is the one the manifest names.
+            var newest = versions.Where(v => v.Key == (string)listedObject["key"]!).ToList();
+            var hashes = new List<string>();
+            foreach (var version in newest)
+            {
+                hashes.Add(Convert.ToHexStringLower(SHA256.HashData(await bucket.ReadBytesAsync(version))));
+            }
+
+            Assert.Contains((string)listedObject["sha256"]!, hashes);
+        }
+    }
+
+    [Fact]
+    public async Task Unreachable_bucket_over_many_passes_says_the_unavailable_line_once_and_exits_0_when_stopped()
+    {
+        var outbox = Outbox();
+        var label = Label();
+        WriteSet(outbox, label);
+        var closed = new Uri($"http://127.0.0.1:{Hosting.HostProcess.FreePort()}/");
+        var output = new StringWriter();
+        var error = new StringWriter();
+        using var custody = bao.Custody(OpenBaoFixture.Backup);
+        using var snapshot = new OpenBaoSnapshot(bao.Options(OpenBaoFixture.Backup));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        stop.CancelAfter(TimeSpan.FromSeconds(3));
+
+        var exit = await BackupShipCommand.ShipAsync(
+            bucket.Options(endpoint: closed), custody, snapshot, outbox, MasterKeyIdFile("gatekeep-master-1\n"), Version,
+            ObjectLockFixture.Permitted(), TimeProvider.System, output, error, once: false, TimeSpan.FromMilliseconds(100), stop.Token);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(BackupShipCommand.Unavailable, error.ToString().Trim());
+        AssertKept(outbox, label);
+    }
+
+    [Fact]
+    public async Task Shipped_set_is_removed_and_never_shipped_again()
+    {
+        var outbox = Outbox();
+        var label = Label();
+        WriteSet(outbox, label);
+        Directory.Move(Path.Combine(outbox, label), Path.Combine(outbox, label + BackupShipper.ShippedSuffix));
+        var output = new StringWriter();
+
+        var exit = await ShipOnceAsync(outbox, MasterKeyIdFile("gatekeep-master-1\n"), OpenBaoFixture.Backup, output, new StringWriter());
+
+        Assert.Equal(0, exit);
+        Assert.Contains("There is no complete backup set in the outbox", output.ToString(), StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(outbox));
+        Assert.Empty(await bucket.VersionsAsync(BackupShipper.Prefix(label)));
+    }
+
+    [Fact]
     public async Task Backup_ship_with_no_settings_refuses_naming_each_and_ships_nothing()
     {
         var result = await CliProcess.RunCapturedAsync(new Dictionary<string, string>(), "backup-ship", "--once");
@@ -308,9 +494,28 @@ public sealed class BackupShipTests(OpenBaoFixture bao, ObjectLockFixture bucket
         return path;
     }
 
+    /// <summary>Two labels no other test uses, the first older.</summary>
+    private static (string Older, string Newer) Labels()
+    {
+        var n = RandomNumberGenerator.GetInt32(0, 999_999);
+        return ($"{DateTime.UtcNow:yyyyMMdd}-{n:D6}F", $"{DateTime.UtcNow:yyyyMMdd}-{n + 1:D6}F");
+    }
+
     /// <summary>A label no other test uses: the bucket is shared, and each set has its own prefix.</summary>
     private static string Label() =>
         $"{DateTime.UtcNow:yyyyMMdd}-{RandomNumberGenerator.GetInt32(0, 1_000_000):D6}F";
+
+    /// <summary>A store whose streamed put fails, as an unreachable bucket does, whenever <paramref name="fail"/> says so.</summary>
+    private sealed class FailingStore(IOffServerStore inner, Func<bool> fail) : IOffServerStore
+    {
+        public Task PutAsync(string key, ReadOnlyMemory<byte> content, string contentType, CancellationToken cancellationToken) =>
+            inner.PutAsync(key, content, contentType, cancellationToken);
+
+        public Task PutAsync(string key, Stream content, OffServerDigest digest, string contentType, CancellationToken cancellationToken) =>
+            fail()
+                ? throw new OffServerStoreException(OffServerOperation.Put, OffServerStoreFailure.Unavailable)
+                : inner.PutAsync(key, content, digest, contentType, cancellationToken);
+    }
 
     /// <summary>A set laid out as backup.sh leaves one, with random contents. Returns each file by its path in the set.</summary>
     private static List<(string Relative, byte[] Bytes)> WriteSet(string outbox, string label)

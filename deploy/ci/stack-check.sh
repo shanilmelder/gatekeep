@@ -321,11 +321,24 @@ sets="$(outbox_sets)"
 echo "$sets" | grep -qxE '[0-9]{8}-[0-9]{6}F' || fail "the outbox holds no complete set: '$sets'."
 [ "$(echo "$sets" | grep -c .)" -eq 1 ] || fail "the outbox holds other than one complete set: '$sets'."
 info="$($C exec -T backup sh /opt/gatekeep/pgbackrest/backup.sh info --output=json)" || fail "backup.sh info didn't exit 0."
-echo "$info" | grep -q '"type":"full"' || fail "pgBackRest's info shows no full backup."
+# Exactly one backup, and it is full: retention keeps one, and each run is --type=full.
+[ "$(echo "$info" | grep -o '"type":"[a-z]*"' | tr '\n' ' ')" = '"type":"full" ' ] \
+    || fail "pgBackRest's info doesn't show exactly one backup, a full one: $(echo "$info" | grep -o '"type":"[a-z]*"' | tr '\n' ' ')"
 echo "$info" | grep -q '"cipher":"aes-256-cbc"' || fail "the staging repository isn't encrypted."
 echo "$info" | grep -qE '"max":"[0-9A-F]{24}"' || fail "pgBackRest's info shows no archived WAL."
 
-say "backup: neither the repository nor the outbox holds the canary, the Master Key or the repository key."
+say "backup: every file of the set but set.json is pgBackRest ciphertext, and nothing holds the canary or either key."
+# pgBackRest's aes-256-cbc output starts with OpenSSL's "Salted__" header, so an unencrypted
+# repository fails here. The canary search below is only a backstop: pgBackRest gzips every file,
+# so a plaintext row wouldn't show in an unencrypted set either.
+plain="$(docker run --rm -v "${P}_backup-outbox:/o:ro" "$BUSYBOX" sh -c '
+    n=0
+    for f in $(find /o -type f ! -name set.json); do
+        n=$((n + 1))
+        [ "$(head -c 8 "$f")" = Salted__ ] || echo "${f#/o/}"
+    done
+    [ "$n" -gt 0 ] || echo "no files at all"')"
+[ -z "$plain" ] || fail "files in the outbox aren't pgBackRest ciphertext: $(echo "$plain" | head -n 5 | tr '\n' ' ')"
 for volume in "${P}_backup-outbox" "${P}_backup-repo"; do
     docker run --rm -v "$volume:/scan:ro" "$BUSYBOX" grep -rqF "$CANARY" /scan && fail "volume $volume holds the plaintext canary."
     find_key -v "$volume:/scan:ro" "$TOOLS" node /ci/find-key.mjs /key/master-key /scan || fail "volume $volume holds the Master Key."
@@ -340,13 +353,14 @@ for id in $(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PR
         || fail "container $id has the repository key in its environment or configuration."
 done
 
-# The bucket is objects.invalid, which never resolves: the shipper takes the OpenBao snapshot, then
-# says the unavailable line once, keeps the set, leaves no snapshot behind, and doesn't restart.
+# The bucket is objects.invalid, which never resolves: the shipper fails on the set's first file,
+# before it takes any OpenBao snapshot, says the unavailable line once, keeps the set, leaves no
+# snapshot behind, and doesn't restart.
 backup_shipper_tried() {
     docker logs "$(container backup-shipper)" 2>&1 \
         | grep -qxF "Off-server store unavailable: the backup set wasn't shipped. It will be tried again."
 }
-say "backup: the shipper takes the snapshot, tries the bucket, and keeps the set."
+say "backup: the shipper tries the bucket, fails before taking a snapshot, and keeps the set."
 until_true 60 backup_shipper_tried || fail "the backup shipper never tried the bucket: $(docker logs --tail 20 "$(container backup-shipper)" 2>&1)"
 [ "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(container backup-shipper)")" = "running 0" ] \
     || fail "the backup shipper isn't running, or restarted."
@@ -662,7 +676,10 @@ wait_healthz "200 healthy"
 say "rotation rehearsal: every chain intact before it."
 $C run --rm cli audit verify > /dev/null || fail "audit verify failed before the rotation."
 
-say "rotation rehearsal: prepare."
+say "rotation rehearsal: prepare, with backup-shipper stopped until finish."
+# Between prepare and finish the ID file names the new generation while backups may still need
+# the old: no manifest is written in that window.
+$C stop backup-shipper > /dev/null || fail "couldn't stop backup-shipper."
 prepared="$($R run --rm master-key-rotate prepare)" || fail "master-key-rotate prepare didn't exit 0."
 echo "$prepared" | grep -q "moved generation 1 to /secrets/previous/master-key" || fail "prepare didn't move generation 1: $prepared"
 echo "$prepared" | grep -q "wrote generation 2 to /secrets/master-key" || fail "prepare didn't write generation 2: $prepared"
@@ -704,6 +721,7 @@ docker run --rm -v "$SECRETS/master:/m" "$BUSYBOX" cp -p /m/previous/master-key 
 finished="$($R run --rm master-key-rotate finish)" || fail "master-key-rotate finish didn't exit 0."
 echo "$finished" | grep -q "keep that generation escrowed until the last backup" || fail "finish didn't print the retirement rule: $finished"
 [ -z "$(docker run --rm -v "$SECRETS/master:/m:ro" "$BUSYBOX" ls -A /m/previous)" ] || fail "finish left files in master/previous/."
+$C up -d --force-recreate --no-deps backup-shipper > /dev/null || fail "backup-shipper didn't come back after finish."
 
 say "rotation rehearsal: rotate-transit-keys, twice."
 for run in 1 2; do
@@ -714,7 +732,6 @@ done
 
 say "rotation rehearsal: every service healthy, and every chain intact."
 $C up -d --wait || fail "the stack isn't healthy after the rotation."
-$C up -d --force-recreate --wait backup-shipper || fail "backup-shipper didn't come back after the rotation."
 wait_healthz "200 healthy"
 $C run --rm cli audit verify > /dev/null || fail "audit verify failed after the rotation."
 

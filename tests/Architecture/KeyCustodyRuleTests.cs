@@ -50,6 +50,8 @@ public class KeyCustodyRuleTests
 
     private const string SnapshotPath = "sys/storage/raft/snapshot";
 
+    private const string RevokeSelfPath = "auth/token/revoke-self";
+
     private const string BackupPolicy = "backup.hcl";
 
     private static readonly Regex Listener = new(@"listener\s+""(?<type>\w+)""\s*\{(?<body>[^}]*)\}", RegexOptions.Singleline | RegexOptions.Compiled);
@@ -187,6 +189,9 @@ public class KeyCustodyRuleTests
     [InlineData("path \"sys/storage/raft/snapshot\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 1)]
     [InlineData("path \"sys/storage/raft/snapshot-force\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 1)]
     [InlineData("path \"sys/storage/raft/*\" {\n  capabilities = [\"read\"]\n}", BackupPolicy, 1)]
+    [InlineData("path \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 0)]
+    [InlineData("path \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}", "cli.hcl", 1)]
+    [InlineData("path \"auth/token/create\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 1)]
     public void Snapshot_path_is_allowed_only_in_the_backup_policy_and_only_to_read(string policy, string? file, int violations)
     {
         Assert.Equal(violations, PolicyViolations(policy, file).Count);
@@ -198,7 +203,7 @@ public class KeyCustodyRuleTests
         var code = HclComment.Replace(File.ReadAllText(Path.Combine(Root, DeployDirectory, "policies", BackupPolicy)), string.Empty);
 
         Assert.Equal(
-            ["sys/storage/raft/snapshot", "transit/sign/dep-records"],
+            ["auth/token/revoke-self", "sys/storage/raft/snapshot", "transit/sign/dep-records"],
             PolicyPath.Matches(code).Select(m => m.Groups["path"].Value).Order(StringComparer.Ordinal));
         foreach (var other in PolicyFiles.Select(f => (string)f).Where(f => Path.GetFileName(f) != BackupPolicy))
         {
@@ -370,12 +375,13 @@ public class KeyCustodyRuleTests
                 continue;
             }
 
-            // Story 12.1: backup-shipper's snapshot, read only, in its own policy alone.
-            if (path == SnapshotPath && file == BackupPolicy)
+            // Story 12.1: backup-shipper's snapshot, read only, and revoking its own token, in its own policy alone.
+            if (path is SnapshotPath or RevokeSelfPath && file == BackupPolicy)
             {
-                if (Capabilities.Match(body).Groups["caps"].Value.Trim() != "\"read\"")
+                var allowed = path == SnapshotPath ? "read" : "update";
+                if (Capabilities.Match(body).Groups["caps"].Value.Trim() != $"\"{allowed}\"")
                 {
-                    violations.Add($"{path}: may only read");
+                    violations.Add($"{path}: may only {allowed}");
                 }
 
                 continue;

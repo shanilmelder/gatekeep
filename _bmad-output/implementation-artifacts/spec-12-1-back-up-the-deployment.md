@@ -2,16 +2,44 @@
 title: 'Story 12.1: Back up the Deployment'
 type: 'feature'
 created: '2026-12-06'
-status: 'in-review'
+status: 'done'
 baseline_revision: '720e1f73984cb66709ad28097efec46a630fca6c'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-12-context.md'
   - '{project-root}/docs/key-custody.md'
   - '{project-root}/docs/threat-model.md'
 warnings: [oversized]
-deferred: []
+deferred:
+  - summary: >-
+      No single test takes a real pgBackRest set all the way into a bucket; the stack check stops at the outbox and BackupShipTests ships a synthetic set.
+    evidence: |-
+      The stack-check bucket is objects.invalid, and the isolation tests can't build the postgres image. Story 12.2's restore test, which restores a real shipped set, settles it.
+    location: >-
+      deploy/ci/stack-check.sh, tests/Isolation/Backup/BackupShipTests.cs
+    severity: medium
+  - summary: >-
+      Nothing alerts or caps growth when backups stop shipping or WAL stops archiving: the outbox gains one full copy a night and pg_wal grows while archive-push fails.
+    evidence: |-
+      backup.sh and archive-push.sh only log. Alerting and health signals belong to Epic 11 (Stories 11.3 and 11.4); a cap needs a product decision on what to drop.
+    location: >-
+      deploy/backup/backup.sh, deploy/backup/archive-push.sh
+    severity: medium
+  - summary: >-
+      Neither the manifest nor set.json identifies which repository key encrypted a set, so once a second key exists a restore can't tell which escrowed key opens it.
+    evidence: |-
+      Only one key exists and there is no repository-key rotation procedure yet. Add a non-secret key ID when rotation is designed (with Story 13.4 rekey).
+    location: >-
+      src/Gatekeep.Cli/BackupShipCommand.cs
+    severity: medium
+  - summary: >-
+      A shipped set isn't checked for restorability (no pgbackrest verify on the outbox copy).
+    evidence: |-
+      Story 12.2 restores from the shipped set; a verify step before publishing could be added then.
+    location: >-
+      deploy/backup/backup.sh
+    severity: medium (unverified)
 ---
 
 <intent-contract>
@@ -111,10 +139,60 @@ deferred: []
 - **Snapshot policy is `read` alone.** OpenBao 2.7.2 grants `GET sys/storage/raft/snapshot` without `sudo`; `PolicyMatrixTests.Only_the_backup_role_takes_a_Raft_snapshot_and_reaches_nothing_else_under_sys` proves the `backup` role gets it and no other role does.
 - **Streaming put takes a digest, not only an MD5.** SigV4 signs the payload's SHA-256, so `IOffServerStore.PutAsync(key, stream, OffServerDigest, contentType, ct)` carries length, MD5 and SHA-256, all taken in one read beforehand (`OffServerDigest.OfAsync`); `SigV4.SignHashed` signs a precomputed hash.
 - **Backup tests are in process.** `BackupShipTests` calls `BackupShipCommand.ShipAsync` with the isolation tests' egress permit, as `AuditShipTests` does, because the MinIO fixture is on a private address that the real Cli's `EgressHttp` refuses. Only the settings refusal runs through `CliProcess`.
-- **`backup-shipper` reads `master_key_id` as a bind-mounted secret,** so after a Master Key rotation it keeps the old file until recreated, and `finish` shreds that file, so it refuses to ship until then rather than name the wrong generation. `docs/runbooks/backup.md` says to recreate it after a rotation.
+- **`backup-shipper` reads `master_key_id` as a bind-mounted secret,** so after a Master Key rotation it keeps the old file until recreated, and `finish` shreds that file, so it refuses to ship until then rather than name the wrong generation. The rotation runbook stops it before `prepare` and recreates it after `finish`, so no manifest is written while the ID file and OpenBao's generation can disagree.
 - **A Deployment set up before this story has no `backup` AppRole**, and `setup.sh` runs only on a new OpenBao, so Compose refuses `backup-shipper` there. Adding it is left to `gatekeep upgrade` (Story 12.6).
+- **Files first, then the snapshot (review).** The shipper uploads the set's files, then takes and uploads the OpenBao snapshot, then writes the manifest, so a bucket outage fails before any snapshot is taken and the snapshot is as close to the manifest as it can be. The manifest also carries `snapshotTakenAt` (UTC, to the second), the time the snapshot finished.
+- **A shipped set is renamed to `<label>.shipped`, then removed (review).** One rename takes the set out of the pending list, so a removal that stops part way can't leave a smaller set to ship again. Each pass tries to remove leftover `.shipped` directories and only says it if it can't. A label directory that is itself a link is refused like a link inside a set.
+- **`backup` may also revoke its own token (review).** `backup.hcl` adds `auth/token/revoke-self` (update): the snapshot's login token is revoked after each snapshot, success or failure. Its tokens have no default policy, which usually grants that. No `sys/*` path is added.
+- **A missed nightly backup is caught up the same day (review).** The date of the last scheduled backup that finished is kept on the `backup-repo` volume; `backup` runs one whenever the UTC time is at or after `GATEKEEP_BACKUP_TIME` and that date isn't today. A new install's first scheduled backup is at the next backup time.
 
 ## Review Triage Log
+
+### 2026-12-06 — Review pass
+- verdicts: 42 findings — high 0, medium 27, low 12, false 2, maybe-false 1
+- findings:
+  - `[medium]` `[defer]` intent-alignment: no test runs a real set end to end into a bucket — the stack bucket is unreachable and the isolation set is synthetic; deferred to Story 12.2's restore test.
+  - `[medium]` `[patch]` intent-alignment: the canary search can't tell encrypted from merely gzipped — stack check now requires every outbox file but set.json to start with `Salted__`.
+  - `[low]` `[reject]` intent-alignment: an overwrite isn't refused, it adds a version — the original stays locked and readable, which is what protects the backup; the same reading Story 1.30's records use. Refusing the PUT would need conditional-write policy support the bucket providers don't share.
+  - `[low]` `[patch]` intent-alignment: the delete test asserts only "not 200/204" and skips a plain delete — now 403 for both delete-by-version and plain delete, original still readable.
+  - `[low]` `[patch]` intent-alignment: the nightly loop is untested — grouped with the missed-night row (catch-up scheduling, verified by setting the last date to yesterday).
+  - `[medium]` `[patch]` verification-gap: no pass with a malformed and a valid set — test added.
+  - `[medium]` `[patch]` verification-gap: link refusal untested — four-case theory added.
+  - `[medium]` `[patch]` verification-gap: manifest-signing failure after upload untested — test with Hosted custody added.
+  - `[low]` `[patch]` verification-gap: said-once loop untested for backup-ship — once:false test added.
+  - `[low]` `[reject]` verification-gap: snapshot LoginFailed untested — wording only; the mapping mirrors OpenBaoKeyCustody's tested one.
+  - `[medium]` `[patch]` verification-gap (other): canary search proves little — grouped with the `Salted__` check.
+  - `[medium]` `[patch]` blind-hunter: snapshot time not in the manifest — `snapshotTakenAt` added.
+  - `[medium]` `[patch]` blind-hunter: each retry snapshots before failing and never revokes its token — files upload first, token revoked (backup.hcl gains revoke-self).
+  - `[medium]` `[patch]` blind-hunter: outbox removal not atomic — rename to `<label>.shipped`, then delete; leftovers cleaned, never re-shipped.
+  - `[medium]` `[patch]` blind-hunter: snapshot body read unbounded — linked CancelAfter token maps to Unavailable.
+  - `[medium]` `[defer]` blind-hunter: no alert, outbox unbounded — Epic 11 health and alerts.
+  - `[medium]` `[patch]` blind-hunter: stale lock blocks backups — PID in the lock, stale when kill -0 fails; verified with kill -9.
+  - `[medium]` `[patch]` blind-hunter: a missed minute skips the day — persisted last date, runs at or after the time.
+  - `[low]` `[patch]` blind-hunter: RPO overstated — runbook now says ~24 h plus shipping delay, more per missed night.
+  - `[medium]` `[defer]` blind-hunter: no repository-key ID in the manifest — no rotation exists yet.
+  - `[medium]` `[patch]` blind-hunter: copy of a live repo can fail / no verify — copy retried 3 times; verify deferred to 12.2.
+  - `[medium]` `[patch]` blind-hunter: canary search — grouped with the `Salted__` check.
+  - `[medium]` `[patch]` blind-hunter: wrong generation during rotation — runbook and rehearsal stop the shipper before prepare, recreate after finish.
+  - `[low]` `[reject]` blind-hunter: backup role can sign any record kind — same key and signer trust as cli and worker; recorded in the threat model; a dedicated key is new design for little gain.
+  - `[medium]` `[patch]` blind-hunter: failure paths untested — grouped with the verification-gap tests, plus a store failure mid-set then re-ship.
+  - `[low]` `[patch]` blind-hunter: runbook restores an ID file escrow doesn't hold — runbook rebuilds it from the escrow label.
+  - `[medium]` `[patch]` edge-case: cp fails on a vanished WAL temp file — grouped with the copy retry.
+  - `[medium]` `[patch]` edge-case: a WARN line breaks the info JSON — `--log-level-console=off` on parsed calls.
+  - `[medium]` `[patch]` edge-case: stale lock — grouped with the lock row.
+  - `[medium]` `[patch]` edge-case: exact-minute schedule — grouped with the missed-night row.
+  - `[medium]` `[defer]` edge-case: outbox fills the disk — grouped with the alert deferral.
+  - `[medium]` `[defer]` edge-case: pg_wal grows while archive-push fails — grouped with the alert deferral.
+  - `[false]` `[reject]` edge-case: stale socket lock on the volume blocks start — PostgreSQL treats a lock file naming its own or its parent's PID, or a dead PID, as stale; postmaster.pid on the data volume already lives with this.
+  - `[false]` `[reject]` edge-case: hard links unsupported on bind mounts — generate-master-key.sh uses the same `ln` and runs in every stack-check install.
+  - `[low]` `[reject]` edge-case: HttpRequestException while cancelled escapes — only at shutdown, when the process is exiting anyway.
+  - `[medium]` `[patch]` edge-case: body read unbounded — grouped with the timeout row.
+  - `[medium]` `[patch]` edge-case: partial delete re-ships — grouped with the `.shipped` row.
+  - `[medium]` `[patch]` edge-case: generation changes mid-pass — grouped with the rotation row.
+  - `[low]` `[patch]` edge-case: a label directory that is a symlink ships its target — refused as a link.
+  - `[low]` `[reject]` edge-case: a FIFO in a set blocks the shipper — needs write access to the outbox group; adding type guards isn't worth it.
+  - `[maybe-false]` `[reject]` edge-case (claim): shipping tests don't run through CliProcess — recorded in the change log: the Cli's egress guard refuses MinIO's private address; the process path is covered by the no-settings test and the canary flow. Would only be low.
+  - `[low]` `[patch]` edge-case (claim): stack check doesn't assert exactly one full backup — now asserts exactly one, full.
 
 ## Design Notes
 
@@ -127,3 +205,30 @@ Why a socket volume: pgBackRest's local mode connects only through the unix sock
 **Commands:**
 - `dotnet build Gatekeep.slnx` -- expected: builds with no warnings. CI runs the tests: don't run them locally.
 - CI `build`, `stack` and `checks` jobs -- expected: green, including the stack-check backup step.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** a Deployment is now backed up every night, off the server. PostgreSQL runs a custom image (`gatekeep/postgres`, pinned postgres 18.6 plus pgBackRest 2.60.0) with WAL archiving into a local staging repository encrypted with a separate repository key (aes-256-cbc). The `backup` service takes a full backup daily at `GATEKEEP_BACKUP_TIME`, catching up a missed night, or on `backup.sh now`. It publishes a complete copy to the outbox. `backup-shipper` (`gatekeep backup-ship`) uploads the set's files, then an OpenBao Raft snapshot (taken with a new `backup` AppRole), as COMPLIANCE-locked objects under `backups/<label>/`. It then writes one signed `backup_manifest` record with the version, `takenAt`, `snapshotTakenAt`, the Master Key generation and every object's SHA-256, and retires the set through `<label>.shipped`.
+
+**Files:**
+- `deploy/docker/postgres.Dockerfile`, `deploy/backup/*.sh`: the image, the scheduler and lock, the WAL wrapper, the tmpfs config render and the repo-key generator.
+- `deploy/compose.yaml`, `compose.dev.yaml`, `compose.release.yaml`, `deploy/release/*.sh`, `deploy/docker/cli.Dockerfile`: the services, secrets, volumes, socket volume and release image.
+- `deploy/openbao/policies/backup.hcl`, `setup.sh`: the `backup` AppRole (snapshot read, dep-records sign, revoke-self).
+- `src/Gatekeep.Kernel/Records/IOffServerStore.cs`, `src/Adapters/ObjectLock/S3ObjectLockStore.cs`, `src/Adapters/Egress/SigV4.cs`: the streaming put.
+- `src/Adapters/OpenBao/OpenBaoSnapshot.cs`: the snapshot over the socket.
+- `src/Gatekeep.Cli/BackupShipCommand.cs`, `Program.cs`: `backup-ship [--once]`.
+- `tests/Isolation/Backup/BackupShipTests.cs`, `OffServer/*`, `Stack/*`, `Custody/*`, `Canary/CanaryFlows.cs`, `tests/Architecture/*`: shipping, failure paths, refusals, compose and policy pins.
+- `deploy/ci/stack-check.sh`, `find-key.mjs`: a real backup on the installed stack, the encryption and one-full checks, key and canary search, and the rotation rehearsal stopping the shipper.
+- `docs/runbooks/backup.md`, `docs/install.md`, `docs/key-custody.md`, `docs/threat-model.md`, `docs/runbooks/master-key-rotation.md`.
+
+**Review:** 42 findings. 31 patched rows in 20 entries (medium 15, low 5). 4 deferred entries (end-to-end real set to bucket, alerting and growth caps, repo-key ID, restorability verify). 7 rejected, each with its reason in the triage log: overwrite adds a version, LoginFailed wording, record-kind signing, stale socket lock (false), hard links (false), shutdown-only exception, FIFO, CliProcess claim.
+
+**Follow-up review recommended: true.** Patched entries by verdict: high 0, medium 15, low 5. The unverified risk is the revoke-self grant: revocation errors are ignored, so no test proves the token is actually revoked. The second is the scheduler's persisted last-run date, which was only checked by hand.
+
+**Verification:** `dotnet build Gatekeep.slnx` passed with 0 warnings in the dev container. The implementer ran the covering tests: KeyCustodyRuleTests 84, InstallDocTests 37, BackupShipTests plus PolicyMatrixTests 397, all passing. Two real backups ran on a throwaway stack, and the stack-check encryption check passed on all 2,556 files. The full suite and the stack check run in CI on PR #96.
+
+**Residual risks:**
+- A Deployment installed before this story has no `backup` AppRole, so `backup-shipper` can't start until `gatekeep upgrade` (Story 12.6) adds it.
+- Backups only reach the bucket nightly, so the recovery point is about 24 h plus shipping delay.
