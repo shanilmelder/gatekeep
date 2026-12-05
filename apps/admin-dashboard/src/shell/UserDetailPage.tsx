@@ -27,6 +27,7 @@ import { EraseUserModal } from './EraseUserModal';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UserDetailPage.module.css';
+import { UserHistory } from './UserHistory';
 import { UserRoles } from './UserRoles';
 import { ago, exportFileName, focusAfterRevoke, methodLabel, statusLabel, statusTone, userActions, usersPath } from './users';
 
@@ -111,7 +112,7 @@ export interface UserDetailPageProps {
  * email as the title with its status badge, whether it is verified, and a stat strip of the last login and the sign-up
  * date. Then the URL-addressable tabs: Details, the Profile card, every missing value "—"; and Sessions & devices, the
  * User's live Sessions as a table, "No active sessions" when there are none, and a note when only the 50 most recent are
- * shown. No Impersonate or Sign out everywhere, and no MFA or History tab. A 404 is "This no longer
+ * shown. No Impersonate or Sign out everywhere, and no MFA tab. A 404 is "This no longer
  * exists." with a link back to Users, a 403 the forbidden page, and any other failure a banner with Retry. Viewers see
  * the same page under the view-only banner, with no action at all.
  *
@@ -140,6 +141,9 @@ export interface UserDetailPageProps {
  * (Owners), whatever the status: a confirmation typing the email exactly, saying the Log keeps its record of the events
  * but their personal detail goes, then the POST. A 202 goes back to the Users list with "User erased"; a 404 is "This no
  * longer exists."; other refusals as Delete user's.
+ *
+ * Story 7.6 adds a fourth tab, History (`?tab=history`), shown only with tenant.logs.read (every Tenant Role): the User's
+ * events from the Tenant's Log, newest first, each opening the Logs page's event drawer (UserHistory).
  */
 export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProps) {
   const messages = useMessages();
@@ -147,6 +151,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   const { has, tenantCapabilities } = useCapabilities();
   const viewOnly = ![...tenantCapabilities].some((capability) => capability.startsWith('tenant.') && capability.endsWith('.manage'));
   const canManage = has('tenant.users.manage');
+  const canReadLogs = has('tenant.logs.read');
   const canExport = has('tenant.user_data.export');
   const canErase = has('tenant.user_data.erase');
   const [exporting, setExporting] = useState(false);
@@ -616,6 +621,15 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
                 />
               ),
             },
+            ...(canReadLogs
+              ? [
+                  {
+                    id: 'history',
+                    label: messages.userTabHistory,
+                    panel: <UserHistory request={request} tenantId={tenantId} userId={ready.id} />,
+                  },
+                ]
+              : []),
           ]}
         />
       </div>

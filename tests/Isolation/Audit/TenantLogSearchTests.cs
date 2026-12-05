@@ -11,7 +11,7 @@ namespace Gatekeep.Tests.Isolation.Audit;
 
 /// <summary>
 /// Story 7.4, FR-40, AD-9, UX-DR12: <c>GET /api/v1/tenants/{tenantId}/logs</c> on the real
-/// <c>Host.Admin</c> and PostgreSQL. Every filter (event type, User by UUID or email, Application,
+/// <c>Host.Admin</c> and PostgreSQL. Every filter (event type, User by UUID, <c>usr_</c> ID or email, Application,
 /// outcome, time range) narrows the path Tenant's own Log only, newest first, 50 a page, with a
 /// cursor; anything malformed is 400 <c>invalid_request</c>; no detail column ever reaches a
 /// response. A refused request from an Admin holding no role in an existing path Tenant also goes
@@ -54,11 +54,19 @@ public sealed class TenantLogSearchTests(PostgresFixture postgres)
             events[$"{prefix}6"] = await InsertEventAsync(host, tenant, 6, "sessions.session.started", "user", user2, "user", user2, Email, "198.51.100.7", "Agent/1.0");
         }
 
+        // A usr_ ID with no event in A (Story 7.6): an empty list. The isolation proof is user1's usr_ ID
+        // below, whose events are in both Tenants, returning only a1.
+        var userOfB = Guid.CreateVersion7();
+        await InsertEventAsync(host, b, 7, "sessions.session.started", "user", userOfB, "user", userOfB);
+
         string[] Ids(params string[] names) => [.. names.Select(n => PublicId.Format(PublicIdType.AuditEvent, events[n]))];
 
         Assert.Equal(Ids("a6", "a5", "a4", "a3", "a2", "a1"), await IdsAsync(host, cookie, a, ""));
         Assert.Equal(Ids("a2"), await IdsAsync(host, cookie, a, $"?type={Rejected}"));
         Assert.Equal(Ids("a1"), await IdsAsync(host, cookie, a, $"?user={user1}"));
+        Assert.Equal(Ids("a1"), await IdsAsync(host, cookie, a, $"?user={PublicId.Format(PublicIdType.User, user1)}"));
+        Assert.Equal(Ids("a6", "a5"), await IdsAsync(host, cookie, a, $"?user={PublicId.Format(PublicIdType.User, user2)}"));
+        Assert.Empty(await IdsAsync(host, cookie, a, $"?user={PublicId.Format(PublicIdType.User, userOfB)}"));
         Assert.Equal(Ids("a6", "a5"), await IdsAsync(host, cookie, a, $"?user={Uri.EscapeDataString(Email)}"));
         Assert.Empty(await IdsAsync(host, cookie, a, $"?user={Uri.EscapeDataString("nobody@example.test")}"));
         Assert.Equal(Ids("a4"), await IdsAsync(host, cookie, a, $"?application={client}"));
@@ -206,6 +214,10 @@ public sealed class TenantLogSearchTests(PostgresFixture postgres)
         "?user=00000000-0000-0000-0000-000000000000",
         "?user=a@b@c",
         "?user=%7B7c9e6679-7425-40de-944b-e07fc1f90ae7%7D",
+        "?user=usr_bad",
+        "?user=usr_" + new string('a', 26),
+        $"?user={PublicId.Format(PublicIdType.Role, Guid.Parse("01900000-0000-7000-8000-0000000007a8"))}",
+        $"?user={PublicId.Format(PublicIdType.User, Guid.Parse("01900000-0000-7000-8000-0000000007a8")).ToUpperInvariant()}",
         "?application=a@b.test",
         "?application=7c9e6679742540de944be07fc1f90ae7",
         "?outcome=Failure",
