@@ -170,6 +170,15 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.LoggedOut, 1, null, new LoggedOutData(tenant, redirectTo), null);
 
     /// <summary>
+    /// The Passkey offer (Story 6.1): "Create a passkey" after a sign-up's verified email, at <paramref name="stepVersion"/>
+    /// with the transaction's CSRF token. <paramref name="options"/> are the creation options when this answers a request
+    /// for them, else null, and <paramref name="error"/> <see cref="PasskeyErrors.Failed"/> after a refused registration.
+    /// </summary>
+    public static StepResponse Passkey(
+        string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null, PasskeyCreationOptionsData? options = null) =>
+        new(StepNames.Passkey, stepVersion, expiresInSeconds, new PasskeyData(tenant, error, options), csrfToken);
+
+    /// <summary>
     /// A redirect (Story 4.2): the client follows <paramref name="location"/>, a same-origin path, with a top-level
     /// GET. It leaves the step and needs no CSRF token.
     /// </summary>
@@ -229,6 +238,9 @@ public static class StepNames
 
     /// <summary>A completed logout, back to the Application or "You're logged out." (Story 4.13).</summary>
     public const string LoggedOut = "logged_out";
+
+    /// <summary>The Passkey offer, "Create a passkey", after a sign-up's verified email (Story 6.1).</summary>
+    public const string Passkey = "passkey";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -302,6 +314,13 @@ public static class VerifyEmailErrors
     public const string NotVerifiedYet = "not_verified_yet";
 }
 
+/// <summary>The code the Passkey offer's error is sent as (Story 6.1).</summary>
+public static class PasskeyErrors
+{
+    /// <summary>"That passkey didn't work. Try again or use another method.", alike for every refusal.</summary>
+    public const string Failed = "passkey_failed";
+}
+
 /// <summary>Where Email verified's page goes on (Story 4.7).</summary>
 public static class EmailVerifiedContinuations
 {
@@ -366,6 +385,42 @@ public sealed record LoggedOutData(string Tenant, string? RedirectTo);
 
 /// <summary>Blocked account's props (Story 5.4): the Tenant's display name only.</summary>
 public sealed record BlockedData(string Tenant);
+
+/// <summary>
+/// The Passkey offer's props (Story 6.1): the Tenant's display name, an error's code, or null, and the creation options when
+/// the step answers a request for them, else null.
+/// </summary>
+public sealed record PasskeyData(string Tenant, string? Error, PasskeyCreationOptionsData? Options = null);
+
+/// <summary>
+/// The creation options for <c>navigator.credentials.create</c> (Story 6.1), in WebAuthn's JSON form: every binary value
+/// base64url with no padding. The RP is the resolved Tenant's; attestation is always <c>none</c>; user verification is
+/// required; the User's existing credentials are excluded.
+/// </summary>
+public sealed record PasskeyCreationOptionsData(
+    PasskeyRelyingPartyData Rp,
+    PasskeyUserData User,
+    string Challenge,
+    IReadOnlyList<PasskeyPublicKeyParameterData> PubKeyCredParams,
+    long Timeout,
+    string Attestation,
+    PasskeyAuthenticatorSelectionData AuthenticatorSelection,
+    IReadOnlyList<PasskeyCredentialData> ExcludeCredentials);
+
+/// <summary>The Relying Party: the Tenant's RP ID and name.</summary>
+public sealed record PasskeyRelyingPartyData(string Id, string Name);
+
+/// <summary>The account: the User's opaque 16-byte handle, base64url, never an internal ID, and what the authenticator shows.</summary>
+public sealed record PasskeyUserData(string Id, string Name, string DisplayName);
+
+/// <summary>An allowed algorithm: ES256 (-7) or RS256 (-257).</summary>
+public sealed record PasskeyPublicKeyParameterData(string Type, int Alg);
+
+/// <summary>A resident key and user verification are required.</summary>
+public sealed record PasskeyAuthenticatorSelectionData(string ResidentKey, string UserVerification);
+
+/// <summary>An existing credential the authenticator mustn't hold: its base64url ID and the transports it reported.</summary>
+public sealed record PasskeyCredentialData(string Type, string Id, IReadOnlyList<string> Transports);
 
 /// <summary>A redirect's props (Story 4.2): the Tenant's display name and the same-origin path the client goes to.</summary>
 public sealed record RedirectData(string Tenant, string Location);

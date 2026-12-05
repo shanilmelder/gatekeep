@@ -31,10 +31,17 @@ internal sealed record SignUpFlow(CodeFlowSetup Flow)
     /// <summary>
     /// The two Tenants with their database Connections, sign-up on unless <paramref name="signupEnabled"/> is false. With
     /// <paramref name="verificationOff"/>, Tenant A stores email verification off; it counts only while A is Dev, which
-    /// test Tenants are unless a test relabels one.
+    /// test Tenants are unless a test relabels one. Story 6.1: both Tenants store Hosted Login's Passkey offer off, so a verified
+    /// sign-up goes straight to the redirect as before it, unless <paramref name="passkeyPromptOff"/> is false, as a new Tenant's is.
     /// </summary>
     public static async Task<SignUpFlow> CreateAsync(
-        PostgresFixture postgres, OpenBaoFixture bao, string hostA, string hostB, bool signupEnabled = true, bool verificationOff = false)
+        PostgresFixture postgres,
+        OpenBaoFixture bao,
+        string hostA,
+        string hostB,
+        bool signupEnabled = true,
+        bool verificationOff = false,
+        bool passkeyPromptOff = true)
     {
         var flow = await CodeFlowSetup.CreateAsync(postgres, bao, hostA, hostB);
         foreach (var tenant in new[] { flow.A.TenantId, flow.B.TenantId })
@@ -43,6 +50,12 @@ internal sealed record SignUpFlow(CodeFlowSetup Flow)
             await ProtocolDatabase.ProvisionSecretClassesAsync(bao, tenant);
             // Story 4.12: enabled for the web client, which was created before it.
             await flow.Database.ExecuteAsync(TestTenants.DatabaseConnectionSql(tenant, signupEnabled));
+            if (passkeyPromptOff)
+            {
+                await flow.Database.ExecuteAsync(
+                    $"INSERT INTO tenant_settings (tenant_id, passkey_prompt_off) VALUES ('{tenant}', true) "
+                    + "ON CONFLICT (tenant_id) DO UPDATE SET passkey_prompt_off = true");
+            }
         }
 
         if (verificationOff)

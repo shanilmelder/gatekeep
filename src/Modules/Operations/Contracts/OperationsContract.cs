@@ -131,7 +131,7 @@ public static class OperationsContract
     /// <summary>
     /// Removes the rows of a Tenant's deleted Users from each owning module (Story 5.5, AD-30): Sessions' tokens, Token
     /// Families and Sessions, Authentication's sign-in transactions, Directory's Role assignments (Story 5.7), then Identity's links, password credentials, password
-    /// history and the Users, all in its one Tenant stage's transaction, for the deleted Users that stage reads once. A User's
+    /// history, WebAuthn credentials (Story 6.1) and the Users, all in its one Tenant stage's transaction, for the deleted Users that stage reads once. A User's
     /// deletion starts it scoped to the Tenant, with one step for <see cref="UserPurgeStages"/>. It purges every deleted User of
     /// the Tenant, so one active Operation serves every deletion; one deleted after its read is left for the next.
     /// </summary>

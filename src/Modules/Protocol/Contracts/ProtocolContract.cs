@@ -126,6 +126,21 @@ public static class ProtocolContract
     /// </summary>
     public const string SetupCompletePath = "/login/api/setup/complete";
 
+    /// <summary>
+    /// "Create passkey" at the Passkey offer (Story 6.1): <c>{stepVersion}</c>, answered with the offer carrying fresh creation
+    /// options, whose challenge replaces any earlier one.
+    /// </summary>
+    public const string PasskeyOptionsPath = "/login/api/passkey/options";
+
+    /// <summary>
+    /// The created credential at the Passkey offer (Story 6.1): <c>{stepVersion, credential}</c>, the browser's attestation
+    /// response, answered with the redirect, or the offer again with its error.
+    /// </summary>
+    public const string PasskeyPath = "/login/api/passkey";
+
+    /// <summary>"Not now" at the Passkey offer (Story 6.1): <c>{stepVersion}</c>, answered with the redirect.</summary>
+    public const string PasskeySkipPath = "/login/api/passkey/skip";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -162,7 +177,8 @@ public static class ProtocolContract
     /// Hosted Login's <c>/login</c> surface its steps through. Sign-up (Story 4.7) enqueues its verification email through the
     /// host's <c>IJobEnqueuer</c>, which the host must register, and hashes within <see cref="PasswordHashLimits"/>, the
     /// defaults unless the host registered its own first. Password reset (Story 4.11) counts under
-    /// <see cref="PasswordResetLimits"/> and hashes through the same gate.
+    /// <see cref="PasswordResetLimits"/> and hashes through the same gate. The Passkey offer (Story 6.1) verifies its
+    /// ceremonies through the host's <c>IWebAuthnVerifier</c>, which the host must register.
     /// <para>
     /// Every code flow needs S256 PKCE (FR-13). <paramref name="conformanceTenant"/>, the Tenant Subdomain
     /// <c>GATEKEEP_CONFORMANCE_TENANT</c> names (Story 4.14, AD-25), relaxes one rule for that one Tenant: while its label,

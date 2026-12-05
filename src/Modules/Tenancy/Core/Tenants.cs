@@ -116,10 +116,29 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
     // Verification off counts only while the Tenant is Dev, whatever is stored.
     private const string ReadSignupSettings =
         """
-        SELECT s.terms_url, coalesce(s.email_verification_off, false) AND t.label = 'dev', s.default_audience
+        SELECT s.terms_url, coalesce(s.email_verification_off, false) AND t.label = 'dev', s.default_audience,
+               coalesce(s.passkey_prompt_off, false)
         FROM tenant t
         LEFT JOIN tenant_settings s ON s.tenant_id = t.id
         WHERE t.id = @id
+        """;
+
+    // Story 6.1: the Passkey offer switch, with its Tenant's status. A Tenant with no settings row yet offers it.
+    private const string ReadPasskeyPrompt =
+        """
+        SELECT t.status, coalesce(s.passkey_prompt_off, false)
+        FROM tenant t
+        LEFT JOIN tenant_settings s ON s.tenant_id = t.id
+        WHERE t.id = @id
+        """;
+
+    // Only the Passkey offer switch: a Tenant with no settings row yet gets one, the other settings at their defaults.
+    private const string SavePasskeyPrompt =
+        """
+        INSERT INTO tenant_settings (tenant_id, passkey_prompt_off)
+        VALUES (@tenant_id, @passkey_prompt_off)
+        ON CONFLICT (tenant_id) DO UPDATE
+        SET passkey_prompt_off = EXCLUDED.passkey_prompt_off, updated_at = now()
         """;
 
     // Story 4.14: the conformance Tenant counts only while it is Dev, read on the request that asks. A subdomain host is
@@ -477,7 +496,60 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
         return new TenantSignupSettings(
             reader.IsDBNull(0) ? null : reader.GetString(0),
             reader.GetBoolean(1),
-            reader.IsDBNull(2) ? null : reader.GetString(2));
+            reader.IsDBNull(2) ? null : reader.GetString(2),
+            reader.GetBoolean(3));
+    }
+
+    public async Task<bool?> GetPasskeyPromptOffAsync(CommandContext context, Guid tenantId, CancellationToken cancellationToken) =>
+        (await PasskeyPromptAsync(context, tenantId, cancellationToken))?.PromptOff;
+
+    public async Task<bool> SavePasskeyPromptOffAsync(
+        CommandContext context, Guid tenantId, bool promptOff, Actor actor, CancellationToken cancellationToken)
+    {
+        RequireOwnContext(context, tenantId);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        // The caller holds the lock; this decides only whether anything changes.
+        var stored = await PasskeyPromptAsync(context, tenantId, cancellationToken)
+            ?? throw new InvalidOperationException("No Tenant's settings were found.");
+        if (stored.Status != TenantStatus.Active)
+        {
+            throw new InvalidOperationException("Only an active Tenant's settings change.");
+        }
+
+        if (stored.PromptOff == promptOff)
+        {
+            return false;
+        }
+
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = SavePasskeyPrompt;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "passkey_prompt_off", promptOff);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await _appender.AppendAsync(
+            context, new AuditEvent(TenancyEvents.SettingsUpdated.Code, actor, AuditTargetKind.Tenant, tenantId), null, cancellationToken);
+        return true;
+    }
+
+    private static async Task<(TenantStatus Status, bool PromptOff)?> PasskeyPromptAsync(
+        CommandContext context, Guid tenantId, CancellationToken cancellationToken)
+    {
+        RequireOwnContext(context, tenantId);
+
+        await using var command = context.CreateCommand();
+        command.CommandText = ReadPasskeyPrompt;
+        Add(command, "id", tenantId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return (TenantValues.ParseStatus(reader.GetString(0)), reader.GetBoolean(1));
     }
 
     public async Task<bool> IsDevTenantWithSubdomainAsync(

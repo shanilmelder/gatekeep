@@ -39,6 +39,7 @@ public sealed class EventClassTests(PostgresFixture postgres)
         [TenantLogClass.KeyOperation] = ProveKeyOperationAsync,
         [TenantLogClass.SignIn] = ProveSignInAsync,
         [TenantLogClass.PasswordReset] = ProvePasswordResetAsync,
+        [TenantLogClass.Factor] = ProveFactorAsync,
     };
 
     [Fact]
@@ -376,6 +377,91 @@ public sealed class EventClassTests(PostgresFixture postgres)
         return (database, tenantId);
     }
 
+    /// <summary>
+    /// Story 6.1: Hosted Login's Passkey offer, as <c>gk_hosted</c>, storing a credential its verifier accepted, writes
+    /// <c>identity.passkey.created</c>. The verifier here accepts any response; <c>PasskeyCreateTests</c> drives the whole offer,
+    /// with a real ceremony through the Fido2 adapter, end to end.
+    /// </summary>
+    private static async Task<(string Database, Guid TenantId)> ProveFactorAsync(PostgresFixture postgres)
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        var tenantId = Guid.CreateVersion7();
+        var userId = Guid.CreateVersion7();
+        var sessionId = Guid.CreateVersion7();
+        var transactionId = Guid.CreateVersion7();
+        var challenge = System.Security.Cryptography.SHA256.HashData(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var challengeExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
+        string[] steps = ["signup", "registered", "authenticated", "passkey_offered"];
+        var stepList = string.Join(", ", steps.Select(step => $"'{step}'"));
+        await PostgresFixture.ExecuteAsync(
+            postgres.SuperuserConnection(database),
+            TestTenants.InsertSql(tenantId)
+            + $"; INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{tenantId}', '{userId}', 'passkey.proof@example.com', now())"
+            + "; INSERT INTO application (tenant_id, id, name, kind, grant_types, created_at) "
+            + $"VALUES ('{tenantId}', '{transactionId}', 'Proof', 'machine', ARRAY['client_credentials'], now())"
+            + "; INSERT INTO user_session (tenant_id, id, user_id, id_hash, amr, auth_time, idle_expires_at, absolute_expires_at, created_at) "
+            + $"VALUES ('{tenantId}', '{sessionId}', '{userId}', sha256('proof'), ARRAY['pwd'], now(), now() + interval '1 hour', now() + interval '8 hours', now())"
+            + "; INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, completed_steps, "
+            + "authenticated_session_id, passkey_challenge_sha256, passkey_challenge_expires_at) "
+            + $"VALUES ('{tenantId}', '{transactionId}', '{transactionId}', sha256('binding'), '{{}}', now(), now() + interval '30 minutes', "
+            + $"ARRAY[{stepList}], '{sessionId}', decode('{Convert.ToHexStringLower(challenge)}', 'hex'), '{challengeExpiresAt:O}')");
+
+        var offer = Gatekeep.Modules.Authentication.Contracts.AuthenticationContract.CreatePasskeyOffer(
+            AuditContract.CreateAppender(),
+            TimeProvider.System,
+            Gatekeep.Modules.Operations.Contracts.OperationsContract.CreateEnqueuer(Gatekeep.Modules.Operations.Contracts.OperationsContract.ProductionRegistry, custody: null),
+            new AcceptingVerifier());
+        var transaction = new Gatekeep.Modules.Authentication.Contracts.SignInTransaction(
+            transactionId,
+            transactionId,
+            new Dictionary<string, string>(),
+            steps,
+            1,
+            null,
+            sessionId,
+            DateTimeOffset.UtcNow.AddMinutes(30),
+            null,
+            userId,
+            null,
+            challenge,
+            challengeExpiresAt);
+        var host = TestTenants.Host(tenantId);
+
+        await using var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Hosted, database));
+        await using (var scope = await TenantScope.BeginAsync(source, tenantId, CancellationToken.None))
+        {
+            var result = await offer.FinishAsync(
+                scope.CreateCommandContext(),
+                transaction,
+                new Gatekeep.Kernel.WebAuthn.WebAuthnRelyingParty(host, "Test Tenant", $"https://{host}"),
+                new Gatekeep.Kernel.WebAuthn.WebAuthnAttestation([1], [1], [1], []),
+                CancellationToken.None);
+            Assert.Equal(Gatekeep.Modules.Authentication.Contracts.PasskeyOfferStatus.Created, result.Status);
+            await scope.CommitAsync(CancellationToken.None);
+        }
+
+        return (database, tenantId);
+    }
+
+    /// <summary>A verifier that accepts any registration, for the Factor proof only: the ceremony itself is the Fido2 adapter's.</summary>
+    private sealed class AcceptingVerifier : Gatekeep.Kernel.WebAuthn.IWebAuthnVerifier
+    {
+        public Gatekeep.Kernel.WebAuthn.WebAuthnCreationOptions BeginRegistration(Gatekeep.Kernel.WebAuthn.WebAuthnRegistrationBegin request) =>
+            throw new NotSupportedException();
+
+        public Task<Gatekeep.Kernel.WebAuthn.WebAuthnRegistrationResult> FinishRegistrationAsync(
+            Gatekeep.Kernel.WebAuthn.WebAuthnRegistrationFinish request, CancellationToken cancellationToken) =>
+            Task.FromResult(Gatekeep.Kernel.WebAuthn.WebAuthnRegistrationResult.Registered(new Gatekeep.Kernel.WebAuthn.WebAuthnRegisteredCredential(
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), [1, 2, 3], 0, Guid.NewGuid(), ["internal"], UserVerified: true, BackupEligible: true, BackedUp: true)));
+
+        public Gatekeep.Kernel.WebAuthn.WebAuthnRequestOptions BeginAssertion(Gatekeep.Kernel.WebAuthn.WebAuthnAssertionBegin request) =>
+            throw new NotSupportedException();
+
+        public Task<Gatekeep.Kernel.WebAuthn.WebAuthnAssertionResult> FinishAssertionAsync(
+            Gatekeep.Kernel.WebAuthn.WebAuthnAssertionFinish request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
     /// <summary>Story 2.7: a Tenant-scope <c>RevokeAccessAsync</c> as <c>gk_hosted</c> writes <c>sessions.access.revoked</c>.</summary>
     private static async Task<(string Database, Guid TenantId)> ProveSessionRevocationAsync(PostgresFixture postgres)
     {
@@ -473,6 +559,8 @@ public sealed class EventClassTests(PostgresFixture postgres)
         builder.Services.AddSingleton<Gatekeep.Kernel.Jobs.IJobEnqueuer>(
             Gatekeep.Modules.Operations.Contracts.OperationsContract.CreateEnqueuer(
                 Gatekeep.Modules.Operations.Contracts.OperationsContract.ProductionRegistry, custody: null));
+        // Story 6.1: Protocol's Passkey offer needs the host's WebAuthn adapter.
+        builder.Services.AddSingleton(Gatekeep.Adapters.Fido2.Fido2WebAuthn.Create());
         Gatekeep.Modules.Protocol.Contracts.ProtocolContract.AddGatekeepProtocol(builder.Services, _ => hosted, Gatekeep.Tests.Isolation.Protocol.TestStepPages.Create);
 
         await using var app = builder.Build();

@@ -160,6 +160,10 @@ export type ConnectionApplicationResponse = components['schemas']['ConnectionApp
 export type TenantSettingsResponse = components['schemas']['TenantSettingsResponse'];
 /** A Tenant settings save (Story 4.6): every member; a null clears a URL or the audience. */
 export type SetTenantSettingsRequest = components['schemas']['SetTenantSettingsRequest'];
+/** Whether Hosted Login's Passkey offer after email verification is off (Story 6.1). */
+export type TenantPasskeySettingsResponse = components['schemas']['TenantPasskeySettingsResponse'];
+/** The Passkey offer switch's save (Story 6.1). */
+export type SetTenantPasskeySettingsRequest = components['schemas']['SetTenantPasskeySettingsRequest'];
 
 /** A path the committed OpenAPI document has, so a removed endpoint fails to compile. */
 export type ApiPath = keyof paths;
@@ -907,6 +911,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
      */
     setTenantSettings: (tenantId: string, body: SetTenantSettingsRequest) =>
       request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/settings` as '/api/v1/tenants/{tenantId}/settings', 'put', body),
+    /** Whether Hosted Login offers a Passkey after email verification (Story 6.1): any Tenant Role. */
+    getTenantPasskeySettings: (tenantId: string) =>
+      request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/settings/passkeys` as '/api/v1/tenants/{tenantId}/settings/passkeys', 'get'),
+    /** Turns the Passkey offer off or on (Story 6.1): Editors and Owners. A missing or non-boolean value is 400 tenant_settings_invalid. */
+    setTenantPasskeySettings: (tenantId: string, body: SetTenantPasskeySettingsRequest) =>
+      request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/settings/passkeys` as '/api/v1/tenants/{tenantId}/settings/passkeys', 'put', body),
     /** Begins a fresh assertion for a Tenant action, bound to the Tenant `tenantId` names. The Deployment complete finishes it. */
     beginTenantFreshAssertion: (tenantId: string, binding: FreshAssertionBeginRequest) =>
       request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/assertions` as '/api/v1/tenants/{tenantId}/assertions', 'post', binding),

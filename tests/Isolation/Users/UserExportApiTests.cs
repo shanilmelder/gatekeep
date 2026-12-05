@@ -27,6 +27,10 @@ public sealed class UserExportApiTests(PostgresFixture postgres)
     private const string TermsUrl = "https://terms.example.com/v3";
     private const string Ip = "203.0.113.77";
     private const string UserAgent = "ExportAgent/1.0";
+    // Story 6.1: the seeded Passkey's stored bytes, none of which the export may hold.
+    private const string PasskeyCredentialId = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00";
+    private const string PasskeyPublicKey = "a5010203262001215820deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    private const string PasskeyAaguid = "7a1e5c0d-0b4f-4c8e-9a51-6e2f1d3c4b5a";
     private const string Timestamp = @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$";
 
     private static readonly string[] Members = ["credentials", "exportedAt", "format", "log", "permissions", "roles", "sessions", "tenant", "user"];
@@ -70,6 +74,12 @@ public sealed class UserExportApiTests(PostgresFixture postgres)
         Assert.Matches(Timestamp, credentials.GetProperty("password").GetProperty("createdAt").GetString()!);
         Assert.Matches(Timestamp, credentials.GetProperty("password").GetProperty("updatedAt").GetString()!);
         Assert.Equal(1L, credentials.GetProperty("passwordHistoryCount").GetInt64());
+        var passkey = Assert.Single(credentials.GetProperty("passkeys").EnumerateArray());
+        Assert.Equal("passkey", passkey.GetProperty("kind").GetString());
+        Assert.Matches(Timestamp, passkey.GetProperty("createdAt").GetString()!);
+        Assert.Equal(JsonValueKind.Null, passkey.GetProperty("lastUsedAt").ValueKind);
+        Assert.True(passkey.GetProperty("backedUp").GetBoolean());
+        Assert.Equal(["backedUp", "createdAt", "kind", "lastUsedAt"], passkey.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
 
         var role = Assert.Single(root.GetProperty("roles").EnumerateArray());
         Assert.Equal(PublicId.Format(PublicIdType.Role, seeded.Role), role.GetProperty("id").GetString());
@@ -153,7 +163,15 @@ public sealed class UserExportApiTests(PostgresFixture postgres)
             seeded.LiveSession.ToString("D"),
             seeded.EndedSession.ToString("D"),
             seeded.Family.ToString("D"),
+            PasskeyAaguid,
+            PasskeyCredentialId,
+            PasskeyPublicKey,
         };
+        foreach (var bytes in new[] { Convert.FromHexString(PasskeyCredentialId), Convert.FromHexString(PasskeyPublicKey) })
+        {
+            hidden.Add(Convert.ToBase64String(bytes));
+            hidden.Add(Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'));
+        }
         foreach (var hash in new[] { seeded.LiveIdHash, seeded.EndedIdHash, seeded.LinkHash })
         {
             hidden.Add(Convert.ToHexString(hash));
@@ -253,6 +271,7 @@ public sealed class UserExportApiTests(PostgresFixture postgres)
 
         Assert.Equal(JsonValueKind.Null, root.GetProperty("credentials").GetProperty("password").ValueKind);
         Assert.Equal(0L, root.GetProperty("credentials").GetProperty("passwordHistoryCount").GetInt64());
+        Assert.Empty(root.GetProperty("credentials").GetProperty("passkeys").EnumerateArray());
         Assert.Empty(root.GetProperty("roles").EnumerateArray());
         Assert.Empty(root.GetProperty("permissions").EnumerateArray());
         Assert.Empty(root.GetProperty("sessions").EnumerateArray());
@@ -454,7 +473,7 @@ public sealed class UserExportApiTests(PostgresFixture postgres)
         byte[] LinkHash);
 
     /// <summary>
-    /// A verified User an Admin created, with terms accepted, an active password and one earlier one, a pending link, a Role
+    /// A verified User an Admin created, with terms accepted, an active password and one earlier one, a backed-up Passkey, a pending link, a Role
     /// holding one Permission, a live Session with a Token Family and a refresh token, an older ended Session, and one Log
     /// event it caused, with detail.
     /// </summary>
@@ -484,6 +503,8 @@ public sealed class UserExportApiTests(PostgresFixture postgres)
             INSERT INTO password_credential (tenant_id, id, user_id, connection_id, password_hash, status)
             SELECT '{t}', '{credential}', '{u}', id, '{PasswordHash}', 'active' FROM connection WHERE tenant_id = '{t}' AND kind = 'database';
             INSERT INTO password_history (tenant_id, id, user_id, password_hash) VALUES ('{t}', gen_random_uuid(), '{u}', '{HistoryHash}');
+            INSERT INTO webauthn_credential (tenant_id, id, user_id, kind, credential_id, public_key, sign_count, aaguid, backup_eligible, backed_up)
+            VALUES ('{t}', gen_random_uuid(), '{u}', 'passkey', '\x{PasskeyCredentialId}', '\x{PasskeyPublicKey}', 0, '{PasskeyAaguid}', true, true);
             INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at)
             VALUES ('{t}', gen_random_uuid(), '{u}', '{credential}', 'password_reset', '\x{Convert.ToHexString(seeded.LinkHash)}', now() + interval '30 minutes');
             INSERT INTO api (tenant_id, id, name, identifier, rbac, created_at) VALUES ('{t}', '{api}', 'Orders', 'https://orders.example.com', true, now());

@@ -7,6 +7,7 @@ using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.RateLimiting;
 using Gatekeep.Kernel.Secrets;
+using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
 using Gatekeep.Modules.Protocol.Contracts;
@@ -167,8 +168,8 @@ internal static class SignInStepResponses
     public const string InvalidRequest = "invalid_request";
 
     /// <summary>
-    /// The transaction's current step, from the steps it records as passed: once authenticated, the redirect that resumes
-    /// the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
+    /// The transaction's current step, from the steps it records as passed: (Story 6.1) the Passkey offer while it is pending;
+    /// once authenticated, the redirect that resumes the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
     /// required; at Signup, Signup with <paramref name="policy"/>; after a reset request, the neutral confirmation with "Back
     /// to login", and at Forgot password, Forgot password (Story 4.11); past Login's email, the Password step while the database
     /// Connection is enabled (Story 4.9), else Generic error <c>temporarily_unavailable</c>, the same for every identifier;
@@ -190,6 +191,13 @@ internal static class SignInStepResponses
         bool credentialStep = false)
     {
         var expiresIn = ExpiresIn(transaction.ExpiresAt, now);
+
+        // Story 6.1: a verified sign-up stands at the Passkey offer until it is resolved, never at the redirect.
+        if (transaction.PasskeyOfferPending)
+        {
+            return StepResponse.Passkey(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
+        }
+
         if (transaction.HasPassed(SignInSteps.Authenticated))
         {
             return StepResponse.Redirect(tenant.Name, transaction.StepVersion, expiresIn, ResumeLocation(transaction.Parameters));
@@ -315,10 +323,22 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         CommandContext context, AuthorizationSignInRequest request, HttpContext http, CancellationToken cancellationToken)
     {
         var refused = new AuthorizationSignInOutcome(AuthorizationSignInKind.Refused);
+        var binding = SignInCookies.Read(http, ProtocolContract.TransactionCookie);
+        var transaction = binding is null ? null : await services.Authentication.FindAsync(context, binding, cancellationToken);
+
+        // Story 6.1: a resume can't skip the Passkey offer. The transaction stays bound, and the browser goes back to Login, which
+        // shows the offer until it is resolved.
+        if (transaction is { PasskeyOfferPending: true, CompletedAt: null }
+            && transaction.ApplicationId == request.ApplicationId
+            && !transaction.IsExpiredAt(services.Time.GetUtcNow()))
+        {
+            return new AuthorizationSignInOutcome(AuthorizationSignInKind.Login);
+        }
+
         SignInCookies.Clear(http, ProtocolContract.TransactionCookie);
 
-        if (SignInCookies.Read(http, ProtocolContract.TransactionCookie) is not { } binding
-            || await services.Authentication.FindAsync(context, binding, cancellationToken) is not { } transaction
+        if (transaction is null
+            || transaction.PasskeyOfferPending
             || transaction.CompletedAt is not null
             || transaction.ApplicationId != request.ApplicationId
             || !SameParameters(transaction.Parameters, request.Parameters)
@@ -420,6 +440,11 @@ internal static partial class LoginEndpoints
 
         // Story 5.3: an Admin-created User's first password, from the account setup link the verify-email page opens.
         endpoints.MapPost(ProtocolContract.SetupCompletePath, (RequestDelegate)SetupCompleteAsync);
+
+        // Story 6.1: the Passkey offer after a sign-up's verified email.
+        endpoints.MapPost(ProtocolContract.PasskeyOptionsPath, (RequestDelegate)PasskeyOptionsAsync);
+        endpoints.MapPost(ProtocolContract.PasskeyPath, (RequestDelegate)PasskeyCreateAsync);
+        endpoints.MapPost(ProtocolContract.PasskeySkipPath, (RequestDelegate)PasskeySkipAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -1346,13 +1371,14 @@ internal static partial class LoginEndpoints
         await scope.CommitAsync(login.Cancellation);
         var now = login.Services.Time.GetUtcNow();
         SignInCookies.SetSession(http, session.Token, session.AbsoluteExpiresAt, now);
+        var expiresIn = SignInStepResponses.ExpiresIn(continued.ExpiresAt, now);
+
+        // Story 6.1: a verified email is offered a Passkey before the redirect, unless the Tenant turned the offer off.
         await login.AnswerAsync(
             StatusCodes.Status200OK,
-            StepResponse.Redirect(
-                login.Tenant.Name,
-                continued.StepVersion,
-                SignInStepResponses.ExpiresIn(continued.ExpiresAt, now),
-                SignInStepResponses.ResumeLocation(transaction.Parameters)));
+            continued.PasskeyOffered
+                ? StepResponse.Passkey(login.Tenant.Name, continued.StepVersion, expiresIn, SignInCsrf.Derive(binding))
+                : StepResponse.Redirect(login.Tenant.Name, continued.StepVersion, expiresIn, SignInStepResponses.ResumeLocation(transaction.Parameters)));
     }
 
     /// <summary>
@@ -1416,7 +1442,11 @@ internal static partial class LoginEndpoints
         else if (verification.Session is { } session && transaction is not null)
         {
             SignInCookies.SetSession(http, session.Token, session.AbsoluteExpiresAt, login.Services.Time.GetUtcNow());
-            step = StepResponse.EmailVerified(login.Tenant.Name, SignInStepResponses.ResumeLocation(transaction.Parameters));
+
+            // Story 6.1: Continue goes to Login, which shows the Passkey offer, when the authentication recorded one.
+            step = StepResponse.EmailVerified(
+                login.Tenant.Name,
+                verification.PasskeyOffered ? ProtocolContract.LoginPath : SignInStepResponses.ResumeLocation(transaction.Parameters));
         }
         else
         {
@@ -1760,6 +1790,13 @@ internal static partial class LoginEndpoints
             var values = http.Request.Headers[name];
             return values.Count == 1 ? values[0] : null;
         }
+
+        /// <summary>
+        /// The Relying Party a Passkey is registered to (Story 6.1): the resolved Tenant's RP ID and name, and its Hosted Login
+        /// origin, from its stored issuer only, never a request header. Null when the issuer has no origin.
+        /// </summary>
+        public WebAuthnRelyingParty? RelyingParty() =>
+            ExpectedOrigin(Tenant) is { } origin ? new WebAuthnRelyingParty(Tenant.RpId, Tenant.Name, origin) : null;
 
         /// <summary>The Tenant's issuer origin, scheme, host and port, from its stored issuer only, never the request.</summary>
         private static string? ExpectedOrigin(ResolvedTenant tenant) =>

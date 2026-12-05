@@ -75,6 +75,25 @@ public sealed class UserExportCredentialsResponse
 
     /// <summary>How many earlier passwords are kept to refuse their reuse, never the passwords or their hashes.</summary>
     public required long PasswordHistoryCount { get; init; }
+
+    /// <summary>The User's Passkeys (Story 6.1), oldest first: metadata only, never a credential ID or public key.</summary>
+    public required IReadOnlyList<UserExportPasskeyResponse> Passkeys { get; init; }
+}
+
+/// <summary>One of a User's Passkeys (Story 6.1): its kind, times and backup state, never a credential byte.</summary>
+public sealed class UserExportPasskeyResponse
+{
+    /// <summary>In this release always <c>passkey</c>.</summary>
+    public required string Kind { get; init; }
+
+    /// <summary>RFC 3339, UTC.</summary>
+    public required string CreatedAt { get; init; }
+
+    /// <summary>RFC 3339 UTC, or null while it has never been used to sign in.</summary>
+    public required string? LastUsedAt { get; init; }
+
+    /// <summary>Whether its authenticator reported it backed up, as by a synced passkey provider.</summary>
+    public required bool BackedUp { get; init; }
 }
 
 /// <summary>An Application a Token Family was granted to (Story 5.8).</summary>
@@ -296,6 +315,16 @@ internal static class UserExportApi
                     }
                     : null,
                 PasswordHistoryCount = profile.PasswordHistoryCount,
+                Passkeys =
+                [
+                    .. (profile.Passkeys ?? []).Select(k => new UserExportPasskeyResponse
+                    {
+                        Kind = k.Kind,
+                        CreatedAt = ApplicationsApi.Timestamp(k.CreatedAt),
+                        LastUsedAt = k.LastUsedAt is { } used ? ApplicationsApi.Timestamp(used) : null,
+                        BackedUp = k.BackedUp,
+                    }),
+                ],
             });
             Write(writer, "roles", profile.Roles.Select(r => new UserRoleResponse
             {

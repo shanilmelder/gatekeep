@@ -66,6 +66,8 @@ internal static class UserPurge
         "one_time_token",
         "password_credential",
         "password_history",
+        // Story 6.1: a User's Passkeys.
+        "webauthn_credential",
         "user",
     ];
 

@@ -145,6 +145,28 @@ export interface BlockedData {
   tenant: string;
 }
 
+/** The browser's passkey creation options, as the server sends them with its binary values as base64url (Story 6.1). */
+export interface PasskeyCreationOptions {
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  challenge: string;
+  pubKeyCredParams: { type: string; alg: number }[];
+  timeout: number;
+  attestation: string;
+  authenticatorSelection: { residentKey: string; userVerification: string };
+  excludeCredentials: { type: string; id: string; transports: string[] }[];
+}
+
+/**
+ * The Passkey offer's props (Story 6.1): an error's code, or null, and the creation options when the step answers "Create
+ * passkey"'s options request, or null when it only shows the card.
+ */
+export interface PasskeyData {
+  tenant: string;
+  error: string | null;
+  options: PasskeyCreationOptions | null;
+}
+
 /** A redirect's props (Story 4.2): the same-origin path the client opens with a top-level GET. */
 export interface RedirectData {
   tenant: string;
@@ -177,6 +199,7 @@ export type Step = StepMeta &
     | { step: 'logout'; data: LogoutData }
     | { step: 'logged_out'; data: LoggedOutData }
     | { step: 'blocked'; data: BlockedData }
+    | { step: 'passkey'; data: PasskeyData }
   );
 
 type StepName = Step['step'];
@@ -264,6 +287,9 @@ export const FORGOT_PASSWORD_ERRORS: readonly string[] = Object.freeze(['email_i
 /** Reset password's error codes (Story 4.11): the confirmation's, or the new password's, whose rules the step names. */
 export const RESET_PASSWORD_ERRORS: readonly string[] = Object.freeze(['password_mismatch', 'password_rule']);
 
+/** The Passkey offer's error codes (Story 6.1): one, whatever refused the registration. */
+export const PASSKEY_ERRORS: readonly string[] = Object.freeze(['passkey_failed']);
+
 /** Email verification required's error codes (Story 4.7). */
 export const VERIFY_EMAIL_ERRORS: readonly string[] = Object.freeze(['not_verified_yet']);
 
@@ -299,6 +325,61 @@ const readResetPassword = (data: Record<string, unknown>, meta: StepMeta): Reset
   return tenant === undefined || email === undefined || policy === undefined || error === undefined || rules === undefined || meta.csrfToken === null
     ? undefined
     : { tenant, email, policy, error, rules };
+};
+
+const isBase64Url = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value);
+
+/** The creation options the browser takes (Story 6.1), or undefined when any part doesn't fit. */
+const readPasskeyOptions = (value: unknown): PasskeyCreationOptions | undefined => {
+  if (!isRecord(value) || !isRecord(value.rp) || !isRecord(value.user) || !isRecord(value.authenticatorSelection)) return undefined;
+  const { rp, user, authenticatorSelection } = value;
+  const rpId = text(rp.id);
+  const rpName = text(rp.name);
+  const userName = text(user.name);
+  const displayName = text(user.displayName);
+  const attestation = text(value.attestation);
+  const residentKey = text(authenticatorSelection.residentKey);
+  const userVerification = text(authenticatorSelection.userVerification);
+  const timeout = typeof value.timeout === 'number' && Number.isInteger(value.timeout) && value.timeout > 0 ? value.timeout : undefined;
+  const params = Array.isArray(value.pubKeyCredParams)
+    ? value.pubKeyCredParams.every((p) => isRecord(p) && p.type === 'public-key' && typeof p.alg === 'number' && Number.isInteger(p.alg))
+      ? (value.pubKeyCredParams as { type: string; alg: number }[]).map((p) => ({ type: p.type, alg: p.alg }))
+      : undefined
+    : undefined;
+  const excluded = Array.isArray(value.excludeCredentials)
+    ? value.excludeCredentials.every(
+        (c) => isRecord(c) && c.type === 'public-key' && isBase64Url(c.id) && Array.isArray(c.transports) && c.transports.every((t) => typeof t === 'string'),
+      )
+      ? (value.excludeCredentials as { type: string; id: string; transports: string[] }[]).map((c) => ({ type: c.type, id: c.id, transports: [...c.transports] }))
+      : undefined
+    : undefined;
+  if (
+    rpId === undefined ||
+    rpName === undefined ||
+    !isBase64Url(user.id) ||
+    userName === undefined ||
+    displayName === undefined ||
+    !isBase64Url(value.challenge) ||
+    params === undefined ||
+    params.length === 0 ||
+    timeout === undefined ||
+    attestation === undefined ||
+    residentKey === undefined ||
+    userVerification === undefined ||
+    excluded === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    rp: { id: rpId, name: rpName },
+    user: { id: user.id, name: userName, displayName },
+    challenge: value.challenge,
+    pubKeyCredParams: params,
+    timeout,
+    attestation,
+    authenticatorSelection: { residentKey, userVerification },
+    excludeCredentials: excluded,
+  };
 };
 
 /** Each step's props reader: undefined when the data, or the step's meta, doesn't fit the screen. */
@@ -407,6 +488,13 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
   blocked: (data) => {
     const tenant = text(data.tenant);
     return tenant === undefined ? undefined : { tenant };
+  },
+  passkey: (data, meta) => {
+    const tenant = text(data.tenant);
+    const error = knownCode(data.error, PASSKEY_ERRORS);
+    // A missing or null options is the card alone; options that don't fit are an unreadable step.
+    const options = data.options === undefined || data.options === null ? null : readPasskeyOptions(data.options);
+    return tenant === undefined || error === undefined || options === undefined || !live(meta) ? undefined : { tenant, error, options };
   },
   logged_out: (data) => {
     const tenant = text(data.tenant);
