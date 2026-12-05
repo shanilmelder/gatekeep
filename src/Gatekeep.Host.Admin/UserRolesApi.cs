@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Gatekeep.Kernel.Identifiers;
+using Gatekeep.Kernel.Persistence;
 using Gatekeep.Modules.Management.Contracts;
 
 namespace Gatekeep.Host.Admin;
@@ -276,7 +277,7 @@ internal static class UserRolesApi
     private static async Task WriteAsync(
         HttpContext context,
         AdminApiServices services,
-        Func<Gatekeep.Kernel.Persistence.CommandContext, Gatekeep.Modules.Admins.Contracts.Principal, PathTenantFeature, CancellationToken, Task<UserRolesStatus>> write)
+        Func<CommandContext, Gatekeep.Modules.Admins.Contracts.Principal, PathTenantFeature, CancellationToken, Task<UserRolesStatus>> write)
     {
         var path = AdminRequestChecks.PathTenantGrant(context);
         var cancellationToken = context.RequestAborted;

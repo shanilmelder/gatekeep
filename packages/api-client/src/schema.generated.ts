@@ -1312,6 +1312,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenantId}/users/{userId}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Roles one of the path Tenant's Users holds, and its effective Permissions.
+         * @description Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. roles lists each Role the User holds, with its ID, name and description, ordered by name. permissions lists the User's effective Permissions across every API: each Permission any of its Roles holds, once, with its API's ID, name, identifier and RBAC setting, and its value and description, ordered by API name then value. A token for an API carries them only while the API's RBAC is on. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        get: operations["ListUserRoles"];
+        put?: never;
+        /**
+         * Assign one of the path Tenant's Roles to one of its Users.
+         * @description Tenant Editors and Owners, and machine principals that hold tenant.users.manage; no fresh assertion. The body names one of this Tenant's Roles by its rol_ ID. In one transaction, under the User's then the Role's row lock, it writes the assignment and directory.user.role_assigned by the caller, the User as target: 204. The User's next token for an API with RBAC on carries the Role's Permissions of that API. A Role the User holds already is 409 user_role_taken; a User holding 50 Roles is 400 user_role_invalid with an error on roles, reason too_many. A body that isn't JSON, is over 4096 bytes or misses role is 400 user_role_invalid with no errors. A userId or role that is malformed, names nothing of this Tenant, another Tenant's or a deleted one is the same 404 not_found. Nothing is written on any refusal.
+         */
+        post: operations["AssignUserRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Role from one of the path Tenant's Users.
+         * @description Tenant Editors and Owners, and machine principals that hold tenant.users.manage; no fresh assertion and no body. It deletes the User's hold of the Role, never the Role, and writes directory.user.role_removed by the caller, the User as target: 204. The User's next token or refresh no longer carries the Role's Permissions; access tokens already issued keep them until they expire. A userId or roleId that is malformed, names nothing of this Tenant or another Tenant's, and a Role the User doesn't hold, are the same 404 not_found. Nothing is written on any refusal.
+         */
+        delete: operations["RemoveUserRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenants/{tenantId}/apis/{apiId}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the path Tenant's APIs' RBAC matrix: its Permissions and the Roles that hold them.
+         * @description Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. api is the API's ID, name, identifier and RBAC setting; permissions are its Permissions by value, each with its description; roles are only the Roles that hold at least one of them, ordered by name, each with its ID, name and the values it holds in ordinal order. An apiId that isn't an api_ ID, names no API of this Tenant, another Tenant's or the built-in Management API, whose Permissions no Role holds, is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        get: operations["GetApiRoles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{tenantId}/assertions": {
         parameters: {
             query?: never;
@@ -1427,7 +1491,7 @@ export interface components {
         };
         ApiProblem: {
             /** @enum {string} */
-            code: "bootstrap_refused" | "credential_refused" | "signin_refused" | "rate_limited" | "access_denied" | "fresh_assertion_required" | "assertion_refused" | "credentials_minimum" | "credentials_maximum" | "recovery_code_refused" | "recovery_code_superseded" | "enrolment_refused" | "tenant_invalid" | "subdomain_refused" | "operation_not_failed" | "tenant_mismatch" | "tenant_not_active" | "conformance_tenant_set" | "tenant_deleted" | "tenant_busy" | "confirmation_mismatch" | "invalid_request" | "application_invalid" | "not_found" | "custom_scheme_acknowledgement_required" | "client_secret_not_applicable" | "client_secret_limit_reached" | "api_invalid" | "api_identifier_taken" | "permission_taken" | "permission_limit_reached" | "api_built_in" | "signing_key_not_ready" | "application_not_machine" | "email_provider_invalid" | "connection_invalid" | "tenant_settings_invalid" | "user_invalid" | "user_email_taken" | "user_already_verified" | "user_has_password" | "user_already_blocked" | "user_not_blocked" | "role_invalid" | "role_name_taken" | "role_permission_taken";
+            code: "bootstrap_refused" | "credential_refused" | "signin_refused" | "rate_limited" | "access_denied" | "fresh_assertion_required" | "assertion_refused" | "credentials_minimum" | "credentials_maximum" | "recovery_code_refused" | "recovery_code_superseded" | "enrolment_refused" | "tenant_invalid" | "subdomain_refused" | "operation_not_failed" | "tenant_mismatch" | "tenant_not_active" | "conformance_tenant_set" | "tenant_deleted" | "tenant_busy" | "confirmation_mismatch" | "invalid_request" | "application_invalid" | "not_found" | "custom_scheme_acknowledgement_required" | "client_secret_not_applicable" | "client_secret_limit_reached" | "api_invalid" | "api_identifier_taken" | "permission_taken" | "permission_limit_reached" | "api_built_in" | "signing_key_not_ready" | "application_not_machine" | "email_provider_invalid" | "connection_invalid" | "tenant_settings_invalid" | "user_invalid" | "user_email_taken" | "user_already_verified" | "user_has_password" | "user_already_blocked" | "user_not_blocked" | "role_invalid" | "role_name_taken" | "role_permission_taken" | "user_role_invalid" | "user_role_taken";
             traceId: string;
             errors?: null | components["schemas"]["ApiProblemError"][];
             /** Format: int32 */
@@ -1436,7 +1500,7 @@ export interface components {
         };
         ApiProblemError: {
             /** @enum {string} */
-            field: "callbackUrls" | "logoutUrls" | "webOrigins" | "grantTypes" | "accessTokenLifetime" | "idTokenLifetime" | "refreshTokenAbsoluteLifetime" | "refreshTokenInactivityLifetime" | "name" | "identifier" | "value" | "description" | "permissions" | "kind" | "settings" | "settings.host" | "settings.port" | "settings.tls" | "settings.username" | "settings.region" | "settings.messageStream" | "settings.domain" | "settings.accessKeyId" | "settings.endpoint" | "settings.authHeaderName" | "fromAddress" | "fromName" | "secret" | "signupEnabled" | "minLength" | "strength" | "historyCount" | "dictionary" | "personalData" | "termsUrl" | "emailVerificationOff" | "defaultAudience" | "email" | "api";
+            field: "callbackUrls" | "logoutUrls" | "webOrigins" | "grantTypes" | "accessTokenLifetime" | "idTokenLifetime" | "refreshTokenAbsoluteLifetime" | "refreshTokenInactivityLifetime" | "name" | "identifier" | "value" | "description" | "permissions" | "kind" | "settings" | "settings.host" | "settings.port" | "settings.tls" | "settings.username" | "settings.region" | "settings.messageStream" | "settings.domain" | "settings.accessKeyId" | "settings.endpoint" | "settings.authHeaderName" | "fromAddress" | "fromName" | "secret" | "signupEnabled" | "minLength" | "strength" | "historyCount" | "dictionary" | "personalData" | "termsUrl" | "emailVerificationOff" | "defaultAudience" | "email" | "api" | "roles";
             /** Format: int32 */
             index: null | number;
             /** @enum {string} */
@@ -1470,6 +1534,20 @@ export interface components {
             /** Format: int32 */
             refreshTokenInactivityLifetime: number;
             createdAt: string;
+        };
+        ApiRolePermissionResponse: {
+            value: string;
+            description: string;
+        };
+        ApiRoleResponse: {
+            id: string;
+            name: string;
+            values: string[];
+        };
+        ApiRolesResponse: {
+            api: components["schemas"]["PermissionApiResponse"];
+            permissions: components["schemas"]["ApiRolePermissionResponse"][];
+            roles: components["schemas"]["ApiRoleResponse"][];
         };
         ApiSettingsRequest: {
             offlineAccess: boolean;
@@ -1549,6 +1627,9 @@ export interface components {
             refreshTokenAbsoluteLifetime: number;
             /** Format: int32 */
             refreshTokenInactivityLifetime: number;
+        };
+        AssignUserRoleRequest: {
+            role: string;
         };
         BootstrapClaimRequest: {
             token: string;
@@ -1710,6 +1791,12 @@ export interface components {
             historyCount: number;
             dictionary: boolean;
             personalData: boolean;
+        };
+        PermissionApiResponse: {
+            id: string;
+            name: string;
+            identifier: string;
+            rbac: boolean;
         };
         RecoveryCodeConfirmRequest: {
             /** Format: uuid */
@@ -1964,6 +2051,11 @@ export interface components {
             users: components["schemas"]["UserResponse"][];
             nextCursor: null | string;
         };
+        UserPermissionResponse: {
+            api: components["schemas"]["PermissionApiResponse"];
+            value: string;
+            description: string;
+        };
         UserResponse: {
             id: string;
             email: null | string;
@@ -1972,6 +2064,15 @@ export interface components {
             /** @enum {string} */
             status: "unverified" | "active" | "blocked";
             createdAt: string;
+        };
+        UserRoleResponse: {
+            id: string;
+            name: string;
+            description: string;
+        };
+        UserRolesResponse: {
+            roles: components["schemas"]["UserRoleResponse"][];
+            permissions: components["schemas"]["UserPermissionResponse"][];
         };
         UserSessionResponse: {
             id: string;
@@ -6912,6 +7013,265 @@ export interface operations {
             };
             /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ListUserRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRolesResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AssignUserRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignUserRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RemoveUserRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetApiRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiRolesResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
