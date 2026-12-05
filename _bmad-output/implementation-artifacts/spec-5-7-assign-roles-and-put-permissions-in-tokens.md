@@ -3,14 +3,19 @@ title: 'Story 5.7: Assign Roles and put Permissions in tokens'
 type: 'feature'
 created: '2026-12-04'
 baseline_revision: '77f805cc99a405f84ad07a51d11eb37103418b78'
-status: 'in-progress'
+status: 'done'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-5-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-5-6-manage-roles.md'
 warnings: ['oversized']
-deferred: []
+deferred:
+  - 'A deadlock between Role delete and the User purge answers 503 on the Admin side'
+  - 'Assign modal and RBAC page silently cap at 1,000 Roles / 20 API pages'
+  - 'No size guard on the permissions claim; no cap on Roles in the RBAC matrix or holders per Role'
+  - 'User Roles read is two statements without a shared snapshot'
+  - 'No concurrency race tests for assign vs Role delete or the 50-Role limit'
 ---
 
 <intent-contract>
@@ -156,6 +161,36 @@ deferred: []
 
 ## Review Triage Log
 
+Four reviewers looked at the first full commit: Blind Hunter (8), Edge Case Hunter (12), Verification Gap (13) and Intent Alignment (8). That is 41 findings; after folding about 10 duplicates, the tally is high 1, medium 9, low 13, deferred 7.
+
+**Patched**
+- [high] A Role on an abandoned sign-up User blocked the Tenant's expired-state purge for good: `user_role`'s RESTRICT key failed `DeleteAbandonedUsers` and rolled the whole run back (EC1). The purge now skips Users holding a Role. An isolation test covers it.
+- [medium] Role delete wrote one audit insert per holder while holding the Role lock (BH1, EC2). The events are now one set-based insert (`IAuditAppender.AppendManyAsync`).
+- [medium] The matrix answered 200 with no Permissions for an API deleted mid-read (EC4). It is now 404.
+- [medium] Assign modal: the re-check after a 404 ran unguarded once `pending` was cleared, and a 409 left the card stale (BH3, BH4, EC5, EC6). Both re-read now, and the select is derived from the held Roles.
+- [medium] A 403 on the Roles tab or on the matrix showed a generic banner (IA4, EC11). Both now show the forbidden page, as the 5.6 pages do.
+- [medium] A code principal whose `sub` isn't a `usr_` ID answered 500 (EC12). It is now `invalid_grant`. The built-in API never gets the claim (EC10).
+- [medium] Missing token tests (VG1, VG3, VG4, VG8, VG12): no API audience, a Role change between authorize and exchange, RBAC on with offline access off, an exact `scope`, and machine tokens.
+- [medium] Dashboard error branches untested (VG6, VG7): 409, the 404 re-check, no Roles in the Tenant, and 403.
+- [medium] The Role select wasn't focused on open: it renders only after the Roles read. It is now focused once the read answers (CI).
+- [low] The effective-Permissions order used `a.name` rather than `lower(a.name)` (IA2, BH8). Name-order fixtures prove case-insensitive order (VG9).
+- [low] `/apis/rbac` and `/apis/roles` matched the RBAC and Roles routes (BH5). Matching is now exact.
+- [low] The default API wasn't written into `?api=` (IA3).
+- [low] OpenAPI text: the `roleId` and `apiId` path parameters, the DeleteRole description, and a stale `ApisApi` comment (IA1, IA6, IA8, BH8).
+- [low] No audit-detail checks on `role_removed` (VG10).
+
+**Deferred**
+- A deadlock between Role delete and the User purge answers 503 to the Admin (BH2).
+- The Assign modal and RBAC page silently stop at 1,000 Roles or 20 API pages (BH6, EC7).
+- There is no size guard on the claim, and no cap on matrix Roles or holders per Role (BH7, EC3).
+- The User Roles read takes no shared snapshot (EC8).
+- There are no concurrency race tests, no cross-Tenant Remove superuser test, and no focus-to-next-row test (VG5, VG11, VG13).
+
+**Rejected**
+- Proving the stored refresh token carries no `permissions` (VG2). The reference token payload is encrypted. `CapRefreshTokenLifetime` strips the claim, and the refresh tests prove the effect.
+- Events for soft-deleted holders on Role delete (EC9). Their `user_role` rows do go, and the event records that.
+- Copy the spec didn't fix (IA5). It follows the 5.6 wording conventions.
+
 ## Design Notes
 
 - **`permissions` claim, not `scope`.** User flows grant only `openid` and `offline_access` (Story 4.9). Putting Permissions in `scope` would make refresh's copied scopes stale, and its "no wider than granted" check would then fight the current-state rule. The claim is recomputed each time and dropped on refresh today (`RefreshTokens.cs:190`), so FR-16 holds by construction.
@@ -165,3 +200,21 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker and regenerate the contract: `docker compose -f deploy/compose.dev.yaml run --rm --build -v "<repo>:/out" tests sh deploy/docker/api-contract.sh --write /out`. Expected result: only the four routes are added.
+
+## Auto Run Result
+
+Story 5.7 is built. Four reviewers ran in parallel, and their findings were patched. CI on the patch commit passed every isolation, architecture, stack and conformance job, including the new token tests. Three browser tests failed: a missed focus and two test assertions. They are fixed, and the fix commit is checked by CI before the merge.
+
+**What was built:**
+- **Table:** `user_role`, with RESTRICT keys to `user` and `role`, RLS and the row guard.
+  - gk_admin can read, add and delete.
+  - gk_worker can purge.
+  - gk_hosted reads only `user_role`, the `role_permission` keys and `api.rbac`.
+- **Routes:** `GET`, `POST` and `DELETE /users/{id}/roles`, and the matrix `GET /apis/{id}/roles`.
+  - Re-assigning a held Role is 409 `user_role_taken`.
+  - A 51st Role is 400 `too_many`.
+  - Any bad ID is a uniform 404.
+- **Audit:** `directory.user.role_assigned` and `directory.user.role_removed`.
+- **Cascades written as commands:** Role delete, the User purge and the Tenant purge. The expired-state purge skips Role holders.
+- **Tokens:** an RBAC-on API's access token carries `permissions`, read from current state at every code exchange and refresh. The ID token, `scope` and machine tokens are unchanged.
+- **Dashboard:** a "Roles & permissions" tab with Assign and Remove, and a read-only RBAC matrix page in the Users group.

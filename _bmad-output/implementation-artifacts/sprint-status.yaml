@@ -118,7 +118,7 @@ development_status:
   5-4-block-unblock-and-revoke-a-user: done
   5-5-delete-a-user: done
   5-6-manage-roles: done
-  5-7-assign-roles-and-put-permissions-in-tokens: backlog
+  5-7-assign-roles-and-put-permissions-in-tokens: done
   5-8-export-a-user-s-data: backlog
   5-9-erase-a-user-s-data: backlog
   epic-5-retrospective: optional
