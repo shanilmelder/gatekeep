@@ -379,6 +379,14 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
     };
   }, [open]);
 
+  // The select renders only once an opening's read answers, after the modal's initial focus ran: focus it then.
+  const focusOnReady = useRef(false);
+  useEffect(() => {
+    if (!open || choices.kind !== 'ready' || !focusOnReady.current) return;
+    focusOnReady.current = false;
+    roleSelect.current?.focus();
+  }, [open, choices]);
+
   useEffect(() => {
     if (pending || !focusAfter.current) return;
     roleSelect.current?.focus();
@@ -389,11 +397,13 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
   useEffect(() => {
     if (!open) return undefined;
     const controller = new AbortController();
+    const opening = !quiet.current;
     if (quiet.current) quiet.current = false;
     else setChoices({ kind: 'loading' });
     void (async () => {
       const read = await readRoles(request, tenantId, controller.signal);
       if (controller.signal.aborted) return;
+      focusOnReady.current = opening;
       setChoices('failure' in read ? { kind: 'failed', failure: read.failure } : { kind: 'ready', roles: read.roles });
     })();
     return () => controller.abort();

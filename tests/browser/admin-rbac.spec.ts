@@ -192,7 +192,7 @@ test('The matrix shows a row per Permission and a column per Role, read-only, wi
   await expect(select(page).locator('option')).toHaveText(['Invoices', 'Orders']);
   await expect(select(page)).toHaveValue(INVOICES.id);
   // The default is written into the URL, replacing the entry rather than adding one.
-  await expect(page).toHaveURL(new RegExp(`${PAGE}\?api=${INVOICES.id}$`));
+  await expect(page).toHaveURL(new RegExp(`${PAGE}\\?api=${INVOICES.id}$`));
   await expect(page.getByTestId('rbac-status')).toHaveText('RBAC is off for this API: its tokens carry no permissions.');
   await expect(page.getByTestId('rbac-no-roles')).toHaveText('No role holds these permissions yet.');
 

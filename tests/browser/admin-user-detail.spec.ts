@@ -1168,7 +1168,7 @@ test.describe('Roles & permissions (Story 5.7)', () => {
 
     // Cancel sends nothing.
     await page.keyboard.press('Escape');
-    await expect(modal).toHaveCount(0);
+    await expect(modal).toBeHidden();
     expect(api.roleWrites).toHaveLength(0);
 
     await page.getByTestId('user-role-remove').click();
