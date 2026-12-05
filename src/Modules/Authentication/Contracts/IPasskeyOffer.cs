@@ -16,8 +16,12 @@ public enum PasskeyOfferStatus
     Refused,
 }
 
-/// <summary>A Passkey offer's registration result (Story 6.1): its status, and the transaction's step version and expiry after it.</summary>
-public sealed record PasskeyOfferResult(PasskeyOfferStatus Status, int StepVersion, DateTimeOffset ExpiresAt);
+/// <summary>
+/// A Passkey offer's registration result (Story 6.1): its status, and the transaction's step version and expiry after it. From
+/// Story 6.2, whether the created Passkey issued the User's first Recovery Codes, so the transaction stands at "Save your
+/// recovery codes".
+/// </summary>
+public sealed record PasskeyOfferResult(PasskeyOfferStatus Status, int StepVersion, DateTimeOffset ExpiresAt, bool RecoveryCodesOffered = false);
 
 /// <summary>
 /// Hosted Login's Passkey offer after a sign-up's verified email (Story 6.1, FR-11). The Relying Party is always the
@@ -42,7 +46,10 @@ public interface IPasskeyOffer
     /// Verifies <paramref name="attestation"/> against the transaction's stored challenge, which it clears first. On success,
     /// in the caller's one command: the credential as a Passkey with <c>identity.passkey.created</c>, every other Session
     /// and Token Family of the User revoked for a credential change (never the transaction's own Session), a security
-    /// notice enqueued, and the offer resolved. On a refusal only the challenge's clearing is written. A null
+    /// notice enqueued, and the offer resolved. From Story 6.2, when the User holds no confirmed Recovery Code, the same command
+    /// issues 8 unconfirmed ones (HMACs only), keeps the set as ciphertext on the transaction and records
+    /// <see cref="SignInSteps.RecoveryCodesOffered"/>; a key custody failure throws <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/>
+    /// and the caller rolls the whole command back. On a refusal only the challenge's clearing is written. A null
     /// <paramref name="attestation"/> is a response the caller couldn't read: refused, its challenge consumed all the same.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the offer. Nothing is written.</exception>
@@ -54,7 +61,7 @@ public interface IPasskeyOffer
         WebAuthnAttestation? attestation,
         CancellationToken cancellationToken);
 
-    /// <summary>"Not now": resolves the offer, clearing any challenge, and writes nothing else.</summary>
+    /// <summary>"Not now": resolves the offer, clearing any challenge, and writes nothing else: no Recovery Code is issued (Story 6.2).</summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the offer. Nothing is written.</exception>
     [StateChanging]
     Task<MovedSignIn> SkipAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken);

@@ -10,6 +10,8 @@ import {
   postPasskeySkip,
   postPassword,
   postPasswordBack,
+  postRecoveryCodesConfirm,
+  postRecoveryCodesReveal,
   postResend,
   postReset,
   postResetBack,
@@ -23,12 +25,22 @@ import {
 } from './api';
 import { useExpiry } from './expiry';
 import { LOGIN_PATH, forgetQuery, go, goBack, leaveForApplication, queryToken } from './navigate';
-import type { Step } from './step';
+import { downloadRecoveryCodes, onPageLifecycle } from './recoveryCodes';
+import { invalidStep, type Step } from './step';
 import { StepScreen, isFailed } from './StepScreen';
 import { createWithSheet, isCancelled, type PasskeyCredential } from './webauthn';
 
 /** The steps that stand on a live sign-in transaction, whose life is counted and can be extended. */
-const LIVE_STEPS: ReadonlySet<Step['step']> = new Set(['login', 'signup', 'password', 'verify_email', 'forgot_password', 'link_sent', 'passkey']);
+const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
+  'login',
+  'signup',
+  'password',
+  'verify_email',
+  'forgot_password',
+  'link_sent',
+  'passkey',
+  'recovery_codes',
+]);
 
 /**
  * Story 6.1: how long options fetched ahead stay usable: under the server's 5-minute challenge life, so a stale challenge is
@@ -52,7 +64,9 @@ function emailOf(step: Step): string {
  * logout with a target leaves for the Application by a top-level GET, and while a step has a life, its expiry warning shows two minutes before the end. "Keep going" extends
  * the life without a reload; at expiry the page goes to Login, which restarts with the email kept. The Passkey offer's
  * "Create passkey" asks for options, opens the browser's sheet and posts the credential it creates; a cancelled sheet
- * returns to the card with no error and nothing sent.
+ * returns to the card with no error and nothing sent. Story 6.2: "Save your recovery codes" asks for the codes as it shows,
+ * keeps them only in this component's state and drops them on pagehide; Continue with the saved box unticked shows the
+ * message and sends nothing.
  */
 export function App({ initial }: { initial: Step }) {
   const messages = useMessages();
@@ -82,6 +96,14 @@ export function App({ initial }: { initial: Step }) {
   // Story 6.1: the Passkey offer's creation options, fetched as soon as the card shows, so "Create passkey" opens the
   // browser's sheet at once, within the click's user activation (Safari ends it at the first await of a request).
   const prefetched = useRef<{ shown: number; at: number; offer: Step } | null>(null);
+  // Story 6.2: the Recovery Codes, in memory only, and whether the saved box is ticked.
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [codesSaved, setCodesSaved] = useState(false);
+  // Each page show restored from the back-forward cache, and whether the page is hidden now; and the step shown and page show
+  // the codes were last asked for, so each is asked for once.
+  const [pageShows, setPageShows] = useState(0);
+  const pageHidden = useRef(false);
+  const revealAskedFor = useRef<string | null>(null);
 
   const counted = LIVE_STEPS.has(step.step) ? step.expiresInSeconds : null;
   useExpiry(
@@ -113,6 +135,47 @@ export function App({ initial }: { initial: Step }) {
     };
   }, [step]);
 
+  // Story 6.2: the codes for "Save your recovery codes", asked for whenever the step is on screen without them: once per step
+  // shown, and again when the page comes back from the back-forward cache. The step itself holds none; an answer that is a
+  // step instead (the codes already confirmed, an error) is shown as any other, and an answer for a step since replaced is
+  // dropped, the newer step asking for itself.
+  useEffect(() => {
+    if (step.step !== 'recovery_codes' || step.csrfToken === null || recoveryCodes !== null || pageHidden.current) return;
+    const forShown = shownCount.current;
+    const key = `${forShown}:${pageShows}`;
+    if (revealAskedFor.current === key) return;
+    revealAskedFor.current = key;
+    void postRecoveryCodesReveal(step.stepVersion, step.csrfToken, step.data.tenant).then((revealed) => {
+      if (shownCount.current !== forShown || pageHidden.current) {
+        // Dropped: let the step on screen ask again.
+        revealAskedFor.current = null;
+        return;
+      }
+      if ('codes' in revealed) setRecoveryCodes(revealed.codes);
+      // The same step again, with no codes to show, would only ask again: it can't be read.
+      else if (revealed.step.step === 'recovery_codes' && revealed.step.stepVersion === step.stepVersion) show(invalidStep(step.data.tenant));
+      else show(revealed.step);
+    });
+    // show is this render's; the answer is checked against the step count.
+  }, [step, recoveryCodes, pageShows]);
+
+  // Story 6.2: the codes never outlive the page: hidden for good or put in the back-forward cache, they are dropped, and a
+  // page restored from that cache asks for them again.
+  useEffect(
+    () =>
+      onPageLifecycle(
+        () => {
+          pageHidden.current = true;
+          setRecoveryCodes(null);
+        },
+        () => {
+          pageHidden.current = false;
+          setPageShows((n) => n + 1);
+        },
+      ),
+    [],
+  );
+
   // A verification link's page: its token leaves the address bar once the page has it.
   useEffect(() => {
     if (initial.step === 'email_verified' || initial.step === 'link_expired' || initial.step === 'reset_password' || initial.step === 'set_password') forgetQuery();
@@ -133,6 +196,11 @@ export function App({ initial }: { initial: Step }) {
     if (next.step === 'login' || next.step === 'signup' || next.step === 'password' || next.step === 'forgot_password') {
       const carried = next.data.email;
       setEmail((typed) => carried ?? typed);
+    }
+    // Story 6.2: the codes stay only while their step does, and the saved box starts unticked.
+    if (next.step !== 'recovery_codes') {
+      setRecoveryCodes(null);
+      setCodesSaved(false);
     }
     // Story 4.8: the terms box starts unticked on a Signup reached from another step, or asking for other terms.
     if (next.step !== 'signup' || step.step !== 'signup' || step.data.termsUrl !== next.data.termsUrl) setTermsAccepted(false);
@@ -336,6 +404,35 @@ export function App({ initial }: { initial: Step }) {
     void send(() => postPasskeySkip(stepVersion, csrfToken, step.data.tenant));
   }
 
+  /** Story 6.2: the saved box ticked or not; ticking it clears the unticked message, which no longer holds. */
+  function onCodesSavedChange(saved: boolean) {
+    setCodesSaved(saved);
+    if (saved && step.step === 'recovery_codes' && step.data.error !== null) {
+      setStep({ ...step, data: { ...step.data, error: null } });
+      setFailed(false);
+    }
+  }
+
+  /** Story 6.2: "Download .txt". */
+  function onCodesDownload() {
+    if (step.step !== 'recovery_codes' || recoveryCodes === null) return;
+    downloadRecoveryCodes(step.data.tenant, recoveryCodes);
+  }
+
+  /** Story 6.2: Continue. Unticked, the message shows and nothing is sent; the server checks again whatever is sent. */
+  function onCodesContinue() {
+    if (step.step !== 'recovery_codes' || step.csrfToken === null) return;
+    const { stepVersion, csrfToken } = step;
+    if (!codesSaved) {
+      if (inFlight.current) return;
+      setStep({ ...step, data: { ...step.data, error: 'recovery_codes_unsaved' } });
+      setFailed(true);
+      setShown((n) => n + 1);
+      return;
+    }
+    void send(() => postRecoveryCodesConfirm(stepVersion, true, csrfToken, step.data.tenant));
+  }
+
   async function onKeepGoing() {
     if (!LIVE_STEPS.has(step.step) || step.csrfToken === null || extending.current) return;
     extending.current = true;
@@ -383,6 +480,11 @@ export function App({ initial }: { initial: Step }) {
     onStay,
     onPasskeyCreate: () => void onPasskeyCreate(),
     onPasskeySkip,
+    recoveryCodes,
+    codesSaved,
+    onCodesSavedChange,
+    onCodesDownload,
+    onCodesContinue,
     stayed,
     pending,
     resending,

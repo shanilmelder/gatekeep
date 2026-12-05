@@ -13,6 +13,7 @@ import {
   PasswordChangedScreen,
   PasskeyOfferScreen,
   PasswordScreen,
+  RecoveryCodesScreen,
   ResetPasswordScreen,
   SignupScreen,
   VerifyEmailScreen,
@@ -75,6 +76,8 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.blockedTitle;
     case 'passkey':
       return messages.passkeyOfferTitle;
+    case 'recovery_codes':
+      return messages.recoveryCodesTitle;
   }
 }
 
@@ -122,6 +125,15 @@ export interface StepControls {
   /** Story 6.1: the Passkey offer's "Create passkey", which opens the browser's sheet, and its "Not now". */
   onPasskeyCreate: () => void;
   onPasskeySkip: () => void;
+  /**
+   * Story 6.2: the Recovery Codes, in memory only, or null until fetched; whether the saved box is ticked, and its change;
+   * "Download .txt"; and Continue.
+   */
+  recoveryCodes: readonly string[] | null;
+  codesSaved: boolean;
+  onCodesSavedChange: (saved: boolean) => void;
+  onCodesDownload: () => void;
+  onCodesContinue: () => void;
   /** "Stay signed in" with no page to go back to: the confirmation becomes "You're still signed in.". */
   stayed: boolean;
   pending: boolean;
@@ -297,6 +309,19 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           pending={controls.pending}
         />
       );
+    case 'recovery_codes':
+      return (
+        <RecoveryCodesScreen
+          tenant={{ name: step.data.tenant }}
+          codes={controls.recoveryCodes}
+          saved={controls.codesSaved}
+          onSavedChange={controls.onCodesSavedChange}
+          onDownload={controls.onCodesDownload}
+          onContinue={controls.onCodesContinue}
+          error={step.data.error === 'recovery_codes_unsaved' ? messages.recoveryCodesUnsaved : undefined}
+          pending={controls.pending}
+        />
+      );
     case 'redirect':
       // The page is leaving by a top-level GET: nothing to show meanwhile.
       return null;
@@ -318,7 +343,10 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
   return title;
 }
 
-/** Whether the step shows a failed submit: a field error, "We haven't seen that yet", or (Story 6.1) a passkey that didn't work. */
+/**
+ * Whether the step shows a failed submit: a field error, "We haven't seen that yet", (Story 6.1) a passkey that didn't work,
+ * or (Story 6.2) Continue with the codes not confirmed saved.
+ */
 export function isFailed(step: Step): boolean {
   return (
     (step.step === 'login' ||
@@ -328,7 +356,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'forgot_password' ||
       step.step === 'reset_password' ||
       step.step === 'set_password' ||
-      step.step === 'passkey') &&
+      step.step === 'passkey' ||
+      step.step === 'recovery_codes') &&
     step.data.error !== null
   );
 }

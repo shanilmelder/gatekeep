@@ -318,6 +318,12 @@ public static class SecurityLimits
     /// </summary>
     public const int MaxEmailProviderCiphertextLength = 24576;
 
+    /// <summary>
+    /// The longest Transit ciphertext a sign-in's pending Recovery Codes are stored as (Story 6.2), as the table checks: 8 codes
+    /// of 8 characters and their separators, with the nonce and tag, base64, and Transit's prefix, fit well under it.
+    /// </summary>
+    public const int MaxRecoveryCodesCiphertextLength = 1024;
+
     /// <summary>The longest stored email provider settings object, as JSON text (Story 4.4), as the table checks.</summary>
     public const int MaxEmailProviderSettingsLength = 8192;
 

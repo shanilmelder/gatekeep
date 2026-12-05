@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Text.Json;
 using Gatekeep.Kernel.Persistence;
+using Gatekeep.Kernel.Secrets;
 using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Protocol.Contracts;
@@ -10,7 +11,8 @@ namespace Gatekeep.Modules.Protocol.Core;
 
 /// <summary>
 /// Hosted Login's Passkey offer (Story 6.1): "Create passkey" asks for creation options, the browser's credential is
-/// verified and stored, and "Not now" resolves the offer. Each request passes the exact-host <c>Origin</c> and the
+/// verified and stored, and "Not now" resolves the offer. From Story 6.2, a created Passkey that issued the User's first
+/// Recovery Codes answers "Save your recovery codes", and a key custody failure while issuing them answers 503 with nothing kept. Each request passes the exact-host <c>Origin</c> and the
 /// transaction's CSRF token first, and a request for another step, or a stale step version, gets the current step with
 /// nothing written. The Relying Party is the resolved Tenant's, never a request header's.
 /// </summary>
@@ -98,8 +100,19 @@ internal static partial class LoginEndpoints
             return;
         }
 
-        var result = await login.Services.PasskeyOffer.FinishAsync(
-            context, transaction, relyingParty, Attestation(body!.RootElement), login.Cancellation);
+        PasskeyOfferResult result;
+        try
+        {
+            result = await login.Services.PasskeyOffer.FinishAsync(
+                context, transaction, relyingParty, Attestation(body!.RootElement), login.Cancellation);
+        }
+        catch (KeyCustodyException e)
+        {
+            // Story 6.2: the first Passkey's Recovery Codes couldn't be issued. Nothing is committed, the Passkey included.
+            await login.CustodyFailedAsync(e);
+            return;
+        }
+
         await scope.CommitAsync(login.Cancellation);
 
         var now = login.Services.Time.GetUtcNow();
@@ -112,13 +125,13 @@ internal static partial class LoginEndpoints
             return;
         }
 
+        // Story 6.2: a first Passkey's Recovery Codes are shown before the redirect. The step holds none of them.
+        var expiresIn = SignInStepResponses.ExpiresIn(result.ExpiresAt, now);
         await login.AnswerAsync(
             StatusCodes.Status200OK,
-            StepResponse.Redirect(
-                login.Tenant.Name,
-                result.StepVersion,
-                SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
-                SignInStepResponses.ResumeLocation(transaction.Parameters)));
+            result.RecoveryCodesOffered
+                ? StepResponse.RecoveryCodes(login.Tenant.Name, result.StepVersion, expiresIn, SignInCsrf.Derive(binding))
+                : StepResponse.Redirect(login.Tenant.Name, result.StepVersion, expiresIn, SignInStepResponses.ResumeLocation(transaction.Parameters)));
     }
 
     /// <summary>"Not now": the offer resolved, and the redirect that resumes the authorization request.</summary>

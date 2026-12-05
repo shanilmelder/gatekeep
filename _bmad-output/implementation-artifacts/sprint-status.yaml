@@ -125,7 +125,7 @@ development_status:
 
   epic-6: in-progress
   6-1-create-a-passkey: done
-  6-2-show-recovery-codes-at-first-enrolment: backlog
+  6-2-show-recovery-codes-at-first-enrolment: done
   6-3-sign-in-with-a-passkey: backlog
   6-4-set-mfa-policy: backlog
   6-5-enrol-an-authenticator-app: backlog

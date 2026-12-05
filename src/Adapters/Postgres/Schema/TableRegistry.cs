@@ -409,6 +409,18 @@ public static class TableRegistry
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
             [Admin] = [new ColumnGrant(Select, ["tenant_id", "user_id", "kind", "created_at", "last_used_at", "backed_up"])],
         }, RowGuard),
+        // Story 6.2: a User's Recovery Codes, only as HMACs under the Tenant's hmac key. Host.Hosted issues them, replacing
+        // unconfirmed ones, and sets only their confirmation and (Story 6.8) use; a Tenant's deletion and a deleted User's purge,
+        // as gk_worker, delete them, reading only the references their WHEREs name. gk_admin gets nothing.
+        new("recovery_code", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
+        {
+            [Hosted] = [Select, Insert, Delete],
+            [Worker] = [Delete],
+        }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
+        {
+            [Hosted] = [new ColumnGrant(Update, ["confirmed_at", "used_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
+        }, RowGuard),
         // Story 9.3: a Signing Key revocation, as gk_admin, may also end every Session of its Tenant by the
         // one revocation path, reading only the columns its WHERE names and setting only the end. Story 4.3:
         // the expired-state purge, as gk_worker, reads only whether a Session is over. Story 5.2: the User detail, as
@@ -471,6 +483,7 @@ public static class TableRegistry
         // authenticated_session_id, completed_at) through its table grants; it still deletes nothing. Story 4.7: a
         // sign-up records its User and pending credential (signup_user_id, signup_credential_id) the same way.
         // Story 6.1: and a pending Passkey registration's challenge hash and expiry.
+        // Story 6.2: and the pending Recovery Codes' ciphertext.
         new("signin_transaction", TableClass.Tenant, "Authentication", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Update],
