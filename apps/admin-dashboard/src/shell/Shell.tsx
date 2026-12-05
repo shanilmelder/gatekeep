@@ -181,9 +181,10 @@ interface Mismatch {
 /**
  * A Tenant path's page (Story 1.28): the Tenant's landing, its settings, its Logs (Story 7.4), its
  * Signing keys (Story 9.1), its Users (Story 5.1) and one User (Story 5.2), its Applications and one Application (Story 3.1), its APIs and one API (Story 3.6), or its
- * Email provider (Story 4.4), its Database Connection (Story 4.6), its Roles and one Role (Story 5.6), or its RBAC page (Story 5.7).
+ * Email provider (Story 4.4), its Database Connection (Story 4.6), its Passkeys (Story 6.1), its Roles and one Role (Story 5.6), or its
+ * RBAC page (Story 5.7).
  */
-const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/roles(\/[^/]+)?|\/rbac|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
+const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/roles(\/[^/]+)?|\/rbac|\/signing-keys|\/email-provider|\/database|\/passkeys|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
 
 /** The Deployment Log page's scope. LogsPage keys its reads on the scope's plain values, so any equal scope would do. */
 const DEPLOYMENT_SCOPE = { kind: 'deployment' } as const;

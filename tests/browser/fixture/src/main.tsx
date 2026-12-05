@@ -107,6 +107,8 @@ const HOSTED = [
   'TermsAgreement',
   // Story 4.9: the Password step's identifier chip.
   'IdentifierChip',
+  // Story 6.1: the Passkey offer's ticks.
+  'TickList',
 ];
 // The admin entry's own exports, exactly: anything else it gains fails the check.
 const ADMIN_ONLY = [
