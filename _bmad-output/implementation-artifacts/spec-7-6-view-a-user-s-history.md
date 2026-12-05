@@ -2,7 +2,7 @@
 title: "Story 7.6: View a User's history"
 type: 'feature'
 created: '2026-12-06'
-status: 'in-progress'
+status: 'done'
 baseline_revision: 'c86ad5770fe76b3e15db1b5525d33d51c1fe1b32'
 review_loop_iteration: 0
 followup_review_recommended: false
@@ -89,6 +89,35 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-06 — Review pass
+- verdicts: 19 findings — high 0, medium 0, low 15, false 4, maybe-false 0
+- notes: the reviewed diff covered `apps`, `src`, `packages`, `tests` and `docs` since the plan commit; `_bmad-output` was left out.
+- findings:
+  - Verification Gap:
+    - `low` `patch` The History mock's `State.eventAnswer` hook is never set by any test. Fixed: the hook, its default and its check were deleted (`eventReads` stays, two tests assert on it).
+  - Intent Alignment:
+    - `low` `reject` AC 1's Viewer rule is browser-tested against a mocked `raw`, not re-checked on the History path at the server. History calls the very same `GET …/logs/{eventId}` whose role decision Story 7.5's `TenantLogEventTests` proves against a real database (Viewer gets `raw: null`, no planted value); the search never returns detail (`Every_Tenant_Role_reads_the_same_envelope_view`). Mocked browser specs are the project's template.
+    - `low` `reject` AC 2 likewise. Same evidence as the row above.
+    - `low` `reject` History leaves out events that name the User only by email in their detail. Every User event carries the User's reference as Actor or target; an email-only match would also pull in events about another User with the same address. The Logs page still offers the email search.
+    - `low` `reject` History pages the whole Log rather than a short "recent" list. Newest first, 50 a page, is "recent events" with a way to go further; a hard cut-off would hide events an investigation needs.
+    - `false` `reject` The LogsPage refactor is untested. Disproved: `tests/browser/admin-logs.spec.ts` exercises the drawer (open, raw, Viewer note, Esc, 503 Retry, 404, keyboard) and was left unchanged, so CI runs it against the extracted component.
+  - Edge Case Hunter:
+    - `low` `reject` A 403 on the History read shows Retry. Same as the Logs page, and Story 7.5 rejected the same finding: a role removed mid-session is rare and a separate state adds a branch.
+    - `low` `reject` The Load more failure banner has no error reference. Same as the Logs page's Load more banner; adding state for it is more than a direct correction.
+  - Blind Hunter:
+    - `low` `patch` No History test covers a failed event read. Same root cause as the Verification Gap row (the unused hook); the failure and 404 banners live in the shared `LogEventDrawer`, which `admin-logs.spec.ts` covers. Fixed by the same deletion.
+    - `low` `reject` Focus return after closing the drawer from a tab panel isn't asserted. The shared `Drawer` (Story 1.17) restores focus to its opener wherever it sits, and its own tests cover that.
+    - `low` `reject` The History banners use `loadFailed` ("We couldn't load this page."). The Roles & permissions tab (`UserRoles.tsx`) uses the same message for its tab-level failure; a new message only for History would be inconsistent.
+    - `low` `reject` The Load more banner differs from the first-read banner (no `ErrorReference`). Same as the Edge Case row above.
+    - `false` `reject` Nesting `styles.page` doubles spacing. Disproved: `.page` is `display: flex; flex-direction: column; gap; min-width: 0` with no padding, so a nested one only spaces its own children.
+    - `low` `reject` There is no Actor column. The Logs page has none either; the drawer's Actor row names who did it, and the design's History list wasn't drawn with one.
+    - `low` `patch` The malformed rows miss the nil `usr_` ID. Fixed: `"?user=usr_" + 26 'a'` (the nil UUID) is a 400 row.
+    - `low` `patch` The "User only Tenant B's Log names … finds nothing through A" comment overstates the assertion. Fixed: it now says it is a `usr_` ID with no event in A, and names user1's `usr_` ID (events in both Tenants, only `a1` returned) as the isolation proof.
+    - `false` `reject` A hidden History tab may leave a blank panel. Disproved: `Tabs` falls back to `defaultSelected` ("details") for an unknown `?tab=`, and the test asserts no Log read and no History tab.
+    - `low` `reject` `usr_` isn't tested with other filters or a cursor at the server. The filters are independent SQL fragments ANDed together; the cursor path is proved by `A_filtered_search_pages_with_its_cursor_through_matching_events_only`, and `usr_` resolves to the same `UserId` as a UUID before any of it.
+    - `false` `reject` The Logs page User field has no `usr_` test. Disproved as a defect: the page passes the typed value through unchanged, and the server's parsing of `usr_` is tested on the real host.
+
+
 ## Design Notes
 
 - **Why widen the search, not add a route:** the User page only knows the `usr_` ID, and the search already filters a User as Actor or target on indexed columns. Accepting the public ID there gives History its data with no new route (so no route inventories, canary flow or capability wiring) and also lets an Admin paste a `usr_` ID into the Logs search.
@@ -100,3 +129,34 @@ deferred: []
 - `dotnet build Gatekeep.slnx` -- expected: 0 warnings, 0 errors.
 - `pnpm -r build` (or the corepack equivalent) -- expected: success, including the dashboard's type check.
 - Tests are NOT run locally (project rule): CI runs them after the push.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:**
+- The Tenant Log search (`GET /api/v1/tenants/{tenantId}/logs`) also takes a User's `usr_` public ID as `user`, beside a UUID or an email, and filters exactly as the UUID does. A malformed `usr_` value is 400 `invalid_request`. No new route, migration or capability.
+- The User page has a fourth tab, History (`?tab=history`), shown with `tenant.logs.read` (every Tenant Role). It lists the User's events (Actor or target) newest first, 50 a page with Load more: Time (UTC), type badge, description and Application, "No events yet" when empty, a banner with Retry on failure.
+- A row opens the same event drawer as the Logs page, now one shared component (`LogEventDrawer`). Raw JSON with Copy JSON appears only when the server sends `raw` (Editor and Owner); a Viewer gets the summary rows and the limited note.
+
+**Files changed:**
+- `src/Gatekeep.Host.Admin/TenantLogsApi.cs`, `AdminApi.cs` -- the `usr_` branch of the `user` filter and its OpenAPI descriptions.
+- `docs/api/openapi-v1.json`, `packages/api-client/src/schema.generated.ts` -- regenerated descriptions.
+- `apps/admin-dashboard/src/shell/LogEventDrawer.tsx` (new), `LogsPage.tsx` -- the drawer extracted from the Logs page, test IDs unchanged.
+- `apps/admin-dashboard/src/shell/UserHistory.tsx` (new), `UserDetailPage.tsx`, `packages/ui/src/messages.tsx` -- the History tab and its three labels.
+- `tests/Isolation/Audit/TenantLogSearchTests.cs` -- `usr_` filter cases and malformed rows (bad, a `rol_` ID, upper case, nil).
+- `tests/browser/admin-user-detail.spec.ts` -- the History (Story 7.6) block: Viewer, Editor, empty, 503 and Retry, Load more with cursor, reload, no tab without `tenant.logs.read`, axe.
+
+**Review findings:** 19 findings: 4 low ones patched as 3 fixes, 11 low ones rejected and 4 disproved, each with its reason in the Review Triage Log. Nothing was deferred.
+- Patched: the unused `eventAnswer` mock hook removed; the nil `usr_` 400 row added; an overstated test comment corrected.
+- Rejected low: AC 1 and AC 2 not re-checked at the server on the History path (Story 7.5's tests prove the same endpoint); email-only events left out; whole Log paged rather than a short list; Retry on a 403; no error reference on the Load more banner (twice); focus return not asserted; `loadFailed` wording; no Actor column; `usr_` not combined with other filters at the server.
+
+**Follow-up review recommended:** false. Only low entries were patched (low 4 in 3 fixes; medium 0; high 0).
+
+**Verification:**
+- The implementer built in the `gatekeep/dev:local` container: `dotnet build Gatekeep.slnx` 0 warnings, 0 errors; `pnpm -r build` passed; after the patches `dotnet build tests/Isolation` 0 warnings, 0 errors.
+- No tests run locally (project rule). CI runs the full suite on PR #93, and the PR merges only on green.
+
+**Residual risks:**
+- History isn't read again after an action on the same page (Block, Revoke): its list refreshes on Retry or when the tab is opened again.
+- The browser specs mock the API; the role-to-`raw` rule rests on Story 7.5's server tests of the same endpoint.

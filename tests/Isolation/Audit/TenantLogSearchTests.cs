@@ -54,7 +54,8 @@ public sealed class TenantLogSearchTests(PostgresFixture postgres)
             events[$"{prefix}6"] = await InsertEventAsync(host, tenant, 6, "sessions.session.started", "user", user2, "user", user2, Email, "198.51.100.7", "Agent/1.0");
         }
 
-        // A User only Tenant B's Log names (Story 7.6): their usr_ ID finds nothing through A.
+        // A usr_ ID with no event in A (Story 7.6): an empty list. The isolation proof is user1's usr_ ID
+        // below, whose events are in both Tenants, returning only a1.
         var userOfB = Guid.CreateVersion7();
         await InsertEventAsync(host, b, 7, "sessions.session.started", "user", userOfB, "user", userOfB);
 
@@ -214,6 +215,7 @@ public sealed class TenantLogSearchTests(PostgresFixture postgres)
         "?user=a@b@c",
         "?user=%7B7c9e6679-7425-40de-944b-e07fc1f90ae7%7D",
         "?user=usr_bad",
+        "?user=usr_" + new string('a', 26),
         $"?user={PublicId.Format(PublicIdType.Role, Guid.Parse("01900000-0000-7000-8000-0000000007a8"))}",
         $"?user={PublicId.Format(PublicIdType.User, Guid.Parse("01900000-0000-7000-8000-0000000007a8")).ToUpperInvariant()}",
         "?application=a@b.test",

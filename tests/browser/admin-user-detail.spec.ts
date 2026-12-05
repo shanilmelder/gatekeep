@@ -253,8 +253,6 @@ interface State {
   logsAnswer: ((route: Route) => Promise<void>) | null;
   /** Whether an opened event's answer carries raw, as the server sends it to an Editor or Owner (Story 7.6). */
   raw: boolean;
-  /** Answers an event read before the default, such as a 503 (Story 7.6). */
-  eventAnswer: ((route: Route) => Promise<void>) | null;
 }
 
 interface Action {
@@ -328,7 +326,6 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     history: historyEvents(3),
     logsAnswer: null,
     raw: false,
-    eventAnswer: null,
     ...initial,
   };
   /** A User's Roles, by name, and its effective Permissions, distinct, by API name then value, as the server answers. */
@@ -512,7 +509,6 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
       if (pathname.startsWith(`${LOGS_API}/`) && method === 'GET') {
         const id = decodeURIComponent(pathname.slice(LOGS_API.length + 1));
         eventReads.push(id);
-        if (state.eventAnswer) return state.eventAnswer(route);
         const event = state.history.find((e) => e.id === id);
         return event ? json(route, 200, opened(event, state.raw)) : problem(route, 404, 'not_found');
       }
