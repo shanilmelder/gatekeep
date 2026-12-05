@@ -581,7 +581,7 @@ internal static class AdminApi
                 new QueryParameter(TenantLogsApi.TypeQuery, "One event type code, {domain}.{object}.{action}, as docs/audit-events.md publishes it."),
                 new QueryParameter(
                     TenantLogsApi.UserQuery,
-                    "A User: their UUID, or an email, which resolves first to the User references on this Tenant's events whose detail holds exactly it. Events whose Actor or target is that User."),
+                    "A User: their UUID, their usr_ public ID, or an email, which resolves first to the User references on this Tenant's events whose detail holds exactly it. Events whose Actor or target is that User."),
                 new QueryParameter(TenantLogsApi.ApplicationQuery, "An Application's UUID: events whose Actor or target is that client."),
                 new QueryParameter(TenantLogsApi.OutcomeQuery, "success or failure: the events whose type the catalogue gives that outcome."),
                 new QueryParameter(TenantLogsApi.FromQuery, "An ISO 8601 instant with Z or an offset: events at or after it."),
@@ -596,7 +596,7 @@ internal static class AdminApi
                 "target as internal references; never its detail, so no IP address, User-Agent or email. Every parameter is optional, " +
                 "at most once, and they combine; each filters an indexed envelope column. nextCursor is the last event's ID when an " +
                 "older page follows, else null; pass it back as cursor with the same filters. A parameter sent twice or empty, an " +
-                "unknown outcome, a code that isn't three lower-case parts, a User that is neither a UUID nor an email, an Application " +
+                "unknown outcome, a code that isn't three lower-case parts, a User that is not a UUID, a usr_ ID or an email, an Application " +
                 "that isn't a UUID, a time that isn't an instant, from not before to, or a malformed cursor is 400 invalid_request. An " +
                 "email no event names, like any search that matches nothing, is an empty list. A malformed, unknown or role-less " +
                 "Tenant is 403 access_denied, audited as every Tenant capability refusal is.")

@@ -1322,6 +1322,10 @@ export interface Messages {
   rbacStatusOn: string;
   rbacStatusOff: string;
   rbacApiSettings: string;
+  /** Story 7.6: a User's History tab, the User's events newest first. */
+  userTabHistory: string;
+  userHistoryCaption: string;
+  userHistoryEmpty: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -2282,6 +2286,9 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   rbacStatusOn: 'RBAC is on for this API.',
   rbacStatusOff: 'RBAC is off for this API: its tokens carry no permissions.',
   rbacApiSettings: 'API settings',
+  userTabHistory: 'History',
+  userHistoryCaption: "The user's events",
+  userHistoryEmpty: 'No events yet',
 });
 
 /**
