@@ -2,6 +2,7 @@ using System.Globalization;
 using Gatekeep.Kernel.Audit;
 using Gatekeep.Kernel.Jobs;
 using Gatekeep.Kernel.Limits;
+using Gatekeep.Kernel.Secrets;
 using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Directory.Contracts;
@@ -97,11 +98,18 @@ internal static class ProtocolServer
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IPasswordHashGate>()),
             // Story 6.1: the Passkey offer, verified by the host's stateless WebAuthn adapter, its notice through the enqueuer.
+            // Story 6.2: a first Passkey's Recovery Codes through the host's custody, when it has one.
             AuthenticationContract.CreatePasskeyOffer(
                 provider.GetRequiredService<IAuditAppender>(),
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
-                provider.GetRequiredService<IWebAuthnVerifier>())));
+                provider.GetRequiredService<IWebAuthnVerifier>(),
+                provider.GetService<IKeyCustody>()),
+            // Story 6.2: "Save your recovery codes", decrypting the pending set through the same custody.
+            AuthenticationContract.CreateRecoveryCodeOffer(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetService<IKeyCustody>())));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

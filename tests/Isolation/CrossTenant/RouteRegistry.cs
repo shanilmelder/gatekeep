@@ -219,6 +219,10 @@ public static class RouteRegistry
         new("POST", "/login/api/passkey", CaseKind.HostResolved),
         new("POST", "/login/api/passkey/skip", CaseKind.HostResolved),
 
+        // Story 6.2: "Save your recovery codes"'s reveal and Continue, each on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/recovery-codes", CaseKind.HostResolved),
+        new("POST", "/login/api/recovery-codes/confirm", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

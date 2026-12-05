@@ -40,6 +40,7 @@ public sealed class EventClassTests(PostgresFixture postgres)
         [TenantLogClass.SignIn] = ProveSignInAsync,
         [TenantLogClass.PasswordReset] = ProvePasswordResetAsync,
         [TenantLogClass.Factor] = ProveFactorAsync,
+        [TenantLogClass.RecoveryCode] = ProveRecoveryCodeAsync,
     };
 
     [Fact]
@@ -401,6 +402,9 @@ public sealed class EventClassTests(PostgresFixture postgres)
             + $"VALUES ('{tenantId}', '{transactionId}', 'Proof', 'machine', ARRAY['client_credentials'], now())"
             + "; INSERT INTO user_session (tenant_id, id, user_id, id_hash, amr, auth_time, idle_expires_at, absolute_expires_at, created_at) "
             + $"VALUES ('{tenantId}', '{sessionId}', '{userId}', sha256('proof'), ARRAY['pwd'], now(), now() + interval '1 hour', now() + interval '8 hours', now())"
+            // Story 6.2: the User already holds confirmed Recovery Codes, so the Passkey issues none and needs no custody.
+            + "; INSERT INTO recovery_code (tenant_id, id, user_id, code_hmac, hmac_key_version, confirmed_at) "
+            + $"VALUES ('{tenantId}', gen_random_uuid(), '{userId}', sha256('proof-code'), 1, now())"
             + "; INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, completed_steps, "
             + "authenticated_session_id, passkey_challenge_sha256, passkey_challenge_expires_at) "
             + $"VALUES ('{tenantId}', '{transactionId}', '{transactionId}', sha256('binding'), '{{}}', now(), now() + interval '30 minutes', "
@@ -410,7 +414,8 @@ public sealed class EventClassTests(PostgresFixture postgres)
             AuditContract.CreateAppender(),
             TimeProvider.System,
             Gatekeep.Modules.Operations.Contracts.OperationsContract.CreateEnqueuer(Gatekeep.Modules.Operations.Contracts.OperationsContract.ProductionRegistry, custody: null),
-            new AcceptingVerifier());
+            new AcceptingVerifier(),
+            custody: null);
         var transaction = new Gatekeep.Modules.Authentication.Contracts.SignInTransaction(
             transactionId,
             transactionId,
@@ -440,6 +445,62 @@ public sealed class EventClassTests(PostgresFixture postgres)
             await scope.CommitAsync(CancellationToken.None);
         }
 
+        return (database, tenantId);
+    }
+
+    /// <summary>
+    /// Story 6.2: a User's confirmation, as <c>gk_hosted</c>, of the Recovery Codes their first Passkey issued writes
+    /// <c>identity.recovery_codes.issued</c>. Confirming decrypts nothing, so no custody is needed; <c>RecoveryCodeIssueTests</c>
+    /// drives the whole issue, reveal and confirmation through Hosted Login with the real OpenBao.
+    /// </summary>
+    private static async Task<(string Database, Guid TenantId)> ProveRecoveryCodeAsync(PostgresFixture postgres)
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        var tenantId = Guid.CreateVersion7();
+        var userId = Guid.CreateVersion7();
+        var sessionId = Guid.CreateVersion7();
+        var transactionId = Guid.CreateVersion7();
+        string[] steps = ["signup", "registered", "authenticated", "passkey_offered", "passkey", "recovery_codes_offered"];
+        var stepList = string.Join(", ", steps.Select(step => $"'{step}'"));
+        await PostgresFixture.ExecuteAsync(
+            postgres.SuperuserConnection(database),
+            TestTenants.InsertSql(tenantId)
+            + $"; INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{tenantId}', '{userId}', 'codes.proof@example.com', now())"
+            + "; INSERT INTO application (tenant_id, id, name, kind, grant_types, created_at) "
+            + $"VALUES ('{tenantId}', '{transactionId}', 'Proof', 'machine', ARRAY['client_credentials'], now())"
+            + "; INSERT INTO user_session (tenant_id, id, user_id, id_hash, amr, auth_time, idle_expires_at, absolute_expires_at, created_at) "
+            + $"VALUES ('{tenantId}', '{sessionId}', '{userId}', sha256('proof'), ARRAY['pwd'], now(), now() + interval '1 hour', now() + interval '8 hours', now())"
+            + "; INSERT INTO recovery_code (tenant_id, id, user_id, code_hmac, hmac_key_version) "
+            + $"SELECT '{tenantId}', gen_random_uuid(), '{userId}', sha256(convert_to(n::text, 'UTF8')), 1 FROM generate_series(1, 8) AS n"
+            + "; INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, completed_steps, "
+            + "authenticated_session_id, recovery_codes_ciphertext) "
+            + $"VALUES ('{tenantId}', '{transactionId}', '{transactionId}', sha256('binding'), '{{}}', now(), now() + interval '30 minutes', "
+            + $"ARRAY[{stepList}], '{sessionId}', 'vault:v1:AAAA')");
+
+        var offer = Gatekeep.Modules.Authentication.Contracts.AuthenticationContract.CreateRecoveryCodeOffer(
+            AuditContract.CreateAppender(), TimeProvider.System, custody: null);
+        var transaction = new Gatekeep.Modules.Authentication.Contracts.SignInTransaction(
+            transactionId,
+            transactionId,
+            new Dictionary<string, string>(),
+            steps,
+            1,
+            null,
+            sessionId,
+            DateTimeOffset.UtcNow.AddMinutes(30),
+            null,
+            userId,
+            RecoveryCodesCiphertext: new Gatekeep.Kernel.Secrets.KeyCiphertext("vault:v1:AAAA"));
+
+        await using var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Hosted, database));
+        await using (var scope = await TenantScope.BeginAsync(source, tenantId, CancellationToken.None))
+        {
+            await offer.ConfirmAsync(scope.CreateCommandContext(), transaction, CancellationToken.None);
+            await scope.CommitAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(8L, await PostgresFixture.ScalarAsync<long>(
+            postgres.SuperuserConnection(database), $"SELECT count(*) FROM recovery_code WHERE tenant_id = '{tenantId}' AND confirmed_at IS NOT NULL"));
         return (database, tenantId);
     }
 

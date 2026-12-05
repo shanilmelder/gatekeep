@@ -1,6 +1,7 @@
 // Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3): Continue, Keep going, sign-up's, the Password step's, reset's,
-// Log out and Set password, and from Story 6.1 the Passkey offer's. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
-// with a step, which the client renders as it renders the page's own. The browser sends the Origin and the HttpOnly
+// Log out and Set password, from Story 6.1 the Passkey offer's, and from Story 6.2 the Recovery Codes' reveal and Continue. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
+// with a step, which the client renders as it renders the page's own; only the Recovery Codes' reveal may answer with the codes
+// instead, which the client keeps in memory only. The browser sends the Origin and the HttpOnly
 // transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
 // password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's.
 
@@ -63,6 +64,14 @@ export const PASSKEY_OPTIONS_PATH = '/login/api/passkey/options';
 export const PASSKEY_PATH = '/login/api/passkey';
 export const PASSKEY_SKIP_PATH = '/login/api/passkey/skip';
 
+/** Story 6.2: the Recovery Codes' reveal, and "Save your recovery codes"' Continue. */
+export const RECOVERY_CODES_PATH = '/login/api/recovery-codes';
+export const RECOVERY_CODES_CONFIRM_PATH = '/login/api/recovery-codes/confirm';
+
+/** The number of Recovery Codes in a set, and the shape each is shown in (Story 6.2). */
+export const RECOVERY_CODE_COUNT = 8;
+const RECOVERY_CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
+
 /** The header the CSRF token goes in. */
 export const CSRF_HEADER = 'X-Gatekeep-CSRF';
 
@@ -89,27 +98,29 @@ type ApiPath =
   | typeof SETUP_COMPLETE_PATH
   | typeof PASSKEY_OPTIONS_PATH
   | typeof PASSKEY_PATH
-  | typeof PASSKEY_SKIP_PATH;
+  | typeof PASSKEY_SKIP_PATH
+  | typeof RECOVERY_CODES_PATH
+  | typeof RECOVERY_CODES_CONFIRM_PATH;
 
-async function post(path: ApiPath, body: object, csrfToken: string, tenant: string): Promise<Step> {
-  let response: Response;
+/** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
+async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
   try {
-    response = await fetch(path, {
+    const response = await fetch(path, {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json', [CSRF_HEADER]: csrfToken },
       body: JSON.stringify(body),
     });
+    return (await response.json()) as unknown;
   } catch {
-    return invalidStep(tenant, REQUEST_FAILED);
+    return undefined;
   }
+}
 
-  try {
-    return parseStep(await response.json(), tenant);
-  } catch {
-    return invalidStep(tenant, REQUEST_FAILED);
-  }
+async function post(path: ApiPath, body: object, csrfToken: string, tenant: string): Promise<Step> {
+  const parsed = await request(path, body, csrfToken);
+  return parsed === undefined ? invalidStep(tenant, REQUEST_FAILED) : parseStep(parsed, tenant);
 }
 
 /** Continue: the email as typed, at the Login step's version. */
@@ -217,4 +228,26 @@ export function postPasskey(stepVersion: number, credential: PasskeyCredential, 
 /** Story 6.1: the Passkey offer's "Not now". */
 export function postPasskeySkip(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
   return post(PASSKEY_SKIP_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.2: the Recovery Codes, in order, or the step the server answered with in their place. */
+export type RecoveryCodesReveal = { codes: string[] } | { step: Step };
+
+/**
+ * Story 6.2: the pending Recovery Codes, at the step's version. The answer is the codes, exactly 8 in their shown shape, or a
+ * step (the current one, or an error), which the client shows as any other.
+ */
+export async function postRecoveryCodesReveal(stepVersion: number, csrfToken: string, tenant: string): Promise<RecoveryCodesReveal> {
+  const parsed = await request(RECOVERY_CODES_PATH, { stepVersion }, csrfToken);
+  if (parsed === undefined) return { step: invalidStep(tenant, REQUEST_FAILED) };
+  const codes = typeof parsed === 'object' && parsed !== null && 'codes' in parsed ? (parsed as { codes: unknown }).codes : undefined;
+  if (codes === undefined) return { step: parseStep(parsed, tenant) };
+  return Array.isArray(codes) && codes.length === RECOVERY_CODE_COUNT && codes.every((code) => typeof code === 'string' && RECOVERY_CODE.test(code))
+    ? { codes: [...(codes as string[])] }
+    : { step: invalidStep(tenant, REQUEST_FAILED) };
+}
+
+/** Story 6.2: "Save your recovery codes"' Continue, with whether the saved box is ticked. */
+export function postRecoveryCodesConfirm(stepVersion: number, saved: boolean, csrfToken: string, tenant: string): Promise<Step> {
+  return post(RECOVERY_CODES_CONFIRM_PATH, { stepVersion, saved }, csrfToken, tenant);
 }

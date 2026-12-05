@@ -68,6 +68,8 @@ internal static class UserPurge
         "password_history",
         // Story 6.1: a User's Passkeys.
         "webauthn_credential",
+        // Story 6.2: a User's Recovery Codes.
+        "recovery_code",
         "user",
     ];
 

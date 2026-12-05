@@ -1,0 +1,26 @@
+/*
+ * Story 6.2: Recovery Codes, two columns of mono codes in a dashed well (recovery-code-block). Read in order, down
+ * the first column and then the second.
+ */
+
+.list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(4, auto);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gk-space-8) var(--gk-space-16);
+  margin: 0;
+  padding: var(--gk-space-12) var(--gk-space-16);
+  list-style: none;
+  background: var(--gk-recovery-code-block-background);
+  border: 1px var(--gk-recovery-code-block-border-style) var(--gk-recovery-code-block-border);
+  border-radius: var(--gk-radius-control);
+}
+
+.code {
+  font-family: var(--gk-recovery-code-block-font-family);
+  font-size: var(--gk-recovery-code-block-font-size);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  user-select: all;
+}

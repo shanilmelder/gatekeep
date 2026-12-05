@@ -88,6 +88,15 @@
 // - POST /login/api/passkey/skip: the same redirect step.
 // - POST /login/api/transaction/extend from the offer: the offer with a fresh life.
 //
+// Story 6.2: recovery_codes is "Save your recovery codes" after a first Passkey. The step holds no code. The stubbed requests
+// answer as Host.Hosted does:
+// - POST /login/api/recovery-codes: { codes: RECOVERY_CODES }, the one answer that is not a step.
+// - POST /login/api/recovery-codes/confirm: with saved true, a redirect step to /login/?fixture=generic_error; otherwise the
+//   step again with recovery_codes_unsaved.
+// - POST /login/api/transaction/extend from the step: the step with a fresh life.
+// recovery_codes_reveal_failing is the same step whose reveal answers 503 Generic error (temporarily_unavailable), as a key
+// custody failure does, and recovery_codes_reveal_malformed one whose reveal answers a codes array that isn't a set.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -379,6 +388,31 @@ function createdHere(credential, origin) {
   }
 }
 
+/** Story 6.2: "Save your recovery codes"' CSRF token, and those of the steps whose reveal fails or answers a malformed set. */
+export const RECOVERY_CSRF = 'fixture-csrf-recovery-codes';
+export const RECOVERY_FAIL_CSRF = 'fixture-csrf-recovery-codes-fail';
+export const RECOVERY_MALFORMED_CSRF = 'fixture-csrf-recovery-codes-malformed';
+
+/** Story 6.2: the codes the stubbed reveal answers with, in order. */
+export const RECOVERY_CODES = Object.freeze([
+  '0A1B-2C3D',
+  '4E5F-6G7H',
+  '8J9K-MNPQ',
+  'RSTV-WXYZ',
+  'Z9Y8-X7W6',
+  'V5T4-S3R2',
+  'Q1P0-NMKJ',
+  'HGFE-DCBA',
+]);
+
+const recoveryCodes = (error = null, csrfToken = RECOVERY_CSRF) => ({
+  step: 'recovery_codes',
+  stepVersion: 6,
+  expiresInSeconds: LIFE,
+  data: { tenant: 'Northwind', error },
+  csrfToken,
+});
+
 /** Story 5.4: Blocked account, with no transaction step and no CSRF token. */
 const blocked = { step: 'blocked', stepVersion: 1, expiresInSeconds: null, data: { tenant: 'Northwind' }, csrfToken: null };
 
@@ -416,6 +450,9 @@ const fixtures = {
   blocked: JSON.stringify(blocked),
   passkey: JSON.stringify(passkey()),
   passkey_refusing: JSON.stringify(passkey(null, null, PASSKEY_REFUSE_CSRF)),
+  recovery_codes: JSON.stringify(recoveryCodes()),
+  recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
+  recovery_codes_reveal_malformed: JSON.stringify(recoveryCodes(null, RECOVERY_MALFORMED_CSRF)),
   logout: JSON.stringify(logout()),
   logout_redirect: JSON.stringify(logout(ID_TOKEN_HINT, APP_LOGOUT_URL, LOGOUT_STATE)),
   logged_out: JSON.stringify(loggedOut()),
@@ -464,6 +501,7 @@ function stepPage(fixture) {
 function answer(pathname, body, csrf, origin) {
   if (pathname === '/login/api/transaction/extend') {
     if (csrf === PASSKEY_CSRF || csrf === PASSKEY_REFUSE_CSRF) return passkey(null, null, csrf);
+    if (csrf === RECOVERY_CSRF || csrf === RECOVERY_FAIL_CSRF || csrf === RECOVERY_MALFORMED_CSRF) return recoveryCodes(null, csrf);
     if (csrf === SIGNUP_CSRF) return signup('new.user@example.com');
     if (csrf === VERIFY_CSRF) return verifyEmail();
     if (csrf === PASSWORD_CSRF) return password();
@@ -517,6 +555,12 @@ function answer(pathname, body, csrf, origin) {
         : passkey('passkey_failed', null, csrf);
     case '/login/api/passkey/skip':
       return { step: 'redirect', stepVersion: 5, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null };
+    case '/login/api/recovery-codes':
+      return csrf === RECOVERY_MALFORMED_CSRF ? { codes: ['0A1B-2C3D', 'not a code'] } : { codes: [...RECOVERY_CODES] };
+    case '/login/api/recovery-codes/confirm':
+      return body.saved === true
+        ? { step: 'redirect', stepVersion: 7, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
+        : recoveryCodes('recovery_codes_unsaved', csrf);
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -537,7 +581,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one and Story 6.1's three. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three and Story 6.2's two. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -559,6 +603,8 @@ const API_PATHS = new Set([
   '/login/api/passkey/options',
   '/login/api/passkey',
   '/login/api/passkey/skip',
+  '/login/api/recovery-codes',
+  '/login/api/recovery-codes/confirm',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -567,7 +613,7 @@ const OK_FIXTURES = new Set([
   'email_verified_app', 'email_verified_close', 'link_expired', 'link_sent', 'password', 'password_long',
   'forgot_password', 'reset_link_sent', 'reset_password', 'reset_link_expired', 'password_changed_login', 'password_changed_close',
   'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked', 'passkey',
-  'passkey_refusing',
+  'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -598,7 +644,7 @@ const server = createServer((request, response) => {
               ? [LOGOUT_CSRF]
               : url.pathname === '/login/api/setup/complete'
                 ? [SETUP_CSRF]
-                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF];
+                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {
@@ -609,6 +655,10 @@ const server = createServer((request, response) => {
       if ((url.pathname === '/login/api/signup' || url.pathname === '/login/api/password') && body?.password === 'rate-limited') {
         const limited = { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } };
         return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
+      }
+      // Story 6.2: a key custody failure at the reveal, as Host.Hosted answers it.
+      if (url.pathname === '/login/api/recovery-codes' && presented === RECOVERY_FAIL_CSRF) {
+        return json(503, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } });
       }
       return json(200, answer(url.pathname, body ?? {}, presented, origin));
     });

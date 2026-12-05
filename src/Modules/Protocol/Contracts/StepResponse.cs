@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Gatekeep.Kernel.Secrets;
 using Microsoft.AspNetCore.Http;
 
 namespace Gatekeep.Modules.Protocol.Contracts;
@@ -179,6 +180,15 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.Passkey, stepVersion, expiresInSeconds, new PasskeyData(tenant, error, options), csrfToken);
 
     /// <summary>
+    /// "Save your recovery codes" (Story 6.2): after a first enrolment issued the User's Recovery Codes, at
+    /// <paramref name="stepVersion"/> with the transaction's CSRF token. It holds no code: the client asks for them at
+    /// <see cref="ProtocolContract.RecoveryCodesPath"/>. <paramref name="error"/> is <see cref="RecoveryCodesErrors.Unsaved"/>
+    /// after Continue without "I've saved these codes".
+    /// </summary>
+    public static StepResponse RecoveryCodes(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null) =>
+        new(StepNames.RecoveryCodes, stepVersion, expiresInSeconds, new RecoveryCodesData(tenant, error), csrfToken);
+
+    /// <summary>
     /// A redirect (Story 4.2): the client follows <paramref name="location"/>, a same-origin path, with a top-level
     /// GET. It leaves the step and needs no CSRF token.
     /// </summary>
@@ -241,6 +251,9 @@ public static class StepNames
 
     /// <summary>The Passkey offer, "Create a passkey", after a sign-up's verified email (Story 6.1).</summary>
     public const string Passkey = "passkey";
+
+    /// <summary>"Save your recovery codes", after a first enrolment (Story 6.2).</summary>
+    public const string RecoveryCodes = "recovery_codes";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -319,6 +332,13 @@ public static class PasskeyErrors
 {
     /// <summary>"That passkey didn't work. Try again or use another method.", alike for every refusal.</summary>
     public const string Failed = "passkey_failed";
+}
+
+/// <summary>The code "Save your recovery codes"'s error is sent as (Story 6.2).</summary>
+public static class RecoveryCodesErrors
+{
+    /// <summary>"Confirm you've saved your codes.": Continue without "I've saved these codes somewhere safe".</summary>
+    public const string Unsaved = "recovery_codes_unsaved";
 }
 
 /// <summary>Where Email verified's page goes on (Story 4.7).</summary>
@@ -422,6 +442,28 @@ public sealed record PasskeyAuthenticatorSelectionData(string ResidentKey, strin
 /// <summary>An existing credential the authenticator mustn't hold: its base64url ID and the transports it reported.</summary>
 public sealed record PasskeyCredentialData(string Type, string Id, IReadOnlyList<string> Transports);
 
+/// <summary>"Save your recovery codes"'s props (Story 6.2): the Tenant's display name and an error's code, or null. Never a code.</summary>
+public sealed record RecoveryCodesData(string Tenant, string? Error);
+
+/// <summary>
+/// The pending Recovery Codes, revealed (Story 6.2, AD-24): <c>{codes}</c>, each <c>XXXX-XXXX</c>, in order, in the one kind of
+/// response that ever holds them, sent <c>no-store</c>. It is never embedded in a page, and once the User confirms them no
+/// response holds them again.
+/// </summary>
+public sealed class RecoveryCodesReveal
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public required RevealOnce<string[]> Codes { get; init; }
+
+    /// <summary>The response as JSON, with camelCase names.</summary>
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+}
+
 /// <summary>A redirect's props (Story 4.2): the Tenant's display name and the same-origin path the client goes to.</summary>
 public sealed record RedirectData(string Tenant, string Location);
 
@@ -446,4 +488,10 @@ public interface IStepPages
     /// <c>no-store</c> and the same AD-21 headers, with <paramref name="statusCode"/>.
     /// </summary>
     Task WriteJsonAsync(HttpContext http, int statusCode, StepResponse step, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes the revealed Recovery Codes alone (Story 6.2), as Hosted Login's API answers: 200, <c>application/json</c>,
+    /// <c>no-store</c> and the same AD-21 headers.
+    /// </summary>
+    Task WriteRevealAsync(HttpContext http, RecoveryCodesReveal reveal, CancellationToken cancellationToken);
 }
