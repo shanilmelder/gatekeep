@@ -1769,11 +1769,13 @@ internal static class AdminApi
             .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantRolesManage))
             .WithName("DeleteRole")
             .WithTags(TenantTag)
-            .WithSummary("Delete a Role and every Permission it holds.")
+            .WithSummary("Delete a Role, every Permission it holds and every assignment of it.")
             .WithDescription(
                 "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no " +
-                "body. In one transaction it deletes the Permissions the Role holds, then the Role, and writes " +
-                "directory.role.deleted by the caller: 204. A roleId that isn't a rol_ ID, names no Role of this Tenant or " +
+                "body. In one transaction it removes the Role from every User holding it, writing directory.user.role_removed " +
+                "by the caller for each, the User as target (Story 5.7); deletes the Permissions the Role holds, then the Role; " +
+                "and writes directory.role.deleted by the caller: 204. Those Users' next tokens no longer carry the Role's " +
+                "Permissions. A roleId that isn't a rol_ ID, names no Role of this Tenant or " +
                 "names another Tenant's is the same 404 not_found.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -1883,7 +1885,8 @@ internal static class AdminApi
             .WithMetadata(
                 TenantApiEndpoint.Instance,
                 new RequiresCapability(AdminCapabilities.TenantUsersManage),
-                new PathParameter(UsersApi.UserRouteValue, UserIdDescription))
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription),
+                new PathParameter(UserRolesApi.RoleRouteValue, "The Role's public ID, as the User's Roles list it: rol_ and 26 base32 characters."))
             .WithName("RemoveUserRole")
             .WithTags(TenantTag)
             .WithSummary("Remove a Role from one of the path Tenant's Users.")
@@ -1903,7 +1906,10 @@ internal static class AdminApi
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
         app.MapGet("/api/v1/tenants/{tenantId}/apis/{apiId}/roles", static (HttpContext context, AdminApiServices services) => UserRolesApi.MatrixAsync(context, services))
-            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantConfigurationRead),
+                new PathParameter(UserRolesApi.ApiRouteValue, "The API's public ID, as the APIs list shows it: api_ and 26 base32 characters."))
             .WithName("GetApiRoles")
             .WithTags(TenantTag)
             .WithSummary("One of the path Tenant's APIs' RBAC matrix: its Permissions and the Roles that hold them.")

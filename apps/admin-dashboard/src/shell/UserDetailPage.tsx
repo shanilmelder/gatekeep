@@ -564,6 +564,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
                   user={{ id: ready.id, email: ready.email ?? null }}
                   canManage={canManage}
                   onGone={userGone}
+                  onForbidden={(failure) => setLoad({ kind: 'forbidden', failure })}
                 />
               ),
             },

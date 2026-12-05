@@ -273,6 +273,37 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
     }
 
     /// <summary>
+    /// Story 5.7: an abandoned sign-up's User an Admin assigned a Role is never removed by the expired-state purge, whose
+    /// delete <c>user_role</c>'s foreign key would refuse, undoing the whole run: the purge still removes everything else it
+    /// removes, the User and its Role stay, and once the Role is removed the User is purged as any abandoned sign-up.
+    /// </summary>
+    [Fact]
+    public async Task The_purge_never_removes_a_User_holding_a_Role_and_still_purges_the_rest()
+    {
+        var database = await DatabaseAsync();
+        var superuser = postgres.SuperuserConnection(database);
+        var holder = Guid.CreateVersion7();
+        var role = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            superuser,
+            // UserA's only link is long expired, so its pending credential and then UserA go, in the same run.
+            $"UPDATE one_time_token SET expires_at = now() - interval '2 hours' WHERE tenant_id = '{TenantA}'; "
+            + $"INSERT INTO \"user\" (tenant_id, id, email) VALUES ('{TenantA}', '{holder}', 'holder@example.com'); "
+            + $"INSERT INTO role (tenant_id, id, name, created_at) VALUES ('{TenantA}', '{role}', 'Support', now()); "
+            + $"INSERT INTO user_role (tenant_id, user_id, role_id) VALUES ('{TenantA}', '{holder}', '{role}')");
+
+        Assert.Equal(3, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
+        Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{UserA}'"));
+        Assert.Equal(1L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{holder}'"));
+        Assert.Equal(1L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM user_role WHERE user_id = '{holder}'"));
+        Assert.Equal(0, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
+
+        await PostgresFixture.ExecuteAsync(superuser, $"DELETE FROM user_role WHERE user_id = '{holder}'");
+        Assert.Equal(1, await InTenantAsync(database, TableRegistry.Worker, TenantA, c => PurgeExpiredAsync(c)));
+        Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, $"SELECT count(*) FROM \"user\" WHERE id = '{holder}'"));
+    }
+
+    /// <summary>
     /// Story 5.5: <c>user_guard_update</c> keeps a deleted User deleted. gk_admin, which may set <c>deleted_at</c>, can neither
     /// clear it nor move it once set, and neither can the superuser; a live User's is set as Delete sets it.
     /// </summary>

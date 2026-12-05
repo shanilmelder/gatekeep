@@ -59,6 +59,8 @@ export interface UserRolesProps {
   canManage: boolean;
   /** The User is gone (404): the page says "This no longer exists." */
   onGone: () => void;
+  /** The read was refused (403 access_denied): the page is the forbidden page, as on the Role pages (Story 5.6). */
+  onForbidden: (failure: Failure) => void;
 }
 
 /**
@@ -66,9 +68,9 @@ export interface UserRolesProps {
  * with Remove, which confirms first, and Assign, a header action opening a modal with a Role select; "No roles assigned",
  * with Assign, when it holds none. Then the Effective permissions card, each Permission its Roles give it with its API,
  * noting an API whose RBAC is off; "No permissions" when none. Without tenant.users.manage there is neither Assign nor
- * Remove. Errors as on the Role pages (Story 5.6): a 404 is the User gone, a 403, a 401 or a failure a banner.
+ * Remove. Errors as on the Role pages (Story 5.6): a 404 is the User gone, a 403 the forbidden page, a 401 or a failure a banner.
  */
-export function UserRoles({ request, tenantId, user, canManage, onGone }: UserRolesProps) {
+export function UserRoles({ request, tenantId, user, canManage, onGone, onForbidden }: UserRolesProps) {
   const messages = useMessages();
   const toast = useToast();
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
@@ -82,6 +84,8 @@ export function UserRoles({ request, tenantId, user, canManage, onGone }: UserRo
   // The latest onGone, so a new callback from the page doesn't read the Roles again.
   const gone = useRef(onGone);
   gone.current = onGone;
+  const forbidden = useRef(onForbidden);
+  forbidden.current = onForbidden;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -98,6 +102,8 @@ export function UserRoles({ request, tenantId, user, canManage, onGone }: UserRo
       if (controller.signal.aborted) return;
       if (result?.ok && isUserRoles(result.data)) setLoad({ kind: 'ready', roles: result.data });
       else if (result !== null && !result.ok && result.status === 404) gone.current();
+      else if (result !== null && !result.ok && result.status === 403 && result.problem?.code === 'access_denied')
+        forbidden.current(failureOf(result));
       else setLoad({ kind: 'failed', failure: failureOf(result) });
     })();
 
@@ -271,6 +277,8 @@ export function UserRoles({ request, tenantId, user, canManage, onGone }: UserRo
               setAssigning(false);
               onGone();
             }}
+            onRolesRead={(read) => setLoad({ kind: 'ready', roles: read })}
+            onStale={readAgain}
           />
           <UserActionModal
             open={removing !== null}
@@ -293,8 +301,8 @@ export function UserRoles({ request, tenantId, user, canManage, onGone }: UserRo
   );
 }
 
-/** The modal's Roles: loading, or those the User doesn't hold, or why not. */
-type Choices = { kind: 'loading' } | { kind: 'ready'; choices: RoleResponse[] } | { kind: 'failed'; failure: Failure };
+/** The modal's Roles: loading, every Role of the Tenant (those the User holds are left out as it renders), or why not. */
+type Choices = { kind: 'loading' } | { kind: 'ready'; roles: RoleResponse[] } | { kind: 'failed'; failure: Failure };
 
 /**
  * The most pages of Roles the modal reads: 50 a page, so the first 1,000 Roles. Past this the modal stops reading rather
@@ -333,6 +341,10 @@ interface AssignRoleModalProps {
   onAssigned: () => void;
   /** The User is gone. */
   onGone: () => void;
+  /** The User's Roles as a re-check read them: the tab shows them, and the modal offers what they leave. */
+  onRolesRead: (roles: UserRolesResponse) => void;
+  /** The User's Roles changed since the tab read them: the tab reads them again, and the modal offers what they leave. */
+  onStale: () => void;
 }
 
 /**
@@ -340,7 +352,7 @@ interface AssignRoleModalProps {
  * "No roles to assign." with a link to Roles. A Role held since, one gone since, or the 50-Role limit shows inline; a
  * Role gone since reads the Roles again.
  */
-function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAssigned, onGone }: AssignRoleModalProps) {
+function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAssigned, onGone, onRolesRead, onStale }: AssignRoleModalProps) {
   const messages = useMessages();
   const [choices, setChoices] = useState<Choices>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -354,6 +366,18 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
   const inFlight = useRef(false);
   // A refusal's field: focused once the send is over and the select is enabled again, not while it is disabled.
   const focusAfter = useRef(false);
+  // Aborted when the modal closes: a re-check answering after it is ignored.
+  const session = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const controller = new AbortController();
+    session.current = controller;
+    return () => {
+      controller.abort();
+      if (session.current === controller) session.current = null;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (pending || !focusAfter.current) return;
@@ -370,10 +394,10 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
     void (async () => {
       const read = await readRoles(request, tenantId, controller.signal);
       if (controller.signal.aborted) return;
-      setChoices('failure' in read ? { kind: 'failed', failure: read.failure } : { kind: 'ready', choices: assignableRoles(read.roles, held) });
+      setChoices('failure' in read ? { kind: 'failed', failure: read.failure } : { kind: 'ready', roles: read.roles });
     })();
     return () => controller.abort();
-  }, [open, request, tenantId, held, attempt]);
+  }, [open, request, tenantId, attempt]);
 
   function reset() {
     setRoleId('');
@@ -387,7 +411,8 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
     onClose();
   }
 
-  const listed = choices.kind === 'ready' ? choices.choices : [];
+  // Those the User doesn't hold, as the tab last read them: a Role it holds since leaves the select once the tab reads again.
+  const listed = choices.kind === 'ready' ? assignableRoles(choices.roles, held) : [];
 
   async function submit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -402,14 +427,27 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
     setPending(true);
     setFailure(null);
     setRoleError(null);
+    const signal = session.current?.signal;
     let answer;
     try {
       answer = await request('post', () => api.assignUserRole(tenantId, userId, { role: roleId }));
     } catch {
       answer = null;
     }
+
+    // A 404 is the User gone, or the Role: the User's Roles read again say which. The send stays pending until they answer,
+    // and an answer after the modal closed is ignored.
+    let recheck = null;
+    if (answer?.status === 404) {
+      try {
+        recheck = await request('get', () => api.listUserRoles(tenantId, userId), signal);
+      } catch {
+        recheck = null;
+      }
+    }
     inFlight.current = false;
     setPending(false);
+    if (signal?.aborted) return;
 
     if (answer?.ok) {
       reset();
@@ -423,18 +461,19 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
     }
     const problem = answer && !answer.ok ? answer.problem : null;
     if (answer?.status === 404) {
-      // The User is gone, or the Role: the User's Roles read again say which.
-      let reread;
-      try {
-        reread = await request('get', () => api.listUserRoles(tenantId, userId));
-      } catch {
-        reread = null;
-      }
-      if (reread !== null && !reread.ok && reread.status === 404) {
+      if (recheck !== null && !recheck.ok && recheck.status === 404) {
         reset();
         onGone();
         return;
       }
+      if (!recheck?.ok || !isUserRoles(recheck.data)) {
+        // The re-check itself failed: nothing says the Role is gone, so the failure banner, with the choice kept.
+        const failed = failureOf(recheck);
+        setFailure({ code: failed.code || 'unavailable', traceId: failed.traceId });
+        return;
+      }
+      // The User is there, so the Role is gone: the tab shows the User's Roles as read, and the Roles are read again.
+      onRolesRead(recheck.data);
       setRoleError(messages.userRoleAssignUnknown);
       setRoleId('');
       focusAfter.current = true;
@@ -447,8 +486,11 @@ function AssignRoleModal({ open, request, tenantId, userId, held, onClose, onAss
       return;
     }
     if (answer?.status === 409 && problem?.code === 'user_role_taken') {
+      // Held since the tab read: the tab reads the Roles again, so the card shows it and the select no longer offers it.
       setRoleError(messages.userRoleAssignTaken);
+      setRoleId('');
       focusAfter.current = true;
+      onStale();
       return;
     }
     if (answer?.status === 400 && problem?.code === 'user_role_invalid' && problem.errors?.some((e) => e.field === 'roles')) {

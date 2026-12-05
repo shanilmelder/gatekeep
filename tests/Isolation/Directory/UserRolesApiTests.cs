@@ -73,8 +73,9 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
     }
 
     /// <summary>
-    /// The read orders Roles by name, and lists each effective Permission once however many Roles hold it, by API name then
-    /// value, each with its API's RBAC setting.
+    /// The read orders Roles by name, compared case-insensitively, and lists each effective Permission once however many
+    /// Roles hold it, by API name, compared case-insensitively, then value, each with its API's RBAC setting. The names
+    /// ("alpha" before "Beta") order differently by code point, so only the case-insensitive order passes.
     /// </summary>
     [Fact]
     public async Task The_read_orders_Roles_by_name_and_lists_each_Permission_once_by_API_name_then_value()
@@ -82,11 +83,11 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
         await using var host = await AdminHost.StartAsync(postgres);
         var tenant = await TenantAsync(host);
         var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, "editor");
-        var zeta = await CreateApiAsync(host, cookie, csrf, tenant, "Zeta", "https://zeta.example.com", ("z:read", ""));
-        var alpha = await CreateApiAsync(host, cookie, csrf, tenant, "Alpha", "https://alpha.example.com", ("b:write", ""), ("b:read", ""));
-        await PostgresFixture.ExecuteAsync(host.Superuser, $"UPDATE api SET rbac = true WHERE id = '{IdOf(alpha)}'");
-        var support = await CreateRoleAsync(host, cookie, csrf, tenant, "support", null, (zeta, "z:read"), (alpha, "b:read"));
-        var billing = await CreateRoleAsync(host, cookie, csrf, tenant, "Billing", null, (alpha, "b:read"), (alpha, "b:write"));
+        var lower = await CreateApiAsync(host, cookie, csrf, tenant, "alpha", "https://alpha.example.com", ("z:read", ""));
+        var upper = await CreateApiAsync(host, cookie, csrf, tenant, "Beta", "https://beta.example.com", ("b:write", ""), ("b:read", ""));
+        await PostgresFixture.ExecuteAsync(host.Superuser, $"UPDATE api SET rbac = true WHERE id = '{IdOf(upper)}'");
+        var support = await CreateRoleAsync(host, cookie, csrf, tenant, "Beta", null, (lower, "z:read"), (upper, "b:read"));
+        var billing = await CreateRoleAsync(host, cookie, csrf, tenant, "alpha", null, (upper, "b:read"), (upper, "b:write"));
         var user = await InsertUserAsync(host, tenant, "two.roles@x.test");
         foreach (var role in new[] { support, billing })
         {
@@ -96,9 +97,9 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
 
         using var read = await host.SendAsync(HttpMethod.Get, RolesPath(tenant, Public(user)), cookie);
         var json = await OkAsync(read);
-        Assert.Equal(["Billing", "support"], json.GetProperty("roles").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
+        Assert.Equal(["alpha", "Beta"], json.GetProperty("roles").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
         Assert.Equal(
-            ["Alpha b:read True", "Alpha b:write True", "Zeta z:read False"],
+            ["alpha z:read False", "Beta b:read True", "Beta b:write True"],
             json.GetProperty("permissions").EnumerateArray().Select(p =>
                 $"{p.GetProperty("api").GetProperty("name").GetString()} {p.GetProperty("value").GetString()} {p.GetProperty("api").GetProperty("rbac").GetBoolean()}"));
     }
@@ -238,6 +239,7 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
         Assert.Equal(1L, await host.ScalarAsync<long>(
             $"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenant}' AND type_code = '{Removed}' AND actor_id = '{editor}' "
             + $"AND target_kind = 'user' AND target_id = '{user}'"));
+        Assert.Equal(0L, await NoDetailAsync(host, Removed));
     }
 
     /// <summary>"Viewer": every read is 200; every write is 403 access_denied, audited, and nothing is written.</summary>
@@ -377,6 +379,8 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
                 $"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenant}' AND type_code = '{Removed}' AND actor_kind = 'admin' "
                 + $"AND actor_id = '{editor}' AND target_kind = 'user' AND target_id = '{user}'"));
         }
+
+        Assert.Equal(0L, await NoDetailAsync(host, Removed));
     }
 
     /// <summary>
@@ -428,8 +432,9 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
         var orders = await CreateApiAsync(host, cookie, csrf, tenant, "Orders", "https://orders.example.com", ("orders:write", "Write"), ("orders:read", "Read"), ("orders:audit", ""));
         var billingApi = await CreateApiAsync(host, cookie, csrf, tenant, "Billing", "https://billing.example.com", ("invoices:read", ""));
         await PostgresFixture.ExecuteAsync(host.Superuser, $"UPDATE api SET rbac = true WHERE id = '{IdOf(orders)}'");
-        var support = await CreateRoleAsync(host, cookie, csrf, tenant, "support", null, (orders, "orders:write"), (orders, "orders:read"));
-        var admins = await CreateRoleAsync(host, cookie, csrf, tenant, "Admins", null, (orders, "orders:read"), (billingApi, "invoices:read"));
+        // "alpha" before "Beta" only when compared case-insensitively: by code point "Beta" comes first.
+        var support = await CreateRoleAsync(host, cookie, csrf, tenant, "Beta", null, (orders, "orders:write"), (orders, "orders:read"));
+        var admins = await CreateRoleAsync(host, cookie, csrf, tenant, "alpha", null, (orders, "orders:read"), (billingApi, "invoices:read"));
         await CreateRoleAsync(host, cookie, csrf, tenant, "Accounts", null, (billingApi, "invoices:read"));
         await CreateRoleAsync(host, cookie, csrf, tenant, "Empty");
 
@@ -444,7 +449,7 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
             ["orders:audit ", "orders:read Read", "orders:write Write"],
             json.GetProperty("permissions").EnumerateArray().Select(p => $"{p.GetProperty("value").GetString()} {p.GetProperty("description").GetString()}"));
         Assert.Equal(
-            [$"{admins} Admins orders:read", $"{support} support orders:read,orders:write"],
+            [$"{admins} alpha orders:read", $"{support} Beta orders:read,orders:write"],
             json.GetProperty("roles").EnumerateArray().Select(r =>
                 $"{r.GetProperty("id").GetString()} {r.GetProperty("name").GetString()} {string.Join(',', r.GetProperty("values").EnumerateArray().Select(v => v.GetString()))}"));
 
@@ -547,6 +552,10 @@ public sealed class UserRolesApiTests(PostgresFixture postgres)
         Assert.True(await reader.ReadAsync(Cancellation));
         Assert.Equal(1L, reader.GetInt64(0));
     }
+
+    /// <summary>How many events of <paramref name="code"/> carry an audit detail: none should.</summary>
+    private static Task<long> NoDetailAsync(AdminHost host, string code) =>
+        host.ScalarAsync<long>($"SELECT count(*) FROM audit_detail d JOIN audit_event e ON e.tenant_id = d.tenant_id AND e.id = d.event_id WHERE e.type_code = '{code}'");
 
     /// <summary>Runs every due job on the host's database, as Host.Worker would, until none is left.</summary>
     private async Task DrainAsync(AdminHost host)

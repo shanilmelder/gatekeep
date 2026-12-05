@@ -203,7 +203,12 @@ internal sealed class RoleManagement(IAuditAppender appender) : IRoleManagement
             return new ApiRoleMatrixResult(RoleStatus.NotFound);
         }
 
-        var permissions = await _directory.ListPermissionsAsync(tenantContext, apiId, cancellationToken) ?? [];
+        // Null when the API is gone since it was found (deleted mid-read): the same 404, never an empty matrix.
+        if (await _directory.ListPermissionsAsync(tenantContext, apiId, cancellationToken) is not { } permissions)
+        {
+            return new ApiRoleMatrixResult(RoleStatus.NotFound);
+        }
+
         var roles = await _directory.ListApiRolesAsync(tenantContext, apiId, cancellationToken);
         return new ApiRoleMatrixResult(
             RoleStatus.Done,

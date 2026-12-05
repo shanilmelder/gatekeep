@@ -191,6 +191,8 @@ test('The matrix shows a row per Permission and a column per Role, read-only, wi
   // Only APIs that aren't built in and have a Permission, by name; the first is shown.
   await expect(select(page).locator('option')).toHaveText(['Invoices', 'Orders']);
   await expect(select(page)).toHaveValue(INVOICES.id);
+  // The default is written into the URL, replacing the entry rather than adding one.
+  await expect(page).toHaveURL(new RegExp(`${PAGE}\?api=${INVOICES.id}$`));
   await expect(page.getByTestId('rbac-status')).toHaveText('RBAC is off for this API: its tokens carry no permissions.');
   await expect(page.getByTestId('rbac-no-roles')).toHaveText('No role holds these permissions yet.');
 
@@ -254,6 +256,16 @@ test('A refused read is the forbidden page', async ({ page }) => {
   // Registered last, so it answers the APIs list before the mock does.
   await page.route((url) => url.pathname === APIS, (route) => problem(route, 403, 'access_denied'));
   await page.goto(PAGE);
+
+  await expect(page.getByTestId('forbidden')).toBeVisible();
+  await expect(page.getByTestId('forbidden-reference')).toContainText(TRACE);
+  await expect(page.getByTestId('rbac-page')).toHaveCount(0);
+});
+
+test('A refused matrix read is the forbidden page, as on the Role pages', async ({ page }) => {
+  const api = await answerApi(page);
+  api.state.matrixAnswer = (route) => problem(route, 403, 'access_denied');
+  await page.goto(`${PAGE}?api=${ORDERS.id}`);
 
   await expect(page.getByTestId('forbidden')).toBeVisible();
   await expect(page.getByTestId('forbidden-reference')).toContainText(TRACE);

@@ -134,16 +134,19 @@ internal static class UserRoleRows
         """;
 
     // Every API's, each Permission once however many Roles hold it; joined to permission and api, so only a Permission that
-    // still exists is listed. By API name, API ID, then value.
+    // still exists is listed. By API name compared case-insensitively, as the other lists, then API ID, then value.
     private const string Permissions =
         """
-        SELECT DISTINCT a.name, a.id, p.value, a.identifier, a.rbac, p.description
-        FROM user_role ur
-        JOIN role_permission rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id
-        JOIN permission p ON p.tenant_id = rp.tenant_id AND p.api_id = rp.api_id AND p.value = rp.value
-        JOIN api a ON a.tenant_id = rp.tenant_id AND a.id = rp.api_id
-        WHERE ur.tenant_id = @tenant_id AND ur.user_id = @user_id
-        ORDER BY a.name, a.id, p.value
+        SELECT d.name, d.id, d.value, d.identifier, d.rbac, d.description
+        FROM (
+          SELECT DISTINCT a.name, a.id, p.value, a.identifier, a.rbac, p.description
+          FROM user_role ur
+          JOIN role_permission rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id
+          JOIN permission p ON p.tenant_id = rp.tenant_id AND p.api_id = rp.api_id AND p.value = rp.value
+          JOIN api a ON a.tenant_id = rp.tenant_id AND a.id = rp.api_id
+          WHERE ur.tenant_id = @tenant_id AND ur.user_id = @user_id
+        ) d
+        ORDER BY lower(d.name), d.id, d.value
         """;
 
     // A token's read (as gk_hosted): only user_role and role_permission's keys, never a Role's name or description. Every

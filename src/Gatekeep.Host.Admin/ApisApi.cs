@@ -28,7 +28,10 @@ public sealed class ApiSettingsRequest
     /// <summary>Whether refresh tokens are issued for this API (Story 3.7 enforces it).</summary>
     public required bool OfflineAccess { get; init; }
 
-    /// <summary>Whether role-based access control applies to this API's Permissions (Epic 5 enforces it).</summary>
+    /// <summary>
+    /// Whether a User's access token for this API carries the User's effective Permissions, from its Roles, in its
+    /// <c>permissions</c> claim (Story 5.7 enforces it).
+    /// </summary>
     public required bool Rbac { get; init; }
 
     /// <summary>Access tokens: at most 3600 (1 hour).</summary>

@@ -6494,8 +6494,8 @@
         "tags": [
           "Tenants"
         ],
-        "summary": "Delete a Role and every Permission it holds.",
-        "description": "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no body. In one transaction it deletes the Permissions the Role holds, then the Role, and writes directory.role.deleted by the caller: 204. A roleId that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's is the same 404 not_found.",
+        "summary": "Delete a Role, every Permission it holds and every assignment of it.",
+        "description": "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no body. In one transaction it removes the Role from every User holding it, writing directory.user.role_removed by the caller for each, the User as target (Story 5.7); deletes the Permissions the Role holds, then the Role; and writes directory.role.deleted by the caller: 204. Those Users' next tokens no longer carry the Role's Permissions. A roleId that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's is the same 404 not_found.",
         "operationId": "DeleteRole",
         "parameters": [
           {
@@ -7008,6 +7008,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "roleId",
+            "in": "path",
+            "description": "The Role's public ID, as the User's Roles list it: rol_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7084,6 +7093,15 @@
             "required": true,
             "schema": {
               "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "apiId",
+            "in": "path",
+            "description": "The API's public ID, as the APIs list shows it: api_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
               "type": "string"
             }
           }

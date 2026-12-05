@@ -41,6 +41,7 @@ type Matrix =
   | { kind: 'loading' }
   | { kind: 'ready'; matrix: ApiRolesResponse }
   | { kind: 'notFound' }
+  | { kind: 'forbidden'; failure: Failure }
   | { kind: 'failed'; failure: Failure };
 
 const PARAMS = [RBAC_API_PARAM] as const;
@@ -98,6 +99,12 @@ export function RbacPage({ request, tenantId }: RbacPageProps) {
 
   const choices = apis.kind === 'ready' ? apis.choices : [];
   const apiId = apis.kind === 'ready' ? chosenApi(choices, params[RBAC_API_PARAM]) : null;
+  const named = params[RBAC_API_PARAM];
+
+  // With no API in the URL, the default chosen is written into it, replacing this entry, so the URL says what the page shows.
+  useEffect(() => {
+    if (apiId !== null && (named === null || named === '')) setParams({ [RBAC_API_PARAM]: apiId }, { replace: true });
+  }, [apiId, named, setParams]);
 
   useEffect(() => {
     if (apiId === null) return undefined;
@@ -113,12 +120,16 @@ export function RbacPage({ request, tenantId }: RbacPageProps) {
       if (controller.signal.aborted) return;
       if (result?.ok && isMatrix(result.data)) setMatrix({ kind: 'ready', matrix: result.data });
       else if (result !== null && !result.ok && result.status === 404) setMatrix({ kind: 'notFound' });
+      else if (result !== null && !result.ok && result.status === 403 && result.problem?.code === 'access_denied')
+        setMatrix({ kind: 'forbidden', failure: failureOf(result) });
       else setMatrix({ kind: 'failed', failure: failureOf(result) });
     })();
     return () => controller.abort();
   }, [request, tenantId, apiId, matrixAttempt]);
 
   if (apis.kind === 'forbidden') return <ForbiddenPage code={apis.failure.code} traceId={apis.failure.traceId} />;
+  // The matrix refused as the APIs are: the forbidden page, as on the Role pages (Story 5.6).
+  if (matrix.kind === 'forbidden') return <ForbiddenPage code={matrix.failure.code} traceId={matrix.failure.traceId} />;
 
   let body;
   if (apis.kind === 'loading') {
@@ -197,6 +208,8 @@ function MatrixView({ matrix, tenantId, onRetry }: MatrixViewProps) {
   const messages = useMessages();
 
   if (matrix.kind === 'loading') return <SkeletonRows rows={3} caption={false} />;
+  // The page shows the forbidden page instead, never this view.
+  if (matrix.kind === 'forbidden') return null;
   if (matrix.kind === 'notFound') {
     return (
       <div data-testid="rbac-not-found">

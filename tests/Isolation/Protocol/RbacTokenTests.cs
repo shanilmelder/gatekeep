@@ -191,6 +191,93 @@ public sealed class RbacTokenTests(PostgresFixture postgres, OpenBaoFixture bao)
         Assert.Equal(["orders:read"], Permissions(new JsonWebToken(issued.AccessToken)));
     }
 
+    /// <summary>
+    /// The userinfo audience: a code flow naming no API, for a User holding a Role of an RBAC-on API, then its refresh:
+    /// neither access token has a <c>permissions</c> claim, since neither is for an API.
+    /// </summary>
+    [Fact]
+    public async Task A_code_flow_naming_no_API_carries_no_permissions_claim_at_the_exchange_or_the_refresh()
+    {
+        var setup = await SetupAsync(rbac: true);
+        await AssignAsync(setup, await RoleAsync(setup, "Support", "orders:read"));
+        await using var host = await setup.Flow.StartHostAsync();
+
+        using var issued = await CodeFlowAsync(host, setup.Flow, resource: null);
+        Assert.True(issued.Status == HttpStatusCode.OK, issued.Body.RootElement.GetRawText());
+        Assert.DoesNotContain(Orders, new JsonWebToken(issued.AccessToken).Audiences);
+        Assert.False(new JsonWebToken(issued.AccessToken).TryGetPayloadValue<object>("permissions", out _));
+        AssertNoPermissionsInIdToken(issued);
+
+        using var refreshed = await CodeFlow.RefreshAsync(host, HostA, setup.Flow.ClientA.ClientId, setup.Flow.ClientA.Secret, issued.RefreshToken);
+        Assert.True(refreshed.Status == HttpStatusCode.OK, refreshed.Body.RootElement.GetRawText());
+        Assert.False(new JsonWebToken(refreshed.AccessToken).TryGetPayloadValue<object>("permissions", out _));
+    }
+
+    /// <summary>
+    /// The exchange reads current state, not the authorization's: a Role assigned and another removed between /authorize and
+    /// the code exchange show in the exchanged token.
+    /// </summary>
+    [Fact]
+    public async Task A_Role_assigned_or_removed_between_the_authorization_and_the_exchange_shows_in_the_exchanged_token()
+    {
+        var setup = await SetupAsync(rbac: true);
+        var support = await RoleAsync(setup, "Support", "orders:read");
+        var billing = await RoleAsync(setup, "Billing", "refunds:create");
+        await AssignAsync(setup, support);
+        await using var host = await setup.Flow.StartHostAsync();
+
+        var code = await AuthorizeAsync(host, setup.Flow);
+        await AssignAsync(setup, billing);
+        Assert.Equal(UserRoleWriteStatus.Done, await AsAdminAsync(setup.Flow, c => Directory.RemoveUserRoleAsync(c, Actor.System, setup.Flow.UserA, support, Cancellation)));
+
+        using var issued = await ExchangeAsync(host, setup.Flow, code);
+        Assert.True(issued.Status == HttpStatusCode.OK, issued.Body.RootElement.GetRawText());
+        Assert.Equal(["refunds:create"], Permissions(new JsonWebToken(issued.AccessToken)));
+    }
+
+    /// <summary>
+    /// RBAC on and offline access off: the exchange carries the Permissions and issues no refresh token, its scope
+    /// <c>openid</c> alone.
+    /// </summary>
+    [Fact]
+    public async Task With_RBAC_on_and_offline_access_off_the_exchange_carries_the_Permissions_and_no_refresh_token()
+    {
+        var setup = await SetupAsync(rbac: true);
+        await setup.Flow.Database.ExecuteAsync($"UPDATE api SET offline_access = false WHERE id = '{setup.Api}'");
+        await AssignAsync(setup, await RoleAsync(setup, "Support", "orders:read"));
+        await using var host = await setup.Flow.StartHostAsync();
+
+        using var issued = await CodeFlowAsync(host, setup.Flow);
+
+        Assert.True(issued.Status == HttpStatusCode.OK, issued.Body.RootElement.GetRawText());
+        Assert.Equal(["orders:read"], Permissions(new JsonWebToken(issued.AccessToken)));
+        Assert.False(issued.Body.RootElement.TryGetProperty("refresh_token", out _));
+        AssertNoPermissionsInIdToken(issued);
+        AssertScopeUnchanged(issued, "openid");
+    }
+
+    /// <summary>
+    /// Machine tokens are unchanged: a Client Credentials token for an RBAC-on API whose Users hold Roles carries exactly
+    /// the client's grant, never a User's Permissions.
+    /// </summary>
+    [Fact]
+    public async Task A_client_credentials_token_for_an_RBAC_on_API_carries_only_the_clients_grant()
+    {
+        var setup = await SetupAsync(rbac: true);
+        await AssignAsync(setup, await RoleAsync(setup, "Support", "orders:read", "refunds:create"));
+        var machine = await setup.Flow.Database.CreateClientAsync(setup.Flow.A.TenantId);
+        var granted = await AsAdminAsync(setup.Flow, c => Directory.SetApiGrantAsync(c, Actor.System, setup.Api, machine.ApplicationId, ["orders:write"], Cancellation));
+        Assert.Equal(ApiGrantWriteStatus.Done, granted.Status);
+        await using var host = await setup.Flow.StartHostAsync();
+
+        using var response = await ClientCredentialsTests.TokenAsync(host, HostA, machine.ClientId, machine.Secret, extra: ("resource", Orders));
+
+        Assert.True(response.Status == HttpStatusCode.OK, response.Body.RootElement.GetRawText());
+        var token = new JsonWebToken(response.AccessToken);
+        Assert.Equal(["orders:write"], Permissions(token));
+        Assert.Equal("orders:write", token.GetPayloadValue<string>("scope"));
+    }
+
     private sealed record Setup(CodeFlowSetup Flow, Guid Api);
 
     /// <summary>
@@ -238,24 +325,36 @@ public sealed class RbacTokenTests(PostgresFixture postgres, OpenBaoFixture bao)
         return result;
     }
 
-    /// <summary>A code flow for the setup's User and web client, the authorization naming the Orders API, asking for a refresh token.</summary>
-    private static async Task<TokenResponse> CodeFlowAsync(ProtocolHost host, CodeFlowSetup flow)
+    /// <summary>
+    /// A code flow for the setup's User and web client, asking for a refresh token, the authorization naming
+    /// <paramref name="resource"/> (the Orders API by default; none for the userinfo audience).
+    /// </summary>
+    private static async Task<TokenResponse> CodeFlowAsync(ProtocolHost host, CodeFlowSetup flow, string? resource = Orders) =>
+        await ExchangeAsync(host, flow, await AuthorizeAsync(host, flow, resource));
+
+    /// <summary>The authorization request alone: its code and the PKCE verifier its exchange needs.</summary>
+    private static async Task<(string Code, string Verifier)> AuthorizeAsync(ProtocolHost host, CodeFlowSetup flow, string? resource = Orders)
     {
         var pkce = Pkce.New();
         using var authorize = await CodeFlow.AuthorizeAsync(
-            host, HostA, flow.ClientA.ClientId, CodeFlowSetup.Callback, pkce, flow.UserA, scope: Offline, extra: [("resource", Orders)]);
+            host, HostA, flow.ClientA.ClientId, CodeFlowSetup.Callback, pkce, flow.UserA, scope: Offline, extra: resource is null ? null : [("resource", resource)]);
         Assert.Equal(HttpStatusCode.Found, authorize.StatusCode);
         var query = QueryHelpers.ParseQuery(authorize.Headers.Location!.Query);
         Assert.False(query.TryGetValue("error", out var error), $"The authorization request failed: {error}, {query.GetValueOrDefault("error_description")}.");
+        return (query["code"].ToString(), pkce.Verifier);
+    }
 
+    /// <summary>The code's exchange, by the setup's web client.</summary>
+    private static async Task<TokenResponse> ExchangeAsync(ProtocolHost host, CodeFlowSetup flow, (string Code, string Verifier) code)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"http://{HostA}{ProtocolContract.TokenPath}"))
         {
             Content = new FormUrlEncodedContent(
             [
                 new("grant_type", "authorization_code"),
-                new("code", query["code"].ToString()),
+                new("code", code.Code),
                 new("redirect_uri", CodeFlowSetup.Callback),
-                new("code_verifier", pkce.Verifier),
+                new("code_verifier", code.Verifier),
             ]),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue(
@@ -283,17 +382,16 @@ public sealed class RbacTokenTests(PostgresFixture postgres, OpenBaoFixture bao)
         Assert.False(idToken.TryGetPayloadValue<object>("permissions", out _));
     }
 
-    /// <summary>A User's grant stays <c>openid offline_access</c>: never a Permission, in the response or the access token.</summary>
-    private static void AssertScopeUnchanged(TokenResponse response)
+    /// <summary>
+    /// A User's grant stays exactly <c>openid offline_access</c> (or <c>openid</c> alone when no refresh token may be issued),
+    /// in the response and in the access token's <c>scope</c>: never a Permission.
+    /// </summary>
+    private static void AssertScopeUnchanged(TokenResponse response, string expected = Offline)
     {
-        string[] userScopes = ["offline_access", "openid"];
-
-        // The response names the granted scopes only when they differ from the request's; either way, never a Permission.
-        var granted = response.Body.RootElement.TryGetProperty("scope", out var scope) ? scope.GetString()! : string.Empty;
-        Assert.Subset(userScopes.ToHashSet(StringComparer.Ordinal), granted.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal));
-
-        var token = new JsonWebToken(response.AccessToken);
-        var claimed = token.TryGetPayloadValue<string>("scope", out var value) ? value : string.Empty;
-        Assert.Subset(userScopes.ToHashSet(StringComparer.Ordinal), claimed.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal));
+        var scopes = expected.Split(' ').Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(scopes, Scopes(response.Body.RootElement.GetProperty("scope").GetString()!));
+        Assert.Equal(scopes, Scopes(new JsonWebToken(response.AccessToken).GetPayloadValue<string>("scope")));
     }
+
+    private static string[] Scopes(string value) => [.. value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal)];
 }

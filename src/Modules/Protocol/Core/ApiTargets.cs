@@ -5,6 +5,7 @@ using Gatekeep.Kernel.Identifiers;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Protocol.Contracts;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
@@ -67,6 +68,9 @@ internal static class ApiTargets
     public const string OtherApiDescription = "The requested API isn't the one this grant is for.";
 
     public const string GoneDescription = "The API this grant is for is no longer available.";
+
+    /// <summary>A code whose principal names no User (Story 5.7): never one Gatekeep issued.</summary>
+    public const string NoUserDescription = "The grant names no user.";
 
     /// <summary>
     /// A User token's audience when its request named no API and the Tenant has no default audience (Story 4.9): the
@@ -174,7 +178,10 @@ internal static class ApiTargets
             ?? throw new InvalidOperationException("A User's principal has a claims identity.");
 
         identity.RemoveClaims(PermissionsClaim);
-        if (api is not { Rbac: true })
+
+        // The built-in Management API never reaches a User's token (Story 3.7 refuses it as a target), and no Role holds its
+        // Permissions; it never gets the claim either way.
+        if (api is not { Rbac: true, BuiltIn: false })
         {
             return;
         }
@@ -187,13 +194,14 @@ internal static class ApiTargets
         identity.AddClaim(claim);
     }
 
-    /// <summary>The User a code's principal is for: its <c>sub</c>, a <c>usr_</c> public ID.</summary>
-    public static Guid UserOf(ClaimsPrincipal principal)
+    /// <summary>
+    /// The User a code's principal is for: its <c>sub</c>, a <c>usr_</c> public ID. False when it names none, which no code
+    /// Gatekeep issued does: the caller refuses the grant.
+    /// </summary>
+    public static bool TryUserOf(ClaimsPrincipal principal, out Guid userId)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        return PublicId.TryParse(PublicIdType.User, principal.GetClaim(Claims.Subject), out var userId)
-            ? userId
-            : throw new InvalidOperationException("A code's principal names its User.");
+        return PublicId.TryParse(PublicIdType.User, principal.GetClaim(Claims.Subject), out userId);
     }
 
     /// <summary>
@@ -323,10 +331,18 @@ internal sealed class SignInCode(TokenRequestTransaction transaction, TokenEndpo
             return;
         }
 
+        // A code names its User: one that doesn't was never Gatekeep's, so the grant is refused, never a failure.
+        if (!ApiTargets.TryUserOf(presented, out var userId))
+        {
+            services.Logger?.LogWarning("A code exchange was refused: its grant names no User.");
+            context.Reject(Errors.InvalidGrant, ApiTargets.NoUserDescription);
+            return;
+        }
+
         var principal = presented.Clone(static claim => claim.Type != ApiTargets.PermissionsClaim);
         ApiTargets.KeepOfflineAccessRule(principal, target.Api);
         await ApiTargets.SetUserPermissionsAsync(
-            principal, target.Api, ApiTargets.UserOf(presented), transaction.Context, services.Directory, context.CancellationToken);
+            principal, target.Api, userId, transaction.Context, services.Directory, context.CancellationToken);
         context.SignIn(principal);
     }
 }

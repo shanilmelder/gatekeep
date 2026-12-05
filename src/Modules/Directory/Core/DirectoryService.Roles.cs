@@ -129,15 +129,12 @@ internal sealed partial class DirectoryService
             return false;
         }
 
-        // Story 5.7: each User that held it loses it, by the same Actor, as a removal would.
-        foreach (var userId in holders)
-        {
-            await _audit.AppendAsync(
-                context,
-                new AuditEvent(DirectoryEvents.UserRoleRemoved.Code, actor, AuditTargetKind.User, userId),
-                detail: null,
-                cancellationToken);
-        }
+        // Story 5.7: each User that held it loses it, by the same Actor, as a removal would: one event per User, all written
+        // in one statement, not a round-trip each.
+        await _audit.AppendManyAsync(
+            context,
+            [.. holders.Select(userId => new AuditEvent(DirectoryEvents.UserRoleRemoved.Code, actor, AuditTargetKind.User, userId))],
+            cancellationToken);
 
         await _audit.AppendAsync(
             context,

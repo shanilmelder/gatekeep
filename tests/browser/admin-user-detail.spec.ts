@@ -167,6 +167,10 @@ interface State {
   assignAnswer: ((route: Route) => Promise<void>) | null;
   /** The Roles each User holds, by ID (Story 5.7). */
   userRoles: Record<string, string[]>;
+  /** The Tenant's Roles, as the Roles list answers them (Story 5.7). */
+  tenantRoles: TenantRole[];
+  /** Answers a read of a User's Roles before the default, such as a 403 (Story 5.7). */
+  rolesReadAnswer: ((route: Route) => Promise<void>) | null;
   /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
   expired: boolean;
 }
@@ -222,12 +226,14 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     deleteAnswer: null,
     assignAnswer: null,
     userRoles: { [MAYA]: [SUPPORT.id] },
+    tenantRoles: TENANT_ROLES,
+    rolesReadAnswer: null,
     expired: false,
     ...initial,
   };
   /** A User's Roles, by name, and its effective Permissions, distinct, by API name then value, as the server answers. */
   const rolesOf = (id: string) => {
-    const held = TENANT_ROLES.filter((r) => (state.userRoles[id] ?? []).includes(r.id)).sort((a, b) => a.name.localeCompare(b.name));
+    const held = state.tenantRoles.filter((r) => (state.userRoles[id] ?? []).includes(r.id)).sort((a, b) => a.name.localeCompare(b.name));
     const permissions = new Map<string, TenantRole['permissions'][number]>();
     for (const r of held) for (const p of r.permissions) permissions.set(`${p.api.id} ${p.value}`, p);
     return {
@@ -307,7 +313,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
         return route.fulfill({ status: 204 });
       }
       if (pathname === ROLES_API && method === 'GET') {
-        const roles = TENANT_ROLES.map(({ id, name, description, permissions }) => ({
+        const roles = state.tenantRoles.map(({ id, name, description, permissions }) => ({
           id,
           name,
           description,
@@ -322,11 +328,11 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
         if (method !== 'GET') roleWrites.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
         if (!details[id]) return problem(route, 404, 'not_found');
         const held = (state.userRoles[id] ??= []);
-        if (method === 'GET') return json(route, 200, rolesOf(id));
+        if (method === 'GET') return state.rolesReadAnswer ? state.rolesReadAnswer(route) : json(route, 200, rolesOf(id));
         if (method === 'POST') {
           if (state.assignAnswer) return state.assignAnswer(route);
           const { role } = route.request().postDataJSON() as { role: string };
-          if (!TENANT_ROLES.some((r) => r.id === role)) return problem(route, 404, 'not_found');
+          if (!state.tenantRoles.some((r) => r.id === role)) return problem(route, 404, 'not_found');
           if (held.includes(role)) return problem(route, 409, 'user_role_taken');
           held.push(role);
           return route.fulfill({ status: 204 });
@@ -1176,26 +1182,65 @@ test.describe('Roles & permissions (Story 5.7)', () => {
     expect(api.roleWrites[0]!.path).toBe(`${USERS_API}/${MAYA}/roles/${SUPPORT.id}`);
   });
 
-  test('Assign shows a Role held since and the 50-Role limit inline, and "No roles to assign." links to Roles', async ({ page }) => {
+  test('A Role held since is 409 inline: the card reads the Roles again and the select no longer offers it', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, NEW, '?tab=roles');
+
+    await rolesCard(page).getByRole('button', { name: 'Assign' }).first().click();
+    await expect(assignModal(page).getByLabel('Role').locator('option')).toHaveText(['Choose a role', 'Billing', 'Support']);
+    await assignModal(page).getByLabel('Role').selectOption({ label: 'Billing' });
+    // Assigned elsewhere since the tab read: the server answers 409 user_role_taken.
+    api.state.userRoles[NEW] = [BILLING.id];
+    await page.getByTestId('assign-user-role-submit').click();
+
+    await expect(assignModal(page)).toContainText('This user already has that role.');
+    await expect(assignModal(page).getByLabel('Role')).toBeFocused();
+    await expect(assignModal(page).getByLabel('Role').locator('option')).toHaveText(['Choose a role', 'Support']);
+    await expect(page.getByTestId('user-role-name')).toHaveText(['Billing']);
+    expect(api.roleWrites).toHaveLength(1);
+  });
+
+  test('A Role gone since is 404 inline once the User reads as there: the Roles are read again without it', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, NEW, '?tab=roles');
+
+    await rolesCard(page).getByRole('button', { name: 'Assign' }).first().click();
+    await assignModal(page).getByLabel('Role').selectOption({ label: 'Billing' });
+    // Deleted since the modal read the Roles: the assignment is 404, and the User's Roles read again are there.
+    api.state.tenantRoles = [SUPPORT];
+    await page.getByTestId('assign-user-role-submit').click();
+
+    await expect(assignModal(page)).toContainText('That role no longer exists. Choose another.');
+    await expect(assignModal(page).getByLabel('Role').locator('option')).toHaveText(['Choose a role', 'Support']);
+    await expect(assignModal(page).getByLabel('Role')).toBeFocused();
+    await expect(page.getByTestId('assign-user-role-failed')).toHaveCount(0);
+
+    // A re-check that fails itself says nothing of the Role: the failure banner, the choice kept.
+    await assignModal(page).getByLabel('Role').selectOption({ label: 'Support' });
+    api.state.assignAnswer = (route) => problem(route, 404, 'not_found');
+    api.state.rolesReadAnswer = (route) => route.fulfill({ status: 503 });
+    await page.getByTestId('assign-user-role-submit').click();
+    await expect(page.getByTestId('assign-user-role-failed')).toContainText("Couldn't assign the role.");
+    await expect(assignModal(page).getByLabel('Role')).toHaveValue(SUPPORT.id);
+    await expect(assignModal(page)).not.toContainText('That role no longer exists.');
+  });
+
+  test('The 50-Role limit shows inline, and "No roles to assign." links to Roles when the User holds every Role', async ({ page }) => {
     const api = await answerApi(page, { tenantCapabilities: EDITOR });
     await openUser(page, MAYA, '?tab=roles');
 
     await page.getByTestId('user-role-assign').click();
     await expect(assignModal(page).getByLabel('Role').locator('option')).toHaveText(['Choose a role', 'Billing']);
-    api.state.assignAnswer = (route) => problem(route, 409, 'user_role_taken');
-    await assignModal(page).getByLabel('Role').selectOption({ label: 'Billing' });
-    await page.getByTestId('assign-user-role-submit').click();
-    await expect(assignModal(page)).toContainText('This user already has that role.');
-    await expect(assignModal(page).getByLabel('Role')).toBeFocused();
-
     api.state.assignAnswer = (route) =>
       route.fulfill({
         status: 400,
         contentType: 'application/problem+json',
         body: JSON.stringify({ code: 'user_role_invalid', traceId: TRACE, errors: [{ field: 'roles', index: null, reason: 'too_many' }] }),
       });
+    await assignModal(page).getByLabel('Role').selectOption({ label: 'Billing' });
     await page.getByTestId('assign-user-role-submit').click();
     await expect(assignModal(page)).toContainText('This user already has 50 roles. Remove one first.');
+    await expect(assignModal(page).getByLabel('Role')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(assignModal(page)).toHaveCount(0);
 
@@ -1207,5 +1252,26 @@ test.describe('Roles & permissions (Story 5.7)', () => {
     await expect(page.getByTestId('assign-user-role-submit')).toHaveCount(0);
     await page.getByTestId('assign-user-role-roles-link').click();
     await expect(page).toHaveURL(new RegExp(`/tenants/${TENANT}/roles$`));
+  });
+
+  test('"No roles to assign." when the Tenant has no Roles at all', async ({ page }) => {
+    await answerApi(page, { tenantCapabilities: EDITOR, tenantRoles: [] });
+    await openUser(page, NEW, '?tab=roles');
+
+    await rolesCard(page).getByRole('button', { name: 'Assign' }).first().click();
+    await expect(page.getByTestId('assign-user-role-none')).toContainText('No roles to assign.');
+    await expect(page.getByTestId('assign-user-role-submit')).toHaveCount(0);
+    await expect(page.getByTestId('assign-user-role-roles-link')).toHaveAttribute('href', `/tenants/${TENANT}/roles`);
+  });
+
+  test("A refused read of the User's Roles is the forbidden page, as on the Role pages", async ({ page }) => {
+    const api = await answerApi(page);
+    api.state.rolesReadAnswer = (route) => problem(route, 403, 'access_denied');
+    // Not openUser: the User page gives way to the forbidden page as soon as the tab's read is refused.
+    await page.goto(`${USERS}/${MAYA}?tab=roles`);
+
+    await expect(page.getByTestId('forbidden')).toBeVisible();
+    await expect(page.getByTestId('forbidden-reference')).toContainText(TRACE);
+    await expect(page.getByTestId('user-roles')).toHaveCount(0);
   });
 });

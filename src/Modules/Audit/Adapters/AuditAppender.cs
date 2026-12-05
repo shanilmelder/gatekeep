@@ -19,6 +19,23 @@ internal sealed class AuditAppender : IAuditAppender
         VALUES (@tenant_id, @id, @type_code, @actor_kind, @actor_id, @target_kind, @target_id)
         """;
 
+    // Story 5.7: several events with no detail in one statement, one row per array element, in the arrays' order.
+    private const string InsertTenantEvents =
+        """
+        INSERT INTO audit_event (tenant_id, id, type_code, actor_kind, actor_id, target_kind, target_id)
+        SELECT @tenant_id, e.id, e.type_code, e.actor_kind, e.actor_id, e.target_kind, e.target_id
+        FROM unnest(@ids, @type_codes, @actor_kinds, @actor_ids, @target_kinds, @target_ids)
+          AS e (id, type_code, actor_kind, actor_id, target_kind, target_id)
+        """;
+
+    private const string InsertDeploymentEvents =
+        """
+        INSERT INTO deployment_audit_event (id, type_code, actor_kind, actor_id, target_kind, target_id)
+        SELECT e.id, e.type_code, e.actor_kind, e.actor_id, e.target_kind, e.target_id
+        FROM unnest(@ids, @type_codes, @actor_kinds, @actor_ids, @target_kinds, @target_ids)
+          AS e (id, type_code, actor_kind, actor_id, target_kind, target_id)
+        """;
+
     private const string InsertTenantDetail =
         """
         INSERT INTO audit_detail (tenant_id, event_id, ip_address, user_agent, email)
@@ -78,6 +95,44 @@ internal sealed class AuditAppender : IAuditAppender
 
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
+    }
+
+    public async Task AppendManyAsync(
+        CommandContext context,
+        IReadOnlyList<AuditEvent> auditEvents,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(auditEvents);
+        if (auditEvents.Count == 0)
+        {
+            return;
+        }
+
+        // The sealer orders by ID, so IDs must sort by time: made here, in the events' order.
+        var ids = new Guid[auditEvents.Count];
+        for (var i = 0; i < ids.Length; i++)
+        {
+            ArgumentNullException.ThrowIfNull(auditEvents[i], nameof(auditEvents));
+            ids[i] = Guid.CreateVersion7();
+        }
+
+        var tenantId = context.TenantId;
+        await using var command = context.CreateCommand();
+        command.CommandText = tenantId is null ? InsertDeploymentEvents : InsertTenantEvents;
+        if (tenantId is not null)
+        {
+            Add(command, "tenant_id", tenantId);
+        }
+
+        Add(command, "ids", ids);
+        Add(command, "type_codes", auditEvents.Select(e => e.Type.Value).ToArray());
+        Add(command, "actor_kinds", auditEvents.Select(e => Stored(e.Actor.Kind)).ToArray());
+        Add(command, "actor_ids", auditEvents.Select(e => e.Actor.Id).ToArray());
+        Add(command, "target_kinds", auditEvents.Select(e => e.TargetKind is { } kind ? Stored(kind) : null).ToArray());
+        Add(command, "target_ids", auditEvents.Select(e => e.TargetId).ToArray());
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static string Stored<TKind>(TKind kind)

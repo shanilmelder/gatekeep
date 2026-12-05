@@ -565,9 +565,10 @@ function ShellFrame({ adminId }: { adminId: string }) {
       );
     // One Role's page (Story 5.6), then the Roles list: any Tenant Role reads them.
     else if (roleId !== null) page = <RoleDetailPage key={`${tenantId} ${roleId}`} request={shellRequest} tenantId={tenantId} roleId={roleId} />;
-    else if (answered.path.endsWith('/roles')) page = <RolesPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
+    // Exactly the Tenant's own route, never an API ID such as "roles" or "rbac" under /apis.
+    else if (/^\/tenants\/[^/]+\/roles$/.test(answered.path)) page = <RolesPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
     // RBAC (Story 5.7): the read-only matrix, which any Tenant Role reads; its API is in the URL's query.
-    else if (answered.path.endsWith('/rbac')) page = <RbacPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
+    else if (/^\/tenants\/[^/]+\/rbac$/.test(answered.path)) page = <RbacPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
     // One API's page (Story 3.6), then the APIs list: any Tenant Role reads them.
     else if (apiId !== null) page = <ApiDetailPage key={`${tenantId} ${apiId}`} request={shellRequest} tenantId={tenantId} apiId={apiId} />;
     else if (answered.path.endsWith('/apis')) page = <ApisPage key={tenantId} request={shellRequest} tenantId={tenantId} />;

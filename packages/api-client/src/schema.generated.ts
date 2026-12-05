@@ -1259,8 +1259,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete a Role and every Permission it holds.
-         * @description Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no body. In one transaction it deletes the Permissions the Role holds, then the Role, and writes directory.role.deleted by the caller: 204. A roleId that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's is the same 404 not_found.
+         * Delete a Role, every Permission it holds and every assignment of it.
+         * @description Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no body. In one transaction it removes the Role from every User holding it, writing directory.user.role_removed by the caller for each, the User as target (Story 5.7); deletes the Permissions the Role holds, then the Role; and writes directory.role.deleted by the caller: 204. Those Users' next tokens no longer carry the Role's Permissions. A roleId that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's is the same 404 not_found.
          */
         delete: operations["DeleteRole"];
         options?: never;
@@ -7178,6 +7178,8 @@ export interface operations {
                 tenantId: string;
                 /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
                 userId: string;
+                /** @description The Role's public ID, as the User's Roles list it: rol_ and 26 base32 characters. */
+                roleId: string;
             };
             cookie?: never;
         };
@@ -7240,6 +7242,8 @@ export interface operations {
             path: {
                 /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
                 tenantId: string;
+                /** @description The API's public ID, as the APIs list shows it: api_ and 26 base32 characters. */
+                apiId: string;
             };
             cookie?: never;
         };
