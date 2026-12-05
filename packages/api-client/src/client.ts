@@ -117,6 +117,8 @@ export type UserRoleResponse = components['schemas']['UserRoleResponse'];
 export type UserPermissionResponse = components['schemas']['UserPermissionResponse'];
 /** A User's Roles, by name, and effective Permissions across every API, by API name then value (Story 5.7). */
 export type UserRolesResponse = components['schemas']['UserRolesResponse'];
+/** A User's data export (Story 5.8), format `gatekeep.user-export.v1`: what a saved export file holds. */
+export type UserExportResponse = components['schemas']['UserExportResponse'];
 /** Assigns one Role to a User by its `rol_` ID (Story 5.7). */
 export type AssignUserRoleRequest = components['schemas']['AssignUserRoleRequest'];
 /** One of an API's Permissions as the RBAC matrix lists it (Story 5.7). */
@@ -217,6 +219,12 @@ export type ApiResult<T> =
       problem: ApiProblem | null;
     } & ApiSent);
 
+/** A file a call answered with (Story 5.8): its body, untouched, and the Content-Disposition naming it, if any. */
+export interface ApiDownload {
+  blob: Blob;
+  disposition: string | null;
+}
+
 export interface ApiClientOptions {
   /** Where the API is. The page's own origin when empty, as on Host.Admin. */
   baseUrl?: string;
@@ -281,13 +289,10 @@ export function createApiClient(options: ApiClientOptions = {}) {
   const send = options.fetch ?? ((input: string, init: RequestInit) => globalThis.fetch(input, init));
 
   /** One call to `path` with `method`, its body and response typed by the document. */
-  async function request<P extends ApiPath, M extends ApiMethod<P>>(
-    path: P,
-    method: M,
-    ...[body]: ApiRequest<P, M> extends undefined ? [] : [ApiRequest<P, M>]
-  ): Promise<ApiResult<ApiResponse<P, M>>> {
+  /** The headers a call to `path` with `method` carries, and the page Tenant among them. */
+  function headersFor(path: string, method: string, hasBody: boolean): { headers: Record<string, string>; pageTenant: string | null } {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (hasBody) headers['Content-Type'] = 'application/json';
     let pageTenant: string | null = null;
     if (STATE_CHANGING.has(method)) {
       const token = options.csrfToken?.();
@@ -297,6 +302,38 @@ export function createApiClient(options: ApiClientOptions = {}) {
         if (typeof page === 'string' && page !== '') headers[TENANT_HEADER] = pageTenant = page;
       }
     }
+    return { headers, pageTenant };
+  }
+
+  /**
+   * A POST to `path` whose success is a file to save, not JSON to read (Story 5.8): its body as a Blob, untouched, and the
+   * Content-Disposition it was named by. A refusal is read as `request` reads one.
+   */
+  async function download(path: string): Promise<ApiResult<ApiDownload>> {
+    const { headers, pageTenant } = headersFor(path, 'post', false);
+    const response = await send(`${baseUrl}${path}`, { method: 'POST', headers, credentials: 'same-origin', cache: 'no-store' });
+    const { status, headers: responseHeaders } = response;
+    const sent: ApiSent = { path, pageTenant };
+    if (response.ok) {
+      const blob = await response.blob();
+      return { ok: true, status, headers: responseHeaders, data: { blob, disposition: responseHeaders.get('Content-Disposition') }, ...sent };
+    }
+    const text = await response.text();
+    let json: unknown;
+    try {
+      json = text === '' ? undefined : JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+    return { ok: false, status, headers: responseHeaders, problem: parseProblem(json), ...sent };
+  }
+
+  async function request<P extends ApiPath, M extends ApiMethod<P>>(
+    path: P,
+    method: M,
+    ...[body]: ApiRequest<P, M> extends undefined ? [] : [ApiRequest<P, M>]
+  ): Promise<ApiResult<ApiResponse<P, M>>> {
+    const { headers, pageTenant } = headersFor(path, method, body !== undefined);
 
     const response = await send(`${baseUrl}${path}`, {
       method: method.toUpperCase(),
@@ -547,6 +584,13 @@ export function createApiClient(options: ApiClientOptions = {}) {
         `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/block` as '/api/v1/tenants/{tenantId}/users/{userId}/block',
         'post',
       ),
+    /**
+     * Exports what the Tenant holds about a User (Story 5.8): a 200 whose body, format `gatekeep.user-export.v1`, is returned
+     * as a Blob to save, with the Content-Disposition naming the file. Owners only; the server logs it before reading
+     * anything. Any other ID is a 404 `not_found`. Both IDs go into the path encoded.
+     */
+    exportUserData: (tenantId: string, userId: string) =>
+      download(`/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/export`),
     /** Unblocks a User (Story 5.4): a 204. Editors and Owners only. A User not blocked is 409 `user_not_blocked`. */
     unblockUser: (tenantId: string, userId: string) =>
       request(

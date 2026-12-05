@@ -367,7 +367,8 @@ public class CapabilityRuleTests
         }
 
         // Story 5.3: Create user and Send verification are tenant.users.manage, Editors, Owners and machine principals.
-        foreach (var capability in new[] { "tenant.users.read", "tenant.users.manage" })
+        // Story 5.8: a User's data export is tenant.user_data.export, Owners and machine principals, the one route that declares it.
+        foreach (var capability in new[] { "tenant.users.read", "tenant.users.manage", "tenant.user_data.export" })
         {
             Assert.Equal(
                 UserRoutes.Where(r => r.Capability == capability).Select(r => r.Route).Order(StringComparer.Ordinal),
@@ -399,6 +400,8 @@ public class CapabilityRuleTests
         ("get /api/v1/tenants/{tenantId}/users/{userId}/roles", "tenant.users.read", true),
         ("post /api/v1/tenants/{tenantId}/users/{userId}/roles", "tenant.users.manage", true),
         ("delete /api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}", "tenant.users.manage", true),
+        // Story 5.8: export a User's data, Owners only; logged first, then streamed.
+        ("post /api/v1/tenants/{tenantId}/users/{userId}/export", "tenant.user_data.export", true),
     ];
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] ConnectionRoutes =

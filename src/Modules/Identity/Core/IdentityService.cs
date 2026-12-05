@@ -962,6 +962,23 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         return true;
     }
 
+    public async Task<bool> RecordExportAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        if (!await LockLiveUserAsync(context, userId, cancellationToken))
+        {
+            // An unknown User, another Tenant's, or a deleted one: nothing was written.
+            return false;
+        }
+
+        // No detail: the Log keeps who exported whom, never anything of the export.
+        await _audit.AppendAsync(
+            context, new AuditEvent(IdentityEvents.UserExported.Code, actor, AuditTargetKind.User, userId), detail: null, cancellationToken);
+        return true;
+    }
+
     /// <summary>
     /// Whether a refresh must be refused for <paramref name="userId"/> (Stories 5.4 and 5.5): an Admin blocked it, or deleted
     /// it and its purge hasn't removed it yet. False for an unknown User.

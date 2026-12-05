@@ -93,4 +93,14 @@ public static class IdentityEvents
         new AuditTypeCode("identity.user.deleted"),
         "An Admin deleted a User: hidden at once, every Session and Token Family of theirs ended, and their rows purged by an Operation. The Admin is Actor and the User the target; never the email.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when a Tenant Owner exports a User's data (Story 5.8, FR-49), committed in its own command before any of the
+    /// document is read or sent, so no disclosure goes unlogged. The Admin (or machine client) is Actor and the User the
+    /// target; it holds no detail, and nothing of the document.
+    /// </summary>
+    public static readonly AuditEventDefinition UserExported = new(
+        new AuditTypeCode("identity.user.exported"),
+        "A Tenant Owner or machine client exported a User's data, logged before any of it was sent. The Admin or client is Actor and the User the target; nothing of the export.",
+        AuditOutcome.Success);
 }

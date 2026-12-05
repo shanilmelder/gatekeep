@@ -24,4 +24,14 @@ public interface ITenantLogEventReader
     /// <summary>The event, or null when this Tenant has none with <paramref name="eventId"/>.</summary>
     /// <exception cref="InvalidOperationException"><paramref name="context"/> isn't in a Tenant scope.</exception>
     Task<TenantLogEvent?> FindAsync(CommandContext context, Guid eventId, bool includeDetail, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The detail rows of this Tenant's events among <paramref name="eventIds"/>, by event ID (Story 5.8): an event with no
+    /// detail row, another Tenant's and an unknown one are simply absent. The caller decides it may read detail, by
+    /// <c>tenant.log_detail.read</c>, before it asks; this reads <c>audit_detail</c> only, never the envelope.
+    /// </summary>
+    /// <exception cref="InvalidOperationException"><paramref name="context"/> isn't in a Tenant scope.</exception>
+    /// <exception cref="ArgumentException">More than <see cref="TenantLogQuery.MaxLimit"/> events are asked for.</exception>
+    Task<IReadOnlyDictionary<Guid, TenantLogDetail>> DetailsAsync(
+        CommandContext context, IReadOnlyCollection<Guid> eventIds, CancellationToken cancellationToken);
 }

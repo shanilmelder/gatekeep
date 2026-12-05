@@ -452,6 +452,42 @@ internal static class AdminOpenApi
                     Bound(schema, "id", SessionIdPattern, maxLength: null);
                     Enumerate(schema, "connection", ManagementContract.UserConnections);
                 }
+                else if (type == typeof(UserExportResponse))
+                {
+                    // Story 5.8: one format, and the Session and Log lists unbounded but streamed page by page.
+                    Enumerate(schema, "format", [ManagementContract.UserExportFormat]);
+                }
+                else if (type == typeof(UserExportTenantResponse))
+                {
+                    Bound(schema, "id", TenantIdPattern, maxLength: null);
+                }
+                else if (type == typeof(UserExportUserResponse))
+                {
+                    Bound(schema, "id", UserIdPattern, maxLength: null);
+                    Enumerate(schema, "status", ManagementContract.UserStatuses);
+                }
+                else if (type == typeof(UserExportPasswordResponse))
+                {
+                    Enumerate(schema, "connection", ManagementContract.UserConnections);
+                }
+                else if (type == typeof(UserExportSessionResponse))
+                {
+                    Bound(schema, "id", SessionIdPattern, maxLength: null);
+                    Enumerate(schema, "connection", ManagementContract.UserConnections);
+                }
+                else if (type == typeof(UserExportApplicationResponse))
+                {
+                    Bound(schema, "id", ApplicationIdPattern, maxLength: null);
+                }
+                else if (type == typeof(UserExportLogEventResponse))
+                {
+                    Bound(schema, "id", EventIdPattern, maxLength: null);
+                    Bound(schema, "type", TypeCodePattern, maxLength: 128);
+                }
+                else if (type == typeof(UserExportReferenceResponse))
+                {
+                    Enumerate(schema, "kind", TenantLogsApi.ReferenceKinds);
+                }
                 else if (type == typeof(ApiProblem))
                 {
                     Enumerate(schema, "code", AdminResponses.ProblemCodes);
@@ -673,6 +709,22 @@ internal static class AdminOpenApi
                     };
                 }
 
+                foreach (var header in metadata.OfType<ResponseHeader>())
+                {
+                    // A response's own header, such as a download's Content-Disposition (Story 5.8).
+                    if (operation.Responses?.TryGetValue(header.Status.ToString(System.Globalization.CultureInfo.InvariantCulture), out var described) == true
+                        && described is OpenApiResponse describedResponse)
+                    {
+                        describedResponse.Headers ??= new Dictionary<string, IOpenApiHeader>();
+                        describedResponse.Headers[header.Name] = new OpenApiHeader
+                        {
+                            Description = header.Description,
+                            Required = true,
+                            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+                        };
+                    }
+                }
+
                 if (operation.Responses?.TryGetValue("429", out var tooMany) == true && tooMany is OpenApiResponse tooManyResponse)
                 {
                     tooManyResponse.Headers ??= new Dictionary<string, IOpenApiHeader>();
@@ -891,6 +943,16 @@ internal static class AdminOpenApi
 /// <summary>An optional query parameter an endpoint reads itself, for the OpenAPI document only (Story 1.27).</summary>
 internal sealed class QueryParameter(string name, string description)
 {
+    public string Name { get; } = name;
+
+    public string Description { get; } = description;
+}
+
+/// <summary>A header an endpoint's response carries, described for the OpenAPI document only (Story 5.8).</summary>
+internal sealed class ResponseHeader(int status, string name, string description)
+{
+    public int Status { get; } = status;
+
     public string Name { get; } = name;
 
     public string Description { get; } = description;

@@ -269,4 +269,39 @@ public static class ManagementContract
 
     /// <summary>The fields a User Role assignment's errors name (Story 5.7).</summary>
     public static IReadOnlyList<string> UserRoleFields { get; } = [UserRolesField];
+
+    /// <summary>A User's data export's format (Story 5.8): the document's <c>format</c> member.</summary>
+    public const string UserExportFormat = "gatekeep.user-export.v1";
+
+    /// <summary>How many Sessions, or Log events, one read of a User's data export takes (Story 5.8): the Log's own page size.</summary>
+    public const int UserExportPageSize = Gatekeep.Modules.Audit.Contracts.TenantLogQuery.MaxLimit;
+
+    /// <summary>
+    /// The <c>tenant</c> tables a User's data export reads (Story 5.8, FR-49, NFR-14). The registry test holds this list and
+    /// <see cref="UserExportExcludedTables"/> to the migrated catalogue: every <c>tenant</c> table that reaches <c>"user"</c>
+    /// through foreign keys must be in one of them, and <c>audit_event</c> and <c>audit_detail</c>, which name a User by
+    /// reference rather than by key, are listed here explicitly.
+    /// </summary>
+    public static IReadOnlyList<string> UserExportTables { get; } =
+    [
+        "user",
+        "password_credential",
+        "password_history",
+        "user_session",
+        "authorization",
+        "user_role",
+        "audit_event",
+        "audit_detail",
+    ];
+
+    /// <summary>
+    /// The <c>tenant</c> tables holding a User's rows that its data export leaves out (Story 5.8), each with the reviewed reason.
+    /// Leaving a table out is a decision made here, never by omission.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> UserExportExcludedTables { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["token"] = "Credential-equivalent: its reference IDs and payloads are tokens. The grants they carry are exported through authorization.",
+        ["one_time_token"] = "A credential-equivalent link: a verification, reset or account setup link's hash.",
+        ["signin_transaction"] = "Transient: it lives for minutes, and holds a sign-in's request parameters only.",
+    };
 }

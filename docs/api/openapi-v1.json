@@ -7077,6 +7077,119 @@
         "x-gatekeep-recovery-allowed": false
       }
     },
+    "/api/v1/tenants/{tenantId}/users/{userId}/export": {
+      "post": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Export what the path Tenant holds about one of its Users, as a JSON download.",
+        "description": "Tenant Owners, and machine principals that hold tenant.user_data.export; no fresh assertion and no body. First, in its own transaction, it locks the live User and writes identity.user.exported by the caller, the User as target, with no detail; only once that has committed is any of the document read, so no disclosure goes unlogged. Then it reads the User's current state and streams the document, format gatekeep.user-export.v1, as it reads it: the User's profile and status, its active password's Connection and times and how many earlier passwords are kept, its Roles and effective Permissions as GET /users/{userId}/roles gives them, every Session row it has, live and ended, newest first, each with its Token Families (Application, scopes, status, creation time), and every retained Log event whose Actor or target it is, newest first, this export's own included. A Log event's detail (IP address, User-Agent, email) is given only for an event the User itself caused, and only when the caller also holds tenant.log_detail.read, as in the Log; other Actors are named by public ID only, never their detail. Public IDs carry their prefixes, times are RFC 3339 UTC and absent values are null. It holds no password or hash, Session identifier or hash, token, reference ID, payload, link, code or secret. The answer is 200 application/json with Cache-Control: no-store and Content-Disposition naming the file; no copy is kept in any table, file or cache, and nothing of it is logged. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one is the same 404 not_found, and nothing is written; a User deleted between the event and the read is 404 before any of the body is sent. A failure to write the event is 503 with no body. An Editor or Viewer is 403 access_denied, audited as every Tenant capability refusal is.",
+        "operationId": "ExportUserData",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "description": "The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Gatekeep-Tenant",
+            "in": "header",
+            "description": "The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "Content-Disposition": {
+                "description": "attachment; filename=\"gatekeep-user-{usr_ ID}-{yyyyMMddTHHmmssZ}.json\": the User's public ID and the export's UTC time.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserExportResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "adminSession": [ ],
+            "csrf": [ ]
+          }
+        ],
+        "x-gatekeep-setup-allowed": false,
+        "x-gatekeep-access": {
+          "kind": "capability",
+          "capability": "tenant.user_data.export",
+          "scope": "tenant",
+          "machineAllowed": true,
+          "freshAssertion": "never"
+        },
+        "x-gatekeep-recovery-allowed": false
+      }
+    },
     "/api/v1/tenants/{tenantId}/apis/{apiId}/roles": {
       "get": {
         "tags": [
@@ -10167,6 +10280,426 @@
           },
           "moreSessions": {
             "type": "boolean"
+          }
+        }
+      },
+      "UserExportApplicationResponse": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^app_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "UserExportAuthorizationResponse": {
+        "required": [
+          "application",
+          "scopes",
+          "status",
+          "createdAt"
+        ],
+        "type": "object",
+        "properties": {
+          "application": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserExportApplicationResponse"
+              }
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "UserExportCredentialsResponse": {
+        "required": [
+          "password",
+          "passwordHistoryCount"
+        ],
+        "type": "object",
+        "properties": {
+          "password": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserExportPasswordResponse"
+              }
+            ]
+          },
+          "passwordHistoryCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "UserExportLogDetailResponse": {
+        "required": [
+          "ipAddress",
+          "userAgent",
+          "email"
+        ],
+        "type": "object",
+        "properties": {
+          "ipAddress": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "userAgent": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "email": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "UserExportLogEventResponse": {
+        "required": [
+          "id",
+          "occurredAt",
+          "type",
+          "actor",
+          "target",
+          "detail"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^evt_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "occurredAt": {
+            "type": "string"
+          },
+          "type": {
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+            "type": "string"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/UserExportReferenceResponse"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserExportReferenceResponse"
+              }
+            ]
+          },
+          "detail": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserExportLogDetailResponse"
+              }
+            ]
+          }
+        }
+      },
+      "UserExportPasswordResponse": {
+        "required": [
+          "connection",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "connection": {
+            "enum": [
+              "database"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "UserExportReferenceResponse": {
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "system",
+              "anonymous",
+              "admin",
+              "user",
+              "client",
+              "tenant",
+              "api",
+              "role"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "UserExportResponse": {
+        "required": [
+          "format",
+          "exportedAt",
+          "tenant",
+          "user",
+          "credentials",
+          "roles",
+          "permissions",
+          "sessions",
+          "log"
+        ],
+        "type": "object",
+        "properties": {
+          "format": {
+            "enum": [
+              "gatekeep.user-export.v1"
+            ],
+            "type": "string"
+          },
+          "exportedAt": {
+            "type": "string"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/UserExportTenantResponse"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserExportUserResponse"
+          },
+          "credentials": {
+            "$ref": "#/components/schemas/UserExportCredentialsResponse"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserRoleResponse"
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserPermissionResponse"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserExportSessionResponse"
+            }
+          },
+          "log": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserExportLogEventResponse"
+            }
+          }
+        }
+      },
+      "UserExportSessionResponse": {
+        "required": [
+          "id",
+          "startedAt",
+          "authenticatedAt",
+          "methods",
+          "connection",
+          "idleExpiresAt",
+          "absoluteExpiresAt",
+          "endedAt",
+          "endReason",
+          "authorizations"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^ses_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "authenticatedAt": {
+            "type": "string"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "connection": {
+            "enum": [
+              "database"
+            ],
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "idleExpiresAt": {
+            "type": "string"
+          },
+          "absoluteExpiresAt": {
+            "type": "string"
+          },
+          "endedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "endReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "authorizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserExportAuthorizationResponse"
+            }
+          }
+        }
+      },
+      "UserExportTenantResponse": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          }
+        }
+      },
+      "UserExportTermsResponse": {
+        "required": [
+          "url",
+          "at"
+        ],
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
+      "UserExportUserResponse": {
+        "required": [
+          "id",
+          "email",
+          "emailVerified",
+          "emailVerifiedAt",
+          "status",
+          "createdAt",
+          "createdByAdminAt",
+          "blockedAt",
+          "termsAccepted"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^usr_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "emailVerified": {
+            "type": "boolean"
+          },
+          "emailVerifiedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "enum": [
+              "unverified",
+              "active",
+              "blocked"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "createdByAdminAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "blockedAt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "termsAccepted": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserExportTermsResponse"
+              }
+            ]
           }
         }
       },

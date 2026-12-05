@@ -302,13 +302,12 @@ public sealed class UserDetailApiTests(PostgresFixture postgres)
     }
 
     /// <summary>
-    /// gk_admin reads a Session's metadata and, since Story 5.4, its row ID for Revoke, but never its identifier's hash or its
-    /// end reason: the grant, not the query, keeps them out.
+    /// gk_admin reads a Session's metadata and, since Story 5.4, its row ID for Revoke, and since Story 5.8 its end reason for a
+    /// User's data export, but never its identifier's hash: the grant, not the query, keeps it out.
     /// </summary>
     [Theory]
     [InlineData("id_hash")]
-    [InlineData("end_reason")]
-    public async Task Admin_cant_read_a_Sessions_identifier_hash_or_end_reason(string column)
+    public async Task Admin_cant_read_a_Sessions_identifier_hash(string column)
     {
         var database = await postgres.NewMigratedDatabaseAsync();
         var a = Guid.CreateVersion7();

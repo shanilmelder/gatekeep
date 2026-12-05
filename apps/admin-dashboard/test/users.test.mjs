@@ -23,6 +23,7 @@ import {
   statusLabel,
   statusTone,
   userActions,
+  exportFileName,
   userOfPath,
   userPath,
   usersPath,
@@ -161,6 +162,24 @@ describe('Block, unblock and revoke', () => {
     assert.deepEqual(userActions('unverified', true), ['sendVerification', 'block', 'delete']);
     assert.deepEqual(userActions('active', true), ['block', 'delete']);
     assert.deepEqual(userActions('blocked', true), ['unblock', 'delete']);
+  });
+
+  it('offers Export data with tenant.user_data.export, before Delete, whatever the status', () => {
+    assert.deepEqual(userActions('unverified', true, true), ['sendVerification', 'block', 'export', 'delete']);
+    assert.deepEqual(userActions('active', true, true), ['block', 'export', 'delete']);
+    assert.deepEqual(userActions('blocked', true, true), ['unblock', 'export', 'delete']);
+    // The capability alone, as a machine-like grant would hold it: Export data only.
+    for (const status of ['active', 'unverified', 'blocked']) assert.deepEqual(userActions(status, false, true), ['export']);
+    for (const status of ['active', 'unverified', 'blocked']) assert.equal(userActions(status, true, false).includes('export'), false);
+  });
+
+  it('saves an export under the server\'s file name only when it is the expected shape', () => {
+    const id = 'usr_aaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const good = `gatekeep-user-${id}-20261205T101112Z.json`;
+    assert.equal(exportFileName(`attachment; filename="${good}"`, id), good);
+    assert.equal(exportFileName('attachment; filename="../evil.exe"', id), `gatekeep-user-${id}.json`);
+    assert.equal(exportFileName('attachment; filename="other.json"', id), `gatekeep-user-${id}.json`);
+    assert.equal(exportFileName(null, id), `gatekeep-user-${id}.json`);
   });
 
   it('moves focus to the row taking the revoked one\'s place, the new last row, or the tab when none is left', () => {

@@ -9,11 +9,13 @@ namespace Gatekeep.Tests.Architecture;
 /// flow is shared. <c>gk_admin</c>, the role Admin sign-in runs as, holds no grant on any table
 /// Identity, Authentication or Sessions owns, but Story 3.5's revocation columns on <c>token</c> and
 /// <c>"authorization"</c> and Story 9.3's on <c>user_session</c>, Story 5.1's credential-free read of <c>"user"</c> and
-/// <c>password_credential</c>, Story 5.2's read of <c>user_session</c>'s metadata (never its <c>id_hash</c> or
-/// <c>end_reason</c>), Story 5.3's Create user and Send verification (a User with no credential, a password's status, and
+/// <c>password_credential</c>, Story 5.2's read of <c>user_session</c>'s metadata (never its <c>id_hash</c>; Story 5.8's
+/// exemption adds <c>end_reason</c>), Story 5.3's Create user and Send verification (a User with no credential, a password's status, and
 /// an account setup link's hash inserted, never read, with the one table-level grant, DELETE of unused links), and Story 5.4's
-/// block mark and Session revocation (a Session's public ID and a family's Session), and Story 5.5's deletion mark, which hold no
-/// credential; and neither Admins nor the Fido2 adapter reaches
+/// block mark and Session revocation (a Session's public ID and a family's Session), Story 5.5's deletion mark, and Story 5.8's
+/// data export exemption (a User's Admin mark and accepted terms, a password's times, a password history count by
+/// <c>tenant_id</c> and <c>user_id</c>, a Session's <c>end_reason</c>, and a family's scopes and creation time; never a hash,
+/// subject or token), which hold no credential; and neither Admins nor the Fido2 adapter reaches
 /// those modules, directly or through another module, in the edge list the build enforces.
 /// </summary>
 public class AdminCredentialIsolationTests
@@ -52,8 +54,11 @@ public class AdminCredentialIsolationTests
             // mark; Send verification reads whether a User holds an active password, and inserts a setup link's hash, never
             // reading one. Story 5.4: Block and Unblock read and set when a User was blocked; Revoke reads a Session's public ID
             // and a family's Session, which the revocation path's Session and User scopes name. Story 5.5: Delete reads and sets
-            // when a User was deleted. Each table's exemptions are merged, so one named twice must match them all.
-            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants }
+            // when a User was deleted. Story 5.8: a User's data export reads the Admin mark and accepted terms, a password's
+            // creation and update times, the count of earlier passwords by User, a Session's end reason and a family's scopes
+            // and creation time; never a hash, subject, token or properties. Each table's exemptions are merged, so one named
+            // twice must match them all.
+            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants, UserExportGrants }
                 .Where(e => e.ContainsKey(name))
                 .ToList();
             if (exemptions.Count != 0)
@@ -125,6 +130,20 @@ public class AdminCredentialIsolationTests
         ["user"] = ["SELECT deleted_at", "UPDATE deleted_at"],
     };
 
+    /// <summary>
+    /// Story 5.8's named exemption: what a User's data export reads as gk_admin, sorted. Personal data and credential metadata
+    /// only: never <c>password_hash</c>, <c>id_hash</c>, a family's <c>subject</c> or <c>properties</c>, or anything of a
+    /// token or link. Merged with the earlier stories' for each table.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> UserExportGrants = new(StringComparer.Ordinal)
+    {
+        ["user"] = ["SELECT created_by_admin_at,terms_accepted_at,terms_accepted_url"],
+        ["password_credential"] = ["SELECT created_at,updated_at"],
+        ["password_history"] = ["SELECT tenant_id,user_id"],
+        ["user_session"] = ["SELECT end_reason"],
+        ["authorization"] = ["SELECT creation_date,scopes"],
+    };
+
     /// <summary>Story 5.3: gk_admin's only table-level grant on a User module table, sorted.</summary>
     private static readonly Dictionary<string, string[]> UserCreateTableGrants = new(StringComparer.Ordinal)
     {
@@ -151,7 +170,8 @@ public class AdminCredentialIsolationTests
     /// <summary>
     /// gk_admin's column grants on each table the one revocation path writes as it (Stories 3.5 and 9.3), sorted:
     /// the columns its statements read, and the ones they set. Story 5.2 widens <c>user_session</c>'s SELECT to the User
-    /// detail's Session metadata: still never <c>id_hash</c> or <c>end_reason</c>. Story 5.4 adds a Session's row <c>id</c> (its
+    /// detail's Session metadata: still never <c>id_hash</c>, nor here <c>end_reason</c>, which only Story 5.8's export exemption
+    /// reads. Story 5.4 adds a Session's row <c>id</c> (its
     /// public <c>ses_</c> ID, the <c>sid</c> every Application receives) and a family's <c>user_session_id</c>, which the
     /// Session and User scopes read.
     /// </summary>

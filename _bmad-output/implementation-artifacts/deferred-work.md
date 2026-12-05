@@ -504,3 +504,15 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-5-7-assign-roles-and-put-permissions-in-tokens.md`
   summary: Add race tests for assign vs Role delete and the 50-Role limit, a cross-Tenant Remove test, and a focus-to-next-row test.
   evidence: Story 5.7 review (VG5, VG11, VG13).
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-8-export-a-user-s-data.md`
+  summary: Bound how long a slow client can hold the User export's streaming transaction and connection open (a timeout or concurrency limit).
+  evidence: Story 5.8 review (BH5, EC2). Step 2 keeps one TenantScope open while it flushes to the client.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-8-export-a-user-s-data.md`
+  summary: Keep a deleted Application's ID on a Token Family in the User export instead of `application: null`.
+  evidence: Story 5.8 review (EC1). `FindApplicationAsync` hides deleted Applications.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-8-export-a-user-s-data.md`
+  summary: Test the User export as a machine principal, without `tenant.log_detail.read`, a step-2 503, and an abort after streaming begins.
+  evidence: Story 5.8 review (BH9, IA). Every test caller is an interactive Owner.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-8-export-a-user-s-data.md`
+  summary: Pin a Session's families' newest-first order and the null-Application shape in the User export.
+  evidence: Story 5.8 review (VG3).

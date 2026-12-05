@@ -497,6 +497,39 @@ describe('api-client', () => {
     }
   });
 
+  it("exports a User's data as an untouched Blob with its Content-Disposition, the IDs encoded, the CSRF token and the page Tenant (Story 5.8)", async () => {
+    const body = '{"format":"gatekeep.user-export.v1"}';
+    const disposition = 'attachment; filename="gatekeep-user-usr_aaaaaaaaaaaaaaaaaaaaaaaaaa-20261205T101112Z.json"';
+    const calls = [];
+    const fetch = async (input, init) => {
+      calls.push({ input, init });
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Content-Disposition': disposition } });
+    };
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    const result = await client.exportUserData('ten_a/b', 'usr_c?d');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a%2Fb/users/usr_c%3Fd/export');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.body, undefined);
+    assert.equal(calls[0].init.headers[CSRF_HEADER], 'csrf-1');
+    assert.equal(calls[0].init.headers[TENANT_HEADER], 'ten_a');
+    assert.equal(result.ok, true);
+    assert.equal(result.data.disposition, disposition);
+    assert.equal(await result.data.blob.text(), body);
+  });
+
+  it("reads an export's refusal as any problem", async () => {
+    const { fetch } = fakeFetch(403, '{"code":"access_denied","traceId":"t-1"}', 'application/problem+json');
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    const result = await client.exportUserData('ten_a', 'usr_c');
+
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 403);
+    assert.deepEqual(result.problem, { code: 'access_denied', traceId: 't-1' });
+  });
+
   it('deletes a User with both IDs encoded, no body, the page Tenant and the CSRF header, and reads its Operation (Story 5.5)', async () => {
     const operation = {
       id: 'op_a',

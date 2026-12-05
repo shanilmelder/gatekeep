@@ -146,7 +146,8 @@ public class AdminApiRuleTests
         new[]
         {
             // Story 5.4: and the Session a family belongs to, which the revocation path's Session and User scopes name.
-            "gk_admin SELECT application_id,id,status,tenant_id,user_session_id",
+            // Story 5.8: and its scopes and creation time, which a User's data export lists, never its subject or properties.
+            "gk_admin SELECT application_id,creation_date,id,scopes,status,tenant_id,user_session_id",
             "gk_admin UPDATE concurrency_token,status",
             "gk_hosted UPDATE concurrency_token,status",
             // Story 5.5: and a family's subject, by which a deleted User's purge finds its families.

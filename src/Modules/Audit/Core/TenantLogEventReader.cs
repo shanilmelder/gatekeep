@@ -27,6 +27,14 @@ internal sealed class TenantLogEventReader : ITenantLogEventReader
         WHERE tenant_id = @tenant_id AND event_id = @id
         """;
 
+    // Story 5.8: a page of events' detail rows at once, by the audit_detail primary key.
+    private const string SelectDetails =
+        """
+        SELECT event_id, host(ip_address), user_agent, email
+        FROM audit_detail
+        WHERE tenant_id = @tenant_id AND event_id = ANY (@ids)
+        """;
+
     public async Task<TenantLogEvent?> FindAsync(CommandContext context, Guid eventId, bool includeDetail, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -88,6 +96,44 @@ internal sealed class TenantLogEventReader : ITenantLogEventReader
         }
 
         return new TenantLogEvent(entry, seal, detail);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, TenantLogDetail>> DetailsAsync(
+        CommandContext context, IReadOnlyCollection<Guid> eventIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(eventIds);
+        if (context.TenantId is not { } tenantId)
+        {
+            throw new InvalidOperationException("A Tenant's Log is read in its own Tenant scope.");
+        }
+
+        if (eventIds.Count > TenantLogQuery.MaxLimit)
+        {
+            throw new ArgumentException($"At most {TenantLogQuery.MaxLimit} events' detail is read at once.", nameof(eventIds));
+        }
+
+        var details = new Dictionary<Guid, TenantLogDetail>();
+        if (eventIds.Count == 0)
+        {
+            return details;
+        }
+
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectDetails;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "ids", eventIds.Distinct().ToArray());
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            details[reader.GetGuid(0)] = new TenantLogDetail(
+                reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3));
+        }
+
+        return details;
     }
 
     private static void Add(DbCommand command, string name, object value)

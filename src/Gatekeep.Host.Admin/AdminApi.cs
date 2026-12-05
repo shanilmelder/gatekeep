@@ -1905,6 +1905,46 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        // Story 5.8 (FR-49, NFR-14): a User's data export, logged first, then streamed from current state and never stored.
+        app.MapPost("/api/v1/tenants/{tenantId}/users/{userId}/export", static (HttpContext context, AdminApiServices services) => UserExportApi.ExportAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUserDataExport),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription),
+                new ResponseHeader(
+                    StatusCodes.Status200OK,
+                    "Content-Disposition",
+                    "attachment; filename=\"gatekeep-user-{usr_ ID}-{yyyyMMddTHHmmssZ}.json\": the User's public ID and the export's UTC time."))
+            .WithName("ExportUserData")
+            .WithTags(TenantTag)
+            .WithSummary("Export what the path Tenant holds about one of its Users, as a JSON download.")
+            .WithDescription(
+                "Tenant Owners, and machine principals that hold tenant.user_data.export; no fresh assertion and no body. First, " +
+                "in its own transaction, it locks the live User and writes identity.user.exported by the caller, the User as " +
+                "target, with no detail; only once that has committed is any of the document read, so no disclosure goes " +
+                "unlogged. Then it reads the User's current state and streams the document, format gatekeep.user-export.v1, as " +
+                "it reads it: the User's profile and status, its active password's Connection and times and how many earlier " +
+                "passwords are kept, its Roles and effective Permissions as GET /users/{userId}/roles gives them, every Session " +
+                "row it has, live and ended, newest first, each with its Token Families (Application, scopes, status, creation " +
+                "time), and every retained Log event whose Actor or target it is, newest first, this export's own included. A Log " +
+                "event's detail (IP address, User-Agent, email) is given only for an event the User itself caused, and only when " +
+                "the caller also holds tenant.log_detail.read, as in the Log; other Actors are named by public ID only, never " +
+                "their detail. Public IDs carry their prefixes, times are RFC 3339 UTC " +
+                "and absent values are null. It holds no password or hash, Session identifier or hash, token, reference ID, " +
+                "payload, link, code or secret. The answer is 200 application/json with Cache-Control: no-store and " +
+                "Content-Disposition naming the file; no copy is kept in any table, file or cache, and nothing of it is logged. A " +
+                "userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one is the same 404 " +
+                "not_found, and nothing is written; a User deleted between the event and the read is 404 before any of the body " +
+                "is sent. A failure to write the event is 503 with no body. An Editor or Viewer is 403 access_denied, audited " +
+                "as every Tenant capability refusal is.")
+            .Produces<UserExportResponse>(StatusCodes.Status200OK, "application/json")
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // The request checks' tenant_mismatch: every state-changing Tenant route declares it (AdminOpenApi).
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/api/v1/tenants/{tenantId}/apis/{apiId}/roles", static (HttpContext context, AdminApiServices services) => UserRolesApi.MatrixAsync(context, services))
             .WithMetadata(
                 TenantApiEndpoint.Instance,

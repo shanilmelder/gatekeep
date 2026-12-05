@@ -27,7 +27,7 @@ import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UserDetailPage.module.css';
 import { UserRoles } from './UserRoles';
-import { ago, focusAfterRevoke, methodLabel, statusLabel, statusTone, userActions, usersPath } from './users';
+import { ago, exportFileName, focusAfterRevoke, methodLabel, statusLabel, statusTone, userActions, usersPath } from './users';
 
 type Messages = ReturnType<typeof useMessages>;
 
@@ -129,6 +129,11 @@ export interface UserDetailPageProps {
  *
  * Story 5.7 adds a third tab, Roles & permissions (`?tab=roles`): the Roles the User holds, with Assign and Remove for
  * tenant.users.manage, and its effective Permissions (UserRoles).
+ *
+ * Story 5.8 adds Export data, before Delete user, shown only with tenant.user_data.export (Owners), whatever the status. No
+ * modal: it runs at once, the item aria-disabled while it does, and the answer is saved through a Blob and an object URL,
+ * revoked once the download has started, under the file name the server gave, with the toast "Export downloaded". Its
+ * refusals are a banner, as Send verification's are; a 404 is "This no longer exists."
  */
 export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProps) {
   const messages = useMessages();
@@ -136,6 +141,8 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   const { has, tenantCapabilities } = useCapabilities();
   const viewOnly = ![...tenantCapabilities].some((capability) => capability.startsWith('tenant.') && capability.endsWith('.manage'));
   const canManage = has('tenant.users.manage');
+  const canExport = has('tenant.user_data.export');
+  const [exporting, setExporting] = useState(false);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // A read after an action: the page stays as it is until the answer arrives, and its notice stays.
@@ -163,11 +170,11 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   }
 
   /** Runs one of the menu's direct actions once, and returns how it ended, or nothing for a press while one runs. */
-  async function direct(call: () => Promise<ApiResult<unknown>>) {
+  async function direct<T>(call: () => Promise<ApiResult<T>>): Promise<ApiResult<T> | null | undefined> {
     if (inFlight.current) return undefined;
     inFlight.current = true;
     setNotice(null);
-    let answer;
+    let answer: ApiResult<T> | null;
     try {
       answer = await request('post', call);
     } catch {
@@ -197,6 +204,34 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
     // A 202 was the only success, so a 204 is a failure here too.
     if (outcome.kind === 'done') setNotice({ kind: 'failed', text: messages.userSendVerificationFailed, failure: failureOf(answer) });
     else refuse(outcome, messages.userSendVerificationFailed);
+  }
+
+  /** Exports the User's data and saves it as a file (Story 5.8): the body untouched, under the server's file name. */
+  async function exportData() {
+    if (inFlight.current) return;
+    setExporting(true);
+    const answer = await direct(() => api.exportUserData(tenantId, userId));
+    setExporting(false);
+    if (answer === undefined) return;
+    if (answer?.ok && answer.status === 200) {
+      const { blob, disposition } = answer.data;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = exportFileName(disposition, userId);
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      // Some browsers start the download a little after the click: the URL is revoked a second later, never kept.
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(messages.userExported);
+      return;
+    }
+    const outcome = userActionOutcome(answer);
+    // A 200 was the only success, so a 204 is a failure here too.
+    if (outcome.kind === 'done') setNotice({ kind: 'failed', text: messages.userExportFailed, failure: failureOf(answer) });
+    else refuse(outcome, messages.userExportFailed);
   }
 
   async function unblock() {
@@ -438,15 +473,18 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
     sendVerification: messages.userSendVerification,
     block: messages.userBlock,
     unblock: messages.userUnblock,
+    export: messages.userExport,
     delete: messages.userDelete,
   } as const;
-  const actions: MenuItem[] = userActions(ready.status, canManage).map((action) => ({
+  const actions: MenuItem[] = userActions(ready.status, canManage, canExport).map((action) => ({
     key: action,
     label: actionLabels[action],
     tone: action === 'block' || action === 'delete' ? ('destructive' as const) : undefined,
+    disabled: action === 'export' && exporting ? true : undefined,
     onSelect: () => {
       if (action === 'sendVerification') void sendVerification();
       else if (action === 'block') setBlocking(true);
+      else if (action === 'export') void exportData();
       else if (action === 'delete') setDeleting(true);
       else void unblock();
     },

@@ -15,6 +15,11 @@
 // Story 5.7: the Roles & permissions tab (?tab=roles): the Roles card, each Role linking to its page, Assign and Remove
 // only with tenant.users.manage, "No roles assigned", the Assign modal's refusals and "No roles to assign.", and the
 // Effective permissions card with its RBAC-off note. The server's side is UserRolesApiTests.cs's.
+//
+// Story 5.8: Export data, before Delete user, only with tenant.user_data.export (Owners): no modal, the item aria-disabled
+// while it runs, the answer saved as a download under the server's file name with the body untouched, the toast "Export
+// downloaded", a refusal's banner with its reference, and a 404 as "This no longer exists."; Editors and Viewers never see
+// it. The server's side is UserExportApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -42,6 +47,8 @@ const EDITOR = [
   'tenant.settings.manage',
   'tenant.users.manage',
 ];
+/** An Owner (Story 5.8): an Editor's capabilities and the export. */
+const OWNER = [...EDITOR, 'tenant.log_detail.read', 'tenant.user_data.export'];
 const TRACE = 'd'.repeat(32);
 const VIEW_ONLY = 'You have view-only access to this Tenant.';
 
@@ -171,6 +178,8 @@ interface State {
   tenantRoles: TenantRole[];
   /** Answers a read of a User's Roles before the default, such as a 403 (Story 5.7). */
   rolesReadAnswer: ((route: Route) => Promise<void>) | null;
+  /** Answers an export before the default 200 download, such as a 403, a 404 or a slow answer (Story 5.8). */
+  exportAnswer: ((route: Route) => Promise<void>) | null;
   /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
   expired: boolean;
 }
@@ -199,6 +208,8 @@ interface Api {
   deletes: Action[];
   /** Each Role assignment and removal, as sent (Story 5.7). */
   roleWrites: Action[];
+  /** Each export, as sent (Story 5.8). */
+  exports: Action[];
   /** Every sign-in completion, the renewal's. */
   completes: () => number;
   state: State;
@@ -216,6 +227,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
   const actions: Action[] = [];
   const deletes: Action[] = [];
   const roleWrites: Action[] = [];
+  const exports: Action[] = [];
   const details: Record<string, Detail> = structuredClone(DETAILS);
   let completes = 0;
   const state: State = {
@@ -228,6 +240,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     userRoles: { [MAYA]: [SUPPORT.id] },
     tenantRoles: TENANT_ROLES,
     rolesReadAnswer: null,
+    exportAnswer: null,
     expired: false,
     ...initial,
   };
@@ -344,6 +357,19 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
           return route.fulfill({ status: 204 });
         }
       }
+      const exported = /^\/api\/v1\/tenants\/[^/]+\/users\/([^/]+)\/export$/.exec(pathname);
+      if (exported && method === 'POST') {
+        exports.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
+        if (state.exportAnswer) return state.exportAnswer(route);
+        const id = decodeURIComponent(exported[1]!);
+        if (!details[id]) return problem(route, 404, 'not_found');
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          headers: { 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${exportName(id)}"` },
+          body: exportBody(id),
+        });
+      }
       if (pathname.startsWith(`${USERS_API}/`) && method === 'DELETE') {
         deletes.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
         if (state.deleteAnswer) return state.deleteAnswer(route);
@@ -372,8 +398,14 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, sends, actions, deletes, roleWrites, completes: () => completes, state };
+  return { reads, sends, actions, deletes, roleWrites, exports, completes: () => completes, state };
 }
+
+/** The file name the server gives a User's export (Story 5.8). */
+const exportName = (id: string) => `gatekeep-user-${id}-20261205T101112Z.json`;
+
+/** An export's body as the server streams it, with its own spacing, which the download keeps byte for byte. */
+const exportBody = (id: string) => `{"format":"gatekeep.user-export.v1","user":{"id":"${id}"},  "sessions":[],"log":[]}`;
 
 /** A virtual CTAP2 authenticator holding the Admin's resident credential, so the shell's renewal completes by itself. */
 async function authenticator(page: Page, rpId: string) {
@@ -1082,6 +1114,139 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await axe(page), 'blocked').toEqual([]);
   });
 }
+
+test.describe('Export data (Story 5.8)', () => {
+  test('an Owner sees Export data before Delete user, for every status, and Editors and Viewers never do', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    const menu = page.getByTestId('user-actions');
+
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    await menu.getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Block user', 'Export data', 'Delete user']);
+    await page.keyboard.press('Escape');
+
+    await openUser(page, NEW);
+    await expect(title(page)).toHaveText('new@example.test');
+    await menu.getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Send verification email', 'Block user', 'Export data', 'Delete user']);
+    // Not in the destructive tone: it changes nothing.
+    const bad = await page.getByRole('menuitem', { name: 'Delete user' }).evaluate((item) => getComputedStyle(item).color);
+    expect(await page.getByRole('menuitem', { name: 'Export data' }).evaluate((item) => getComputedStyle(item).color)).not.toBe(bad);
+    await page.keyboard.press('Escape');
+
+    api.state.tenantCapabilities = EDITOR;
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    await menu.getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText(['Block user', 'Delete user']);
+    await page.keyboard.press('Escape');
+
+    api.state.tenantCapabilities = VIEWER;
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByText('Export data')).toHaveCount(0);
+    expect(api.exports).toHaveLength(0);
+  });
+
+  test('Export data downloads the body untouched under the server\'s file name, once, with a toast', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+
+    const download = page.waitForEvent('download');
+    await pickAction(page, 'Export data');
+    const file = await download;
+
+    expect(file.suggestedFilename()).toBe(exportName(MAYA));
+    const stream = await file.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).toString('utf8')).toBe(exportBody(MAYA));
+    await expect(page.getByTestId('toast')).toHaveText('Export downloaded');
+    await expect(page.getByTestId('user-action-failed')).toHaveCount(0);
+    // No modal opened, and the page stays on the User.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(title(page)).toHaveText('maya@example.test');
+
+    expect(api.exports).toHaveLength(1);
+    expect(api.exports[0]!.path).toBe(`${USERS_API}/${MAYA}/export`);
+    expect(api.exports[0]!.body).toBeNull();
+    expect(api.exports[0]!.headers['x-gatekeep-csrf']).toBe(CSRF);
+    expect(api.exports[0]!.headers['x-gatekeep-tenant']).toBe(TENANT);
+  });
+
+  test('Export data is aria-disabled while it runs, and a second press sends nothing', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    api.state.exportAnswer = async (route) => {
+      await held;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'Content-Disposition': `attachment; filename="${exportName(MAYA)}"` },
+        body: exportBody(MAYA),
+      });
+    };
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+
+    await pickAction(page, 'Export data');
+    await expect.poll(() => api.exports.length).toBe(1);
+    await page.getByTestId('user-actions').getByRole('button', { name: 'Actions' }).click();
+    const item = page.getByRole('menuitem', { name: 'Export data' });
+    await expect(item).toHaveAttribute('aria-disabled', 'true');
+    await item.click({ force: true });
+    await page.keyboard.press('Escape');
+
+    const download = page.waitForEvent('download');
+    release();
+    await download;
+    await expect(page.getByTestId('toast')).toHaveText('Export downloaded');
+    expect(api.exports).toHaveLength(1);
+
+    await page.getByTestId('user-actions').getByRole('button', { name: 'Actions' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Export data' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('a refused export is a banner with its reference and no download; a 404 is "This no longer exists."', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: OWNER });
+    await openUser(page, MAYA);
+    await expect(title(page)).toHaveText('maya@example.test');
+    const banner = page.getByTestId('user-action-failed');
+    let downloads = 0;
+    page.on('download', () => (downloads += 1));
+
+    // A 403: the Owner's role was taken meanwhile.
+    api.state.exportAnswer = (route) => problem(route, 403, 'access_denied');
+    await pickAction(page, 'Export data');
+    await expect(banner).toBeVisible();
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+
+    // A 503 with no body: its text and the reference "unavailable".
+    api.state.exportAnswer = (route) => route.fulfill({ status: 503 });
+    await pickAction(page, 'Export data');
+    await expect(banner).toContainText("Couldn't export the user's data.");
+    await expect(banner).toContainText('unavailable');
+    expect(await axe(page), 'export failure').toEqual([]);
+
+    // Any other refusal names its code and trace ID.
+    api.state.exportAnswer = (route) => problem(route, 500, 'internal_error');
+    await pickAction(page, 'Export data');
+    await expect(banner).toContainText("Couldn't export the user's data.");
+    await expect(banner).toContainText(TRACE);
+
+    // The User gone meanwhile.
+    api.state.exportAnswer = (route) => problem(route, 404, 'not_found');
+    await pickAction(page, 'Export data');
+    await expect(page.getByTestId('user-not-found')).toContainText('This no longer exists.');
+    await expect(page.getByTestId('toast')).toHaveCount(0);
+    expect(downloads).toBe(0);
+    expect(api.exports).toHaveLength(4);
+  });
+});
 
 test.describe('Roles & permissions (Story 5.7)', () => {
   const rolesCard = (page: Page) => page.getByTestId('user-roles-card');

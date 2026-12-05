@@ -66,6 +66,17 @@ public static class SessionsContract
         SessionDirectoryReader.ReadAsync(context, userId, now, limit, cancellationToken);
 
     /// <summary>
+    /// Sessions' part of a User's data export (Story 5.8, FR-49): at most <paramref name="limit"/> of <paramref name="userId"/>'s
+    /// Session rows in the context Tenant, live and ended, newest first with the ID breaking ties, after
+    /// <paramref name="after"/> when it is given, each with its Token Families, newest first. It reads only the columns
+    /// <c>gk_admin</c> is granted, never a Session's identifier hash or any token, and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task<UserSessionExportPage> ExportUserSessionsAsync(
+        CommandContext context, Guid userId, UserSessionExportCursor? after, int limit, CancellationToken cancellationToken) =>
+        SessionExportReader.ReadAsync(context, userId, after, limit, cancellationToken);
+
+    /// <summary>
     /// Whether <paramref name="sessionId"/> is a Session of <paramref name="userId"/> in the context Tenant that hasn't ended
     /// (Story 5.4): the one an Admin may revoke. It reads only the ID, User and end, and writes nothing.
     /// </summary>

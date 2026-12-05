@@ -1165,6 +1165,10 @@ export interface Messages {
   userDeleteConfirm: string;
   userDeleted: string;
   userDeleteFailed: string;
+  /** Story 5.8: the Actions menu's Export data, Owners only, its toast and its failure. */
+  userExport: string;
+  userExported: string;
+  userExportFailed: string;
   /** Story 5.6: the Roles page, its Create role modal, and one Role's page with its Permissions and Delete role. */
   rolesTitle: string;
   rolesDescription: string;
@@ -2101,6 +2105,9 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   userDeleteConfirm: 'Delete user',
   userDeleted: 'User deleted',
   userDeleteFailed: "Couldn't delete the user.",
+  userExport: 'Export data',
+  userExported: 'Export downloaded',
+  userExportFailed: "Couldn't export the user's data.",
   rolesTitle: 'Roles',
   rolesDescription: 'Bundles of API permissions you assign to users.',
   rolesColumnRole: 'Role',
