@@ -9,14 +9,15 @@ This document never holds a key, token, recovery share, role ID or secret ID, an
 | Thing | Where | Who can read it |
 | --- | --- | --- |
 | Master Key (static seal key), 32 random bytes | `master/master-key` in the secrets directory (`GATEKEEP_SECRETS_DIR`, default `deploy/secrets`), on the Docker host. Never a Docker volume | On the host, root and anyone with Docker access. In containers, OpenBao as the read-only Compose secret `/run/secrets/master_key`, and `keygen` and `master-key-rotate`, which write it. No other service mounts `master/` |
-| Master Key ID, `gatekeep-master-<N>` for generation N | `master/master-key-id`, beside the key, mode `0444`. Not a secret: it names the generation, and holds no key byte | OpenBao, as the Compose secret `/run/secrets/master_key_id`. OpenBao refuses to start without it, or with anything but `gatekeep-master-<N>` in it |
+| Master Key ID, `gatekeep-master-<N>` for generation N | `master/master-key-id`, beside the key, mode `0444`. Not a secret: it names the generation, and holds no key byte | OpenBao, as the Compose secret `/run/secrets/master_key_id`. OpenBao refuses to start without it, or with anything but `gatekeep-master-<N>` in it. `backup-shipper` too (Story 12.1), to name the generation in each backup manifest; it never gets the key |
 | The previous generation, during a rotation only | `master/previous/master-key` and `master-key-id`, mode `0400`, from `prepare` until `finish` shreds them (`docs/runbooks/master-key-rotation.md`) | OpenBao in rotation mode alone, as `master_key_previous` and `master_key_previous_id` from `deploy/compose.rotate.yaml` |
 | Master Key escrow copies, every generation | Offline, in two places, apart from backups | Esm |
+| Backup repository key (Story 12.1), 32 random bytes as 64 hex characters | `backup/repo-key` in the secrets directory, mode `0400`, owned by PostgreSQL's uid `999`, written once by `backup-keygen`. Escrowed offline with the Master Key, apart from backups, and kept as long as any backup it encrypted | `postgres` and `backup` alone, as the Compose secret `/run/secrets/backup_repo_key`. pgBackRest gets it only from a `0600` config file rendered onto each container's `/tmp` tmpfs, never an argument, environment variable, image, volume or log |
 | Recovery keys and the first root token | `recovery/openbao-init.json` in the secrets directory for minutes, then offline with the Master Key | root, then Esm |
 | OpenBao data (Raft) | The `openbao-data` volume | OpenBao's user |
 | Audit log | The `openbao-audit` volume, the file `0640` in a setgid `2750` directory, so a file OpenBao makes again keeps the group `openbao-audit` (gid 4501). Every request and response value in it is an HMAC. Copied within 30 seconds into the Object Lock bucket (Story 1.30) | OpenBao's user writes it. `openbao-audit-shipper` alone reads it, read-only, through that group |
-| OpenBao's socket | The `openbao-socket` volume, mode `0660`, group `gatekeep-custody` (gid 4500) | The hosts and `cli`, which run with that group |
-| AppRole role ID and secret ID per host and the Cli | `approle/{role}/` in the secrets directory, `0400`, owned by that role's container user | That one container, as its Compose secrets `openbao_role_id` and `openbao_secret_id` |
+| OpenBao's socket | The `openbao-socket` volume, mode `0660`, group `gatekeep-custody` (gid 4500) | The hosts, `cli` and `backup-shipper`, which run with that group |
+| AppRole role ID and secret ID per host and the Cli | `approle/{role}/` in the secrets directory, `0400`, owned by that role's container user | That one container, as its Compose secrets `openbao_role_id` and `openbao_secret_id`. The `backup` role's (Story 12.1) are `backup-shipper`'s, uid `10007`: its policy reads `sys/storage/raft/snapshot` and signs with `dep-records`, and nothing else |
 
 The root token is revoked at the end of setup, so none exists afterwards.
 
@@ -40,7 +41,7 @@ The root token is revoked at the end of setup, so none exists afterwards.
    docker compose -f deploy/compose.yaml config openbao
    ```
 
-3. **Escrow the Master Key.** Copy `master/master-key` from the secrets directory to both offline drives, named with its generation and date, for example `master-key-gen1-2026-11-02`. Check each copy's SHA-256 against the original by eye, without writing the hash anywhere online. Don't email, sync, photograph or paste it.
+3. **Escrow the Master Key.** Copy `master/master-key` from the secrets directory to both offline drives, named with its generation and date, for example `master-key-gen1-2026-11-02`. Check each copy's SHA-256 against the original by eye, without writing the hash anywhere online. Don't email, sync, photograph or paste it. Copy the backup repository key, `backup/repo-key`, beside it the same way, as `backup-repo-key-<UTC date>`: without it no PostgreSQL backup can be read (`docs/runbooks/backup.md`).
 
 4. **Start OpenBao.** It has no network and runs as its own non-root user with a read-only root filesystem. Without the key file it refuses to start, and that's intended. Until setup runs it reports unhealthy, because it isn't initialized.
 
@@ -48,7 +49,7 @@ The root token is revoked at the end of setup, so none exists afterwards.
    docker compose -f deploy/compose.yaml up -d openbao
    ```
 
-5. **Run setup.** `openbao-setup` runs `deploy/openbao/setup.sh` against the socket, with no network, mounting only `recovery/` and `approle/`: it can't read the Master Key or the database passwords. It waits up to 30 seconds for OpenBao to answer, then initializes it with 5 recovery shares (threshold 3) written only to `recovery/openbao-init.json`, enables Transit, writes the four policies, creates the four AppRoles with 15-minute tokens (1 hour maximum), writes each role's ID and secret ID under `approle/`, mode `0400` and owned by that role's container user (with the same Linux-only caveat and warning as step 1), creates the `dep-email`, `dep-payload`, `dep-hmac` and `dep-records` keys, and revokes the root token. It prints progress only.
+5. **Run setup.** `openbao-setup` runs `deploy/openbao/setup.sh` against the socket, with no network, mounting only `recovery/` and `approle/`: it can't read the Master Key or the database passwords. It waits up to 30 seconds for OpenBao to answer, then initializes it with 5 recovery shares (threshold 3) written only to `recovery/openbao-init.json`, enables Transit, writes the five policies, creates the five AppRoles with 15-minute tokens (1 hour maximum), writes each role's ID and secret ID under `approle/`, mode `0400` and owned by that role's container user (with the same Linux-only caveat and warning as step 1), creates the `dep-email`, `dep-payload`, `dep-hmac` and `dep-records` keys, and revokes the root token. It prints progress only.
 
    ```sh
    docker compose -f deploy/compose.yaml run --rm openbao-setup
@@ -87,7 +88,8 @@ The recovery keys of the failed init open nothing you'll keep. The Master Key ca
 ## Rules that outlast setup
 
 - **Keep every generation.** A new Master Key (seal rotation, `docs/runbooks/master-key-rotation.md`) never replaces the old escrow copy. Each generation stays escrowed until the last backup that needs it has expired, because an OpenBao snapshot can only be opened with the generation it was taken under. The rotation also rotates OpenBao's root key and barrier keyring, so an old generation opens only snapshots taken before it.
-- **Apart from backups.** The secrets directory and the escrow drives are never in a backup set. No backup set exists yet: the backup story must exclude them and check it.
+- **Apart from backups.** The secrets directory and the escrow drives are never in a backup set. Backups (Story 12.1, `docs/runbooks/backup.md`) hold only pgBackRest's encrypted repository and OpenBao's barrier-encrypted snapshot, and the stack check searches every set for the Master Key and the repository key.
+- **Keep every repository key** the same way: escrowed until the last backup it encrypted has expired from the bucket.
 - **Nothing else.** No Master Key, recovery key, root token, role ID or secret ID in a container image, an environment variable, a Docker volume, `docs/`, a log or the repository.
 - **Not hardware-bound.** The Master Key is a file on the Docker host. Anyone with root or Docker access there, or who copies it and an OpenBao snapshot, has every key, and old copies stay valid until the key rotates. The TPM design is retired: see `docs/spikes/1-2-key-custody.md`.
 

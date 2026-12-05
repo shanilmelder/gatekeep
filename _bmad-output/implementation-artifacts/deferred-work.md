@@ -411,6 +411,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-12-7-rotate-the-master-key.md`
   summary: Check the escrow retention rule and "never in a backup" against the real backup set and manifest (Story 12.1).
   evidence: Story 12.7 states the rule in the runbook, and `finish` prints it. Its stack check searches volumes, images and environments for both generations, but no backup exists yet.
+  resolution: Resolved by Story 12.1. The stack check takes a real backup and searches the outbox and staging repository for the Master Key, every volume and container environment for the repository key, and both volumes for a plaintext canary row. Each manifest names the Master Key generation, and `docs/runbooks/backup.md` and `docs/key-custody.md` keep every generation and repository key escrowed until the last backup needing it expires.
 - source_spec: `_bmad-output/implementation-artifacts/spec-12-7-rotate-the-master-key.md`
   summary: Make the root-token census in `MasterKeyRotationTests.Full_rotation_keeps_every_value_and_leaves_the_old_generation_unable_to_unseal` stable under load.
   evidence: While merging `main` into Story 1.29 on 2026-11-05, the census step (line 155) printed nothing in 2 of 5 local Docker runs alongside other classes, and passed alone and on rerun. Story 1.29 doesn't touch root tokens.

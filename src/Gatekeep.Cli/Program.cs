@@ -42,6 +42,9 @@ const string Usage = """
                                      and the custody settings init uses set)
            gatekeep audit-ship [--once]    (with the GATEKEEP_RECORDS_* settings, GATEKEEP_AUDIT_LOG_FILE and
                                             GATEKEEP_AUDIT_SHIP_STATE_DIR set)
+           gatekeep backup-ship [--once]    (with the GATEKEEP_RECORDS_* settings, the custody settings init uses,
+                                             GATEKEEP_BACKUP_OUTBOX and GATEKEEP_MASTER_KEY_ID_FILE set: ships each
+                                             complete backup set, an OpenBao snapshot and a signed manifest)
     """;
 
 var defaultConnectionFile = Environment.GetEnvironmentVariable(ConnectionFileVariable);
@@ -70,6 +73,8 @@ return args switch
     ["records", "test"] => await RecordsTestCommand.RunAsync(),
     ["audit-ship"] => await AuditShipCommand.RunAsync(once: false),
     ["audit-ship", "--once"] => await AuditShipCommand.RunAsync(once: true),
+    ["backup-ship"] => await BackupShipCommand.RunAsync(once: false),
+    ["backup-ship", "--once"] => await BackupShipCommand.RunAsync(once: true),
     _ => ShowUsage(),
 };
 

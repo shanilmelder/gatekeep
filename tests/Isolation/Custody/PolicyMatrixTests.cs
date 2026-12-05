@@ -71,6 +71,11 @@ public sealed class PolicyMatrixTests(OpenBaoFixture bao)
             (CustodyOp.Sign, "dep-records"), (CustodyOp.Verify, "dep-records"),
             (CustodyOp.ReadPublic, "sig"), (CustodyOp.ReadPublic, "mgmt"), (CustodyOp.ReadPublic, "dep-records"),
         ],
+        // Story 12.1: backup-shipper signs the backup manifest, and does nothing else with a key.
+        [OpenBaoFixture.Backup] =
+        [
+            (CustodyOp.Sign, "dep-records"),
+        ],
     };
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
@@ -172,6 +177,53 @@ public sealed class PolicyMatrixTests(OpenBaoFixture bao)
             if (body is not null)
             {
                 request.Content = JsonContent.Create(body);
+            }
+
+            using var response = await http.SendAsync(request, Cancellation);
+            Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{role} {method} {path}: {(int)response.StatusCode}");
+        }
+    }
+
+    /// <summary>
+    /// Story 12.1: only <c>backup</c> takes a Raft snapshot, with <c>read</c> alone and no <c>sudo</c>,
+    /// and it reaches nothing else under <c>sys/</c>: no restore, no other storage path, no policy.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Roles))]
+    public async Task Only_the_backup_role_takes_a_Raft_snapshot_and_reaches_nothing_else_under_sys(string role)
+    {
+        var token = await bao.LoginAsync(role);
+        using var http = new HttpClient { BaseAddress = bao.Address };
+        http.DefaultRequestHeaders.Add("X-Vault-Token", token);
+
+        using (var snapshot = await http.GetAsync("v1/sys/storage/raft/snapshot", HttpCompletionOption.ResponseHeadersRead, Cancellation))
+        {
+            if (role == OpenBaoFixture.Backup)
+            {
+                Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+                Assert.NotEmpty(await snapshot.Content.ReadAsByteArrayAsync(Cancellation));
+            }
+            else
+            {
+                Assert.True(snapshot.StatusCode == HttpStatusCode.Forbidden, $"{role} snapshot: {(int)snapshot.StatusCode}");
+            }
+        }
+
+        (HttpMethod Method, string Path)[] refused =
+        [
+            (HttpMethod.Post, "v1/sys/storage/raft/snapshot"),
+            (HttpMethod.Post, "v1/sys/storage/raft/snapshot-force"),
+            (HttpMethod.Get, "v1/sys/storage/raft/configuration"),
+            (HttpMethod.Get, "v1/sys/policies/acl/backup"),
+            (HttpMethod.Get, "v1/sys/audit"),
+            (HttpMethod.Get, "v1/sys/mounts"),
+        ];
+        foreach (var (method, path) in refused)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            if (method == HttpMethod.Post)
+            {
+                request.Content = new ByteArrayContent([]);
             }
 
             using var response = await http.SendAsync(request, Cancellation);

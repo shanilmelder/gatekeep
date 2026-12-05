@@ -88,10 +88,11 @@ The hosts keep running throughout. Each OpenBao restart makes `/healthz` answer 
    docker compose -f deploy/compose.yaml run --rm cli rotate-transit-keys
    ```
 
-8. **Check.** Every service healthy, and every chain intact:
+8. **Check.** Every service healthy, and every chain intact. `backup-shipper` is recreated so it reads the new generation's ID: until then it holds the old ID file, which `finish` shredded, and refuses to ship (`docs/runbooks/backup.md`).
 
    ```sh
    docker compose -f deploy/compose.yaml up -d --wait
+   docker compose -f deploy/compose.yaml up -d --force-recreate --wait backup-shipper
    docker compose -f deploy/compose.yaml run --rm cli audit verify
    ```
 

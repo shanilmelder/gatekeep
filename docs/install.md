@@ -16,10 +16,10 @@ Gatekeep can't check any of these. They're the host owner's job, and the securit
 | **A Linux host file system** for the secrets directory | The setup tools set owners and modes (`0400`, one owner per container). A Docker Desktop bind mount from Windows or macOS ignores them, and the tools print a warning when that happens. There, every container that mounts a secret file can read it whatever its user. |
 | **A host firewall** that allows only the ports Compose publishes | Only Caddy publishes, on TCP 80 and 443. Allow those two inbound and nothing else. |
 | **Docker access is full control** | Anyone in the `docker` group, or with root, can read the Master Key, every secret and every volume, and start a container with any mount. Treat Docker access as root on Gatekeep (T-29). Give it to the Operator only. |
-| **The secrets directory stays out of backups** and is never committed | It holds the Master Key, recovery keys, AppRole IDs and database passwords. Escrow the Master Key and recovery keys offline instead (`docs/key-custody.md`). |
+| **The secrets directory stays out of backups** and is never committed | It holds the Master Key, the backup repository key, recovery keys, AppRole IDs and database passwords. Escrow the Master Key, the repository key and the recovery keys offline instead (`docs/key-custody.md`). Gatekeep's own backups never include it (`docs/runbooks/backup.md`). |
 | **Linux containers** | Every image is Linux. |
 
-The secrets directory is `deploy/secrets` unless `GATEKEEP_SECRETS_DIR` says otherwise; a relative value is resolved against `deploy/`. Set it the same way for every command. It has seven subdirectories: `master/` (the Master Key), `postgres/` (database passwords), `recovery/` (OpenBao recovery keys, until escrowed), `approle/` (each role's AppRole IDs), `bootstrap/` (the one-time bootstrap token, see step 12), `alerts/` (the alert channel's token) and `records/` (the off-server bucket's write-only credential), both written by the Operator (see step 9), and in production an eighth, `cloudflare/`, holding the Cloudflare DNS token (see "Hostnames and TLS"). Each setup tool mounts only the subdirectories it writes.
+The secrets directory is `deploy/secrets` unless `GATEKEEP_SECRETS_DIR` says otherwise; a relative value is resolved against `deploy/`. Set it the same way for every command. It has eight subdirectories: `master/` (the Master Key), `backup/` (the backup repository key), `postgres/` (database passwords), `recovery/` (OpenBao recovery keys, until escrowed), `approle/` (each role's AppRole IDs), `bootstrap/` (the one-time bootstrap token, see step 12), `alerts/` (the alert channel's token) and `records/` (the off-server bucket's write-only credential), both written by the Operator (see step 9), and in production a ninth, `cloudflare/`, holding the Cloudflare DNS token (see "Hostnames and TLS"). Each setup tool mounts only the subdirectories it writes.
 
 ## Steps
 
@@ -35,13 +35,14 @@ The secrets directory is `deploy/secrets` unless `GATEKEEP_SECRETS_DIR` says oth
    docker compose -f deploy/compose.yaml --profile tools --profile setup build
    ```
 
-3. **Make the Master Key.** The `keygen` service writes 32 random bytes to `master/master-key`, owned by OpenBao's user with mode `0400`, and its ID, `gatekeep-master-1`, to `master/master-key-id`, and refuses to replace either. Replacing the key later is a rotation: `docs/runbooks/master-key-rotation.md`.
+3. **Make the Master Key and the backup repository key.** The `keygen` service writes 32 random bytes to `master/master-key`, owned by OpenBao's user with mode `0400`, and its ID, `gatekeep-master-1`, to `master/master-key-id`, and refuses to replace either. Replacing the key later is a rotation: `docs/runbooks/master-key-rotation.md`. The `backup-keygen` service (Story 12.1) writes 32 random bytes, as 64 hex characters, to `backup/repo-key`, owned by PostgreSQL's uid `999` with mode `0400`, and refuses to replace it: pgBackRest encrypts every backup with it (`docs/runbooks/backup.md`).
 
    ```sh
    docker compose -f deploy/compose.yaml run --rm keygen
+   docker compose -f deploy/compose.yaml run --rm backup-keygen
    ```
 
-4. **Escrow the Master Key offline** now, before anything is sealed with it: `docs/key-custody.md`, step 3.
+4. **Escrow the Master Key and the repository key offline** now, before anything is sealed with either: `docs/key-custody.md`, step 3.
 
 5. **Make the database passwords and the bootstrap directory.** The `passwords` service writes a random password for the PostgreSQL superuser and each login role into `postgres/`, and keeps any that exists and isn't empty. The `bootstrap-dir` service makes `bootstrap/`, where step 12 writes the bootstrap token, with mode `0700` and the `cli` service's uid, `10004`, as owner. `bootstrap/` must be a real directory, not a symbolic link; running `bootstrap-dir` again changes nothing. Compose never creates it, so `cli init` fails until this step has run.
 
@@ -73,7 +74,7 @@ The secrets directory is `deploy/secrets` unless `GATEKEEP_SECRETS_DIR` says oth
     docker compose -f deploy/compose.yaml up -d --wait
     ```
 
-11. **Check.** Every service should show `healthy`, and `postgres-passwords` should have exited `0`. `openbao-audit-shipper` should be `running`: it has no healthcheck.
+11. **Check.** Every service should show `healthy`, and `postgres-passwords` should have exited `0`. `openbao-audit-shipper` and `backup-shipper` should be `running`: they have no healthcheck. `backup` is healthy once pgBackRest's stanza check, WAL archiving included, has passed.
 
     ```sh
     docker compose -f deploy/compose.yaml ps -a
@@ -205,6 +206,10 @@ The `openbao-audit-shipper` service starts with the stack. It runs `gatekeep aud
 docker compose -f deploy/compose.yaml logs openbao-audit-shipper
 ```
 
+### Backups
+
+The `backup` and `backup-shipper` services (Story 12.1) start with the stack. Every night at `GATEKEEP_BACKUP_TIME` (UTC, `HH:MM`, default `02:30`), pgBackRest takes an encrypted full backup of PostgreSQL, and the shipper writes it, an OpenBao snapshot and a manifest signed with `dep-records` to this same bucket, under `backups/<label>/` and `records/backup_manifest/`, with the same write-only credential and the same compliance lock. `docs/runbooks/backup.md` has the whole procedure: what is backed up, how to take one now, how to check them, and the keys each needs.
+
 ## Hostnames and TLS
 
 Caddy is the only way in (AD-2, AD-26). It serves two sites and refuses everything else:
@@ -274,7 +279,7 @@ Challenge records never go into the zone that serves Gatekeep's names (NFR-21). 
 ### What Caddy doesn't do yet
 
 - **Its healthcheck proves only that it listens** on 8443, not that it holds valid certificates. A certificate Caddy couldn't obtain or renew shows up only in its log and in clients' errors.
-- **`edge` gives Caddy unrestricted egress.** It needs it for ACME and the Cloudflare API in `cloudflare` mode, but nothing limits it to them, so code execution in Caddy can reach the internet (`docs/threat-model.md`, Z-9). The `egress` network that `Host.Worker`, the `cli` and the audit shipper join (Story 1.30) is the same: Gatekeep's code sends only through `EgressHttp`, which refuses private addresses, but the network itself limits no destination, so code execution in those containers can reach any public address.
+- **`edge` gives Caddy unrestricted egress.** It needs it for ACME and the Cloudflare API in `cloudflare` mode, but nothing limits it to them, so code execution in Caddy can reach the internet (`docs/threat-model.md`, Z-9). The `egress` network that `Host.Worker`, the `cli`, the audit shipper and the backup shipper join (Stories 1.30 and 12.1) is the same: Gatekeep's code sends only through `EgressHttp`, which refuses private addresses, but the network itself limits no destination, so code execution in those containers can reach any public address.
 - **The hosts see Caddy's address, not the client's,** and no forwarded header is trusted yet. Which forwarded headers to trust, and so real client addresses for rate limits, is Story 1.20's decision.
 - **No access log at the edge.** One is deferred, because a request line can carry sensitive query values such as codes and tokens (`docs/threat-model.md`, T-42).
 
@@ -312,7 +317,7 @@ The steps above build every image from source. To run a published release instea
    docker compose -f deploy/compose.yaml -f deploy/compose.cloudflare.yaml -f deploy/compose.release.yaml --env-file deploy/.env --env-file deploy/release.env up -d --wait
    ```
 
-Caddy keeps its `edge` network and `Host.Worker`, the `cli` and the audit shipper their `egress` network, and `release-verify` alone gets egress besides, on a `registry` network that exists only in the overlay. The pinned key is mounted into `release-verify` alone, read-only. Moving an existing Deployment to a new release is `gatekeep upgrade` (Story 12.6), which isn't built yet.
+Caddy keeps its `edge` network and `Host.Worker`, the `cli` and the two shippers their `egress` network, and `release-verify` alone gets egress besides, on a `registry` network that exists only in the overlay. The pinned key is mounted into `release-verify` alone, read-only. Moving an existing Deployment to a new release is `gatekeep upgrade` (Story 12.6), which isn't built yet.
 
 ## Changing a database password
 
@@ -326,11 +331,11 @@ docker compose -f deploy/compose.yaml up -d --wait --force-recreate
 
 ## What the stack enforces
 
-- **Secrets only as files.** Each secret reaches only the containers that need it, as a Compose secret under `/run/secrets`. No secret is in an image, an environment variable or `compose.yaml`. Only `keygen` can see `master/`, and during a Master Key rotation `master-key-rotate`; `passwords` sees only `postgres/`, `bootstrap-dir` only `bootstrap/`, and `openbao-setup` only `recovery/` and `approle/`. All of them have no network. The `cli` service mounts `bootstrap/` alone of them, to write the bootstrap token.
+- **Secrets only as files.** Each secret reaches only the containers that need it, as a Compose secret under `/run/secrets`. No secret is in an image, an environment variable or `compose.yaml`. Only `keygen` can see `master/`, and during a Master Key rotation `master-key-rotate`; `passwords` sees only `postgres/`, `backup-keygen` only `backup/`, `bootstrap-dir` only `bootstrap/`, and `openbao-setup` only `recovery/` and `approle/`. All of them have no network. The `cli` service mounts `bootstrap/` alone of them, to write the bootstrap token.
 - **Refusal of missing or default secrets.** Each host refuses to start if a required setting is missing, empty, a known default such as `changeme` or `postgres`, or a password under 16 characters. That includes its key custody settings: every host uses OpenBao. It logs the setting's name, never its value, and exits non-zero, so Compose shows it restarting. `gatekeep migrate` refuses an unsafe password the same way.
-- **Hardened containers.** `Host.Hosted`, `Host.Admin`, `Host.Worker` and `cli` run as their own non-root user, with a read-only root filesystem, every capability dropped and `no-new-privileges`, as do PostgreSQL and OpenBao. Every service has a process limit and rotated logs. No runtime service has the Docker socket.
+- **Hardened containers.** `Host.Hosted`, `Host.Admin`, `Host.Worker` and `cli` run as their own non-root user, with a read-only root filesystem, every capability dropped and `no-new-privileges`, as do PostgreSQL, OpenBao, the two shippers and `backup`. Every service has a process limit and rotated logs. No runtime service has the Docker socket.
 - **One way in.** Only Caddy publishes ports, 80 and 443. It runs as its own non-root user, read-only, with every capability dropped and no admin API.
-- **Egress only where it's needed, and separate networks.** Only two networks reach outside: Caddy's `edge`, and `egress` (Story 1.30), which only `Host.Worker`, the `cli` and the audit shipper join, to reach the alert channel and the bucket. Every request they make goes through `EgressHttp`, which refuses private, loopback and link-local addresses, follows no redirect and uses no proxy. `Host.Hosted` and `Host.Admin` have no egress. Every other network is internal. Each host has its own network and shares only PostgreSQL. Caddy reaches `Host.Hosted` over `hosted-edge` and `Host.Admin` over `admin-edge`, each holding just that host and Caddy, on fixed subnets (`10.201.1.0/24` and `10.201.2.0/24`). Each site closes the connection on a request from the other host's edge subnet, so `Host.Hosted` has no route to `Host.Admin`, directly or through Caddy, and Caddy has none to the worker, PostgreSQL or OpenBao. Those subnets must not clash with other networks on the Docker host. OpenBao is on no network at all.
+- **Egress only where it's needed, and separate networks.** Only two networks reach outside: Caddy's `edge`, and `egress` (Story 1.30), which only `Host.Worker`, the `cli`, the audit shipper and the backup shipper join, to reach the alert channel and the bucket. Every request they make goes through `EgressHttp`, which refuses private, loopback and link-local addresses, follows no redirect and uses no proxy. `Host.Hosted` and `Host.Admin` have no egress. Every other network is internal. Each host has its own network and shares only PostgreSQL. Caddy reaches `Host.Hosted` over `hosted-edge` and `Host.Admin` over `admin-edge`, each holding just that host and Caddy, on fixed subnets (`10.201.1.0/24` and `10.201.2.0/24`). Each site closes the connection on a request from the other host's edge subnet, so `Host.Hosted` has no route to `Host.Admin`, directly or through Caddy, and Caddy has none to the worker, PostgreSQL or OpenBao. Those subnets must not clash with other networks on the Docker host. OpenBao is on no network at all.
 - **Health.** Each host answers `/healthz` on port 8081 on its own loopback only, never published and unreachable from any other container, Caddy included: `200 healthy`, or `503` with `unhealthy: database` or `unhealthy: custody`, within 3 seconds even when a dependency hangs. Compose uses it as the healthcheck.
 
 ## When it doesn't start
@@ -390,4 +395,4 @@ These steps install the stack, not a usable product. What they can't deliver yet
 - **A real production certificate.** `cloudflare` mode has been validated offline only and has never obtained a real certificate. On the first production start, watch Caddy's log until both certificates are obtained.
 - **Alerts from events, and evidence in the bucket.** Only `alerts test` and `recover-admin` send alerts yet: deriving Security Alerts from audit events is Story 11.1, decrypt-rate alerts Story 11.2 and the heartbeat Story 11.3. Only `records test`, `recover-admin` and the audit shipper write to the bucket: sealed events, revocations and chain heads follow in Story 7.2.
 - **Audit log rotation.** OpenBao's one audit file grows without bound, and OpenBao refuses every request when it can't write it. Watch the `openbao-audit` volume's size; rotation and a second audit device are deferred.
-- **Backups and upgrades.** No backup, restore or `gatekeep upgrade` yet. Backups must leave the secrets directory out (Epic 12). Signed releases can be installed ("Install a signed release" above), but `gatekeep upgrade`, which will check signatures itself, is Story 12.6.
+- **Backups and upgrades.** Backups are taken every night (`docs/runbooks/backup.md`), but there is no restore, freshness check or `gatekeep upgrade` yet (Epic 12: Stories 12.2 and 12.6). A Deployment installed before Story 12.1 has no `backup` AppRole, and can't add one until `gatekeep upgrade`. Signed releases can be installed ("Install a signed release" above), but `gatekeep upgrade`, which will check signatures itself, is Story 12.6.

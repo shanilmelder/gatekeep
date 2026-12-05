@@ -30,6 +30,8 @@ internal static class CliProcess
         "GATEKEEP_RECORDS_SECRET_ACCESS_KEY_FILE",
         "GATEKEEP_AUDIT_LOG_FILE",
         "GATEKEEP_AUDIT_SHIP_STATE_DIR",
+        "GATEKEEP_BACKUP_OUTBOX",
+        "GATEKEEP_MASTER_KEY_ID_FILE",
     ];
 
     public static Task<(int ExitCode, string Output)> RunAsync(params string[] arguments) =>

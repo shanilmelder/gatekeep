@@ -16,7 +16,7 @@ set -eu
 
 # Every service deploy/compose.yaml builds, plus release-tools, the verifier
 # compose.release.yaml runs. ReleaseConfigTests holds this list to the Compose file.
-DEFAULT_SERVICES="hosted admin worker caddy cli openbao release-tools"
+DEFAULT_SERVICES="hosted admin worker caddy cli openbao postgres release-tools"
 SERVICES="${GATEKEEP_RELEASE_SERVICES:-$DEFAULT_SERVICES}"
 DIST="${GATEKEEP_RELEASE_DIST:-dist}"
 PLATFORM=linux/amd64

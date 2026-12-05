@@ -36,7 +36,7 @@ BUSYBOX=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694b
 # This container's own image: it has Node, for HTTP checks and the key search.
 TOOLS=gatekeep/tests:local
 HOSTS="hosted admin worker"
-BUILT="gatekeep/openbao:local gatekeep/hosted:local gatekeep/admin:local gatekeep/worker:local gatekeep/cli:local gatekeep/caddy:local"
+BUILT="gatekeep/openbao:local gatekeep/hosted:local gatekeep/admin:local gatekeep/worker:local gatekeep/cli:local gatekeep/caddy:local gatekeep/postgres:local"
 # Caddy's two sites, as deploy/compose.yaml defaults them, and the host ports it publishes.
 ZONE=gatekeep.localhost
 ADMIN_HOST=admin.gatekeep-admin.localhost
@@ -128,6 +128,7 @@ docker run --rm -v "$(dirname "$SECRETS"):/parent" "$BUSYBOX" sh -c '
         chmod 0444 "$dir/$file"
     done' sh "$(basename "$SECRETS")" || fail "couldn't write the placeholder alert and bucket secrets."
 $C run --rm keygen
+$C run --rm backup-keygen
 $C run --rm passwords
 $C run --rm bootstrap-dir
 $C up -d openbao
@@ -135,7 +136,7 @@ $C run --rm openbao-setup
 $C run --rm cli migrate
 $C up -d --wait || fail "the stack didn't come up healthy."
 
-for service in postgres openbao $HOSTS; do
+for service in postgres openbao backup $HOSTS; do
     state="$(health_of "$(container "$service")")"
     [ "$state" = healthy ] || fail "$service is '$state'."
 done
@@ -205,7 +206,7 @@ say "the Master Key is in no volume, built image or container environment."
 search_key master-key
 
 say "hardening of each running container."
-for service in $HOSTS caddy openbao-audit-shipper; do
+for service in $HOSTS caddy openbao-audit-shipper backup backup-shipper; do
     id="$(container "$service")"
     user="$(docker inspect --format '{{.Config.User}}' "$id")"
     case "$user" in "" | 0 | 0:* | root | root:*) fail "$service runs as root." ;; esac
@@ -296,6 +297,63 @@ until_true 30 shipper_tried || fail "the audit shipper never tried the bucket: $
 if docker logs "$(container openbao-audit-shipper)" 2>&1 | grep -qF "Can't read the audit file"; then
     fail "the audit shipper can't read the audit file."
 fi
+
+# --- Backups (Story 12.1), as docs/runbooks/backup.md has it ---
+
+say "backup: the repository key is 0400, owned by postgres's uid, and the backup services' networks are as declared."
+[ "$(docker run --rm -v "$SECRETS/backup:/b:ro" "$BUSYBOX" stat -c '%a %u' /b/repo-key)" = "400 999" ] \
+    || fail "the repository key isn't 0400 and owned by uid 999."
+[ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$(container backup)")" = none ] || fail "backup is on a network."
+[ "$(networks_of backup-shipper)" = "${P}_egress " ] || fail "backup-shipper joins '$(networks_of backup-shipper)', not only egress."
+
+say "backup: a full backup now, with a plaintext canary in the database, lands one complete set in the outbox."
+CANARY="cnry-backup-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+$C exec -T postgres psql -q -U postgres -d gatekeep -v ON_ERROR_STOP=1 \
+    -c "CREATE TABLE stack_check_canary (signing_key text); INSERT INTO stack_check_canary VALUES ('$CANARY');" \
+    > /dev/null || fail "couldn't write the canary row."
+$C exec -T backup sh /opt/gatekeep/pgbackrest/backup.sh now || fail "backup.sh now didn't exit 0."
+$C exec -T postgres psql -q -U postgres -d gatekeep -c "DROP TABLE stack_check_canary;" > /dev/null || fail "couldn't drop the canary table."
+outbox_sets() {
+    docker run --rm -v "${P}_backup-outbox:/o:ro" "$BUSYBOX" sh -c \
+        'for d in /o/*/; do [ -f "$d/set.json" ] && basename "$d"; done; ls -A /o | grep -E "^\.snapshot-|\.partial$" || true'
+}
+sets="$(outbox_sets)"
+echo "$sets" | grep -qxE '[0-9]{8}-[0-9]{6}F' || fail "the outbox holds no complete set: '$sets'."
+[ "$(echo "$sets" | grep -c .)" -eq 1 ] || fail "the outbox holds other than one complete set: '$sets'."
+info="$($C exec -T backup sh /opt/gatekeep/pgbackrest/backup.sh info --output=json)" || fail "backup.sh info didn't exit 0."
+echo "$info" | grep -q '"type":"full"' || fail "pgBackRest's info shows no full backup."
+echo "$info" | grep -q '"cipher":"aes-256-cbc"' || fail "the staging repository isn't encrypted."
+echo "$info" | grep -qE '"max":"[0-9A-F]{24}"' || fail "pgBackRest's info shows no archived WAL."
+
+say "backup: neither the repository nor the outbox holds the canary, the Master Key or the repository key."
+for volume in "${P}_backup-outbox" "${P}_backup-repo"; do
+    docker run --rm -v "$volume:/scan:ro" "$BUSYBOX" grep -rqF "$CANARY" /scan && fail "volume $volume holds the plaintext canary."
+    find_key -v "$volume:/scan:ro" "$TOOLS" node /ci/find-key.mjs /key/master-key /scan || fail "volume $volume holds the Master Key."
+done
+for volume in $(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"); do
+    docker run --rm -v "$SECRETS/backup:/key:ro" -v "$ROOT/deploy/ci:/ci:ro" -v "$volume:/scan:ro" "$TOOLS" \
+        node /ci/find-key.mjs --text /key/repo-key /scan || fail "volume $volume holds the repository key."
+done
+for id in $(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"); do
+    docker inspect --format '{{json .Config.Env}}{{json .Config.Labels}}{{json .Config.Cmd}}' "$id" \
+        | docker run --rm -i -v "$SECRETS/backup:/key:ro" -v "$ROOT/deploy/ci:/ci:ro" "$TOOLS" node /ci/find-key.mjs --text /key/repo-key - \
+        || fail "container $id has the repository key in its environment or configuration."
+done
+
+# The bucket is objects.invalid, which never resolves: the shipper takes the OpenBao snapshot, then
+# says the unavailable line once, keeps the set, leaves no snapshot behind, and doesn't restart.
+backup_shipper_tried() {
+    docker logs "$(container backup-shipper)" 2>&1 \
+        | grep -qxF "Off-server store unavailable: the backup set wasn't shipped. It will be tried again."
+}
+say "backup: the shipper takes the snapshot, tries the bucket, and keeps the set."
+until_true 60 backup_shipper_tried || fail "the backup shipper never tried the bucket: $(docker logs --tail 20 "$(container backup-shipper)" 2>&1)"
+[ "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(container backup-shipper)")" = "running 0" ] \
+    || fail "the backup shipper isn't running, or restarted."
+if docker logs "$(container backup-shipper)" 2>&1 | grep -qE "OpenBao snapshot failed|Master Key ID|backup outbox"; then
+    fail "the backup shipper failed before the bucket: $(docker logs --tail 20 "$(container backup-shipper)" 2>&1)"
+fi
+[ "$(outbox_sets)" = "$sets" ] || fail "the outbox changed after a failed ship: '$(outbox_sets)'."
 
 # --- The edge (Story 1.11) ---
 
@@ -656,6 +714,7 @@ done
 
 say "rotation rehearsal: every service healthy, and every chain intact."
 $C up -d --wait || fail "the stack isn't healthy after the rotation."
+$C up -d --force-recreate --wait backup-shipper || fail "backup-shipper didn't come back after the rotation."
 wait_healthz "200 healthy"
 $C run --rm cli audit verify > /dev/null || fail "audit verify failed after the rotation."
 

@@ -2,7 +2,8 @@
 title: 'Story 12.1: Back up the Deployment'
 type: 'feature'
 created: '2026-12-06'
-status: 'ready-for-dev'
+status: 'in-review'
+baseline_revision: '720e1f73984cb66709ad28097efec46a630fca6c'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -104,6 +105,14 @@ deferred: []
 - Given the server's bucket credential, when it deletes or overwrites a `backups/` object within retention, then the original version stays locked and readable.
 
 ## Spec Change Log
+
+- **Manifest kind is `backup_manifest`, not `backup-manifest`.** `OffServerRecords.IsValidKind` allows only lower-case letters, digits and `_`, and `OffServerRecordTests` pins that `te-st` is refused. Widening the kind rule for one record would change every reader's contract, so the kind follows the existing rule. Objects land at `records/backup_manifest/...`.
+- **Scripts live in `/opt/gatekeep/pgbackrest/`.** pgBackRest's `check` refuses an `archive_command` that doesn't contain the word `pgbackrest` (error 068), so the wrapper's directory carries the name.
+- **Snapshot policy is `read` alone.** OpenBao 2.7.2 grants `GET sys/storage/raft/snapshot` without `sudo`; `PolicyMatrixTests.Only_the_backup_role_takes_a_Raft_snapshot_and_reaches_nothing_else_under_sys` proves the `backup` role gets it and no other role does.
+- **Streaming put takes a digest, not only an MD5.** SigV4 signs the payload's SHA-256, so `IOffServerStore.PutAsync(key, stream, OffServerDigest, contentType, ct)` carries length, MD5 and SHA-256, all taken in one read beforehand (`OffServerDigest.OfAsync`); `SigV4.SignHashed` signs a precomputed hash.
+- **Backup tests are in process.** `BackupShipTests` calls `BackupShipCommand.ShipAsync` with the isolation tests' egress permit, as `AuditShipTests` does, because the MinIO fixture is on a private address that the real Cli's `EgressHttp` refuses. Only the settings refusal runs through `CliProcess`.
+- **`backup-shipper` reads `master_key_id` as a bind-mounted secret,** so after a Master Key rotation it keeps the old file until recreated, and `finish` shreds that file, so it refuses to ship until then rather than name the wrong generation. `docs/runbooks/backup.md` says to recreate it after a rotation.
+- **A Deployment set up before this story has no `backup` AppRole**, and `setup.sh` runs only on a new OpenBao, so Compose refuses `backup-shipper` there. Adding it is left to `gatekeep upgrade` (Story 12.6).
 
 ## Review Triage Log
 

@@ -3,6 +3,7 @@
 #
 #   docker compose -f deploy/compose.yaml --profile tools --profile setup build
 #   docker compose -f deploy/compose.yaml run --rm keygen
+#   docker compose -f deploy/compose.yaml run --rm backup-keygen
 #   docker compose -f deploy/compose.yaml run --rm passwords
 #   docker compose -f deploy/compose.yaml run --rm bootstrap-dir
 #   docker compose -f deploy/compose.yaml up -d openbao
@@ -14,7 +15,7 @@
 # Secrets live in GATEKEEP_SECRETS_DIR (default deploy/secrets, resolved against this
 # file's directory), a directory on the Docker host that is never a Docker volume, never
 # committed and never backed up. Its subdirectories are master/ (the Master Key),
-# postgres/ (database passwords), recovery/ (OpenBao recovery keys, until escrowed),
+# postgres/ (database passwords), backup/ (the pgBackRest repository key), recovery/ (OpenBao recovery keys, until escrowed),
 # approle/ (each role's AppRole IDs), bootstrap/ (the one-time bootstrap token, which
 # only the cli service mounts), alerts/ (the alert channel's token) and records/ (the
 # off-server bucket's write-only credential), the last two written by the Operator. Secrets reach containers only as Compose secrets under
@@ -30,8 +31,8 @@
 # has no route to Admin, directly or through Caddy (AD-2). Health ports listen on loopback
 # only.
 #
-# Application egress (Story 1.30): only worker, cli and openbao-audit-shipper join the egress
-# network, and every request they send goes through EgressHttp, which refuses private
+# Application egress (Story 1.30): only worker, cli, openbao-audit-shipper and backup-shipper join
+# the egress network, and every request they send goes through EgressHttp, which refuses private
 # addresses. Host.Admin and Host.Hosted have none. The alert channel and the bucket are set in
 # deploy/.env (GATEKEEP_ALERT_URL, GATEKEEP_RECORDS_*), with their secrets in alerts/ and
 # records/; Host.Worker refuses to start without them (docs/install.md).
@@ -102,17 +103,30 @@ x-secrets-tool: &secrets-tool
 
 services:
   postgres:
-    image: postgres:18.6@sha256:3a4264520e121176619f54ff867d12774bc81e95e7b84db58d63bccdb6144b81
+    build:
+      context: ..
+      dockerfile: deploy/docker/postgres.Dockerfile
+    image: gatekeep/postgres:local
     <<: *hardened
     pids_limit: 512
     user: "999:999"
-    tmpfs: ["/tmp:size=16m,mode=1777", "/var/run/postgresql:size=1m,mode=1777"]
     restart: unless-stopped
+    # WAL archiving into the local, encrypted pgBackRest repository (Story 12.1). The wrapper renders
+    # pgBackRest's config from the backup_repo_key secret onto the /tmp tmpfs, then execs archive-push.
+    # pgBackRest's check requires "pgbackrest" in the command, hence the scripts' directory name.
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=sh /opt/gatekeep/pgbackrest/archive-push.sh %p
     environment:
       POSTGRES_DB: gatekeep
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: &role-password-secrets
+    secrets:
       - postgres_password
       - gk_migrator_password
       - gk_hosted_password
@@ -122,8 +136,13 @@ services:
       - gk_sealer_password
       - gk_retention_password
       - gk_cli_password
+      - backup_repo_key
     volumes:
       - postgres-data:/var/lib/postgresql
+      # The unix socket, on a volume only backup shares, because pgBackRest reaches a local
+      # cluster only through it (Story 12.1). Connections on it are trusted as any role.
+      - postgres-socket:/var/run/postgresql
+      - backup-repo:/var/lib/pgbackrest
       - ./postgres/roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
       - ./postgres/role-passwords.sh:/docker-entrypoint-initdb.d/20-role-passwords.sh:ro
     networks: [hosted, admin, worker, tools]
@@ -138,7 +157,10 @@ services:
   # Sets every login role's password from its file, on each `up`, so a password file
   # changed or restored later can't drift from the database. Hosts start after it.
   postgres-passwords:
-    image: postgres:18.6@sha256:3a4264520e121176619f54ff867d12774bc81e95e7b84db58d63bccdb6144b81
+    build:
+      context: ..
+      dockerfile: deploy/docker/postgres.Dockerfile
+    image: gatekeep/postgres:local
     <<: *hardened
     user: "999:999"
     restart: "no"
@@ -148,10 +170,58 @@ services:
       PGUSER: postgres
       PGDATABASE: gatekeep
       GATEKEEP_SUPERUSER_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: *role-password-secrets
+    secrets:
+      - postgres_password
+      - gk_migrator_password
+      - gk_hosted_password
+      - gk_admin_password
+      - gk_worker_password
+      - gk_dispatch_password
+      - gk_sealer_password
+      - gk_retention_password
+      - gk_cli_password
     volumes:
       - ./postgres/role-passwords.sh:/gatekeep/role-passwords.sh:ro
     networks: [tools]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Encrypted backups (Story 12.1, docs/runbooks/backup.md): deploy/backup/backup.sh creates the
+  # pgBackRest stanza, then takes a full backup every day at GATEKEEP_BACKUP_TIME (UTC, default
+  # 02:30) into the local staging repository, and copies each finished set into the outbox. As
+  # postgres's own uid, with PGDATA read-only and the socket, and no network at all: pgBackRest never
+  # talks to the bucket. Group 4502 lets backup-shipper read and empty the outbox.
+  backup:
+    build:
+      context: ..
+      dockerfile: deploy/docker/postgres.Dockerfile
+    image: gatekeep/postgres:local
+    <<: *hardened
+    user: "999:999"
+    group_add: ["4502"]
+    restart: unless-stopped
+    network_mode: none
+    entrypoint: ["sh", "/opt/gatekeep/pgbackrest/backup.sh"]
+    command: ["run"]
+    environment:
+      GATEKEEP_BACKUP_TIME: ${GATEKEEP_BACKUP_TIME:-02:30}
+      GATEKEEP_BACKUP_OUTBOX: /var/lib/gatekeep/backup-outbox
+    secrets:
+      - backup_repo_key
+    volumes:
+      - postgres-data:/var/lib/postgresql:ro
+      - postgres-socket:/var/run/postgresql:ro
+      - backup-repo:/var/lib/pgbackrest
+      - backup-outbox:/var/lib/gatekeep/backup-outbox
+    healthcheck:
+      # Healthy once the stanza is created and checked, WAL archiving included.
+      test: ["CMD", "test", "-f", "/tmp/gatekeep-backup-ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 120s
+      start_interval: 2s
     depends_on:
       postgres:
         condition: service_healthy
@@ -423,6 +493,45 @@ services:
       - shipper-state:/var/lib/gatekeep/audit-ship
     networks: [egress]
 
+  # Takes each finished backup set off the server (Story 12.1): gatekeep backup-ship from the cli
+  # image, as a uid of its own. For each set in the outbox, oldest first, it takes an OpenBao Raft
+  # snapshot with the backup AppRole, streams the snapshot and every file of the set into the Object
+  # Lock bucket, signs one backup manifest with dep-records, then empties the set. It reads the
+  # outbox through group 4502 and OpenBao's socket through 4500, holds the Master Key's ID (never the
+  # key) to name the generation, and reaches only the bucket, over egress.
+  backup-shipper:
+    build:
+      context: ..
+      dockerfile: deploy/docker/cli.Dockerfile
+    image: gatekeep/cli:local
+    <<: *hardened
+    user: "10007:10007"
+    group_add: ["4500", "4502"]
+    restart: unless-stopped
+    command: ["backup-ship"]
+    environment:
+      <<: *records-environment
+      GATEKEEP_CUSTODY_SOCKET: /run/openbao/openbao.sock
+      GATEKEEP_CUSTODY_ROLE_ID_FILE: /run/secrets/openbao_role_id
+      GATEKEEP_CUSTODY_SECRET_ID_FILE: /run/secrets/openbao_secret_id
+      GATEKEEP_BACKUP_OUTBOX: /var/lib/gatekeep/backup-outbox
+      GATEKEEP_MASTER_KEY_ID_FILE: /run/secrets/master_key_id
+    secrets:
+      - records_access_key_id
+      - records_secret_access_key
+      - source: openbao_backup_role_id
+        target: openbao_role_id
+      - source: openbao_backup_secret_id
+        target: openbao_secret_id
+      - master_key_id
+    volumes:
+      - openbao-socket:/run/openbao:ro
+      - backup-outbox:/var/lib/gatekeep/backup-outbox
+    networks: [egress]
+    depends_on:
+      openbao:
+        condition: service_healthy
+
   # Writes a new Master Key, generation 1, and its ID into master/. Refuses to replace either.
   keygen:
     image: gatekeep/openbao:local
@@ -431,6 +540,15 @@ services:
     entrypoint: ["sh", "/opt/gatekeep/openbao/generate-master-key.sh"]
     volumes:
       - ${GATEKEEP_SECRETS_DIR:-./secrets}/master:/secrets
+
+  # Writes the pgBackRest repository key into backup/ (Story 12.1). Refuses to replace it.
+  backup-keygen:
+    image: gatekeep/postgres:local
+    profiles: [setup]
+    <<: *secrets-tool
+    entrypoint: ["sh", "/opt/gatekeep/pgbackrest/generate-repo-key.sh"]
+    volumes:
+      - ${GATEKEEP_SECRETS_DIR:-./secrets}/backup:/secrets
 
   # Writes any missing PostgreSQL password into postgres/.
   passwords:
@@ -512,6 +630,13 @@ secrets:
     file: ${GATEKEEP_SECRETS_DIR:-./secrets}/approle/cli/role-id
   openbao_cli_secret_id:
     file: ${GATEKEEP_SECRETS_DIR:-./secrets}/approle/cli/secret-id
+  openbao_backup_role_id:
+    file: ${GATEKEEP_SECRETS_DIR:-./secrets}/approle/backup/role-id
+  openbao_backup_secret_id:
+    file: ${GATEKEEP_SECRETS_DIR:-./secrets}/approle/backup/secret-id
+  # The pgBackRest repository key (Story 12.1): postgres and backup only.
+  backup_repo_key:
+    file: ${GATEKEEP_SECRETS_DIR:-./secrets}/backup/repo-key
   # The alert channel's bearer token and the bucket's write-only credential, written by the
   # Operator (docs/install.md, "Alert channel and off-server bucket").
   alert_token:
@@ -528,6 +653,12 @@ volumes:
   openbao-audit:
   # The shipper's read offset into the audit file (Story 1.30).
   shipper-state:
+  # PostgreSQL's unix socket, shared with backup alone (Story 12.1).
+  postgres-socket:
+  # The local, encrypted pgBackRest staging repository (Story 12.1).
+  backup-repo:
+  # Finished backup sets, until backup-shipper has them in the bucket (Story 12.1).
+  backup-outbox:
   caddy-data:
   caddy-config:
 
@@ -542,8 +673,8 @@ networks:
     internal: true
   # Caddy's published ports, and its ACME and Cloudflare API traffic in cloudflare mode.
   edge: {}
-  # Application egress (Story 1.30): worker, cli and openbao-audit-shipper, to the alert channel
-  # and the bucket, every request through EgressHttp. Not internal, and holding no PostgreSQL,
+  # Application egress (Story 1.30): worker, cli, openbao-audit-shipper and backup-shipper, to the
+  # alert channel and the bucket, every request through EgressHttp. Not internal, and holding no PostgreSQL,
   # OpenBao or edge service.
   egress: {}
   # Caddy to Host.Hosted, and nothing else. The subnets are fixed because the Caddyfile
