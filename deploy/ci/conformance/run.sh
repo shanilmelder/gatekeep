@@ -133,6 +133,7 @@ docker run --rm -v "$(dirname "$SECRETS"):/parent" "$BUSYBOX" sh -c '
         chmod 0444 "$dir/$file"
     done' sh "$(basename "$SECRETS")" || fail "couldn't write the placeholder alert and bucket secrets."
 $C run --rm keygen
+$C run --rm backup-keygen
 $C run --rm passwords
 $C run --rm bootstrap-dir
 $C up -d openbao
