@@ -1356,6 +1356,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenantId}/users/{userId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export what the path Tenant holds about one of its Users, as a JSON download.
+         * @description Tenant Owners, and machine principals that hold tenant.user_data.export; no fresh assertion and no body. First, in its own transaction, it locks the live User and writes identity.user.exported by the caller, the User as target, with no detail; only once that has committed is any of the document read, so no disclosure goes unlogged. Then it reads the User's current state and streams the document, format gatekeep.user-export.v1, as it reads it: the User's profile and status, its active password's Connection and times and how many earlier passwords are kept, its Roles and effective Permissions as GET /users/{userId}/roles gives them, every Session row it has, live and ended, newest first, each with its Token Families (Application, scopes, status, creation time), and every retained Log event whose Actor or target it is, newest first, this export's own included. A Log event's detail (IP address, User-Agent, email) is given only for an event the User itself caused, and only when the caller also holds tenant.log_detail.read, as in the Log; other Actors are named by public ID only, never their detail. Public IDs carry their prefixes, times are RFC 3339 UTC and absent values are null. It holds no password or hash, Session identifier or hash, token, reference ID, payload, link, code or secret. The answer is 200 application/json with Cache-Control: no-store and Content-Disposition naming the file; no copy is kept in any table, file or cache, and nothing of it is logged. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one is the same 404 not_found, and nothing is written; a User deleted between the event and the read is 404 before any of the body is sent. A failure to write the event is 503 with no body. An Editor or Viewer is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        post: operations["ExportUserData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{tenantId}/apis/{apiId}/roles": {
         parameters: {
             query?: never;
@@ -2046,6 +2066,89 @@ export interface components {
             lastLoginAt: null | string;
             sessions: components["schemas"]["UserSessionResponse"][];
             moreSessions: boolean;
+        };
+        UserExportApplicationResponse: {
+            id: string;
+            name: string;
+        };
+        UserExportAuthorizationResponse: {
+            application: null | components["schemas"]["UserExportApplicationResponse"];
+            scopes: string[];
+            status: string;
+            createdAt: null | string;
+        };
+        UserExportCredentialsResponse: {
+            password: null | components["schemas"]["UserExportPasswordResponse"];
+            /** Format: int64 */
+            passwordHistoryCount: number;
+        };
+        UserExportLogDetailResponse: {
+            ipAddress: null | string;
+            userAgent: null | string;
+            email: null | string;
+        };
+        UserExportLogEventResponse: {
+            id: string;
+            occurredAt: string;
+            type: string;
+            actor: components["schemas"]["UserExportReferenceResponse"];
+            target: null | components["schemas"]["UserExportReferenceResponse"];
+            detail: null | components["schemas"]["UserExportLogDetailResponse"];
+        };
+        UserExportPasswordResponse: {
+            /** @enum {string} */
+            connection: "database";
+            createdAt: string;
+            updatedAt: string;
+        };
+        UserExportReferenceResponse: {
+            /** @enum {string} */
+            kind: "system" | "anonymous" | "admin" | "user" | "client" | "tenant" | "api" | "role";
+            id: null | string;
+        };
+        UserExportResponse: {
+            /** @enum {string} */
+            format: "gatekeep.user-export.v1";
+            exportedAt: string;
+            tenant: components["schemas"]["UserExportTenantResponse"];
+            user: components["schemas"]["UserExportUserResponse"];
+            credentials: components["schemas"]["UserExportCredentialsResponse"];
+            roles: components["schemas"]["UserRoleResponse"][];
+            permissions: components["schemas"]["UserPermissionResponse"][];
+            sessions: components["schemas"]["UserExportSessionResponse"][];
+            log: components["schemas"]["UserExportLogEventResponse"][];
+        };
+        UserExportSessionResponse: {
+            id: string;
+            startedAt: string;
+            authenticatedAt: string;
+            methods: string[];
+            /** @enum {null|string} */
+            connection: "database" | null;
+            idleExpiresAt: string;
+            absoluteExpiresAt: string;
+            endedAt: null | string;
+            endReason: null | string;
+            authorizations: components["schemas"]["UserExportAuthorizationResponse"][];
+        };
+        UserExportTenantResponse: {
+            id: string;
+        };
+        UserExportTermsResponse: {
+            url: string;
+            at: string;
+        };
+        UserExportUserResponse: {
+            id: string;
+            email: null | string;
+            emailVerified: boolean;
+            emailVerifiedAt: null | string;
+            /** @enum {string} */
+            status: "unverified" | "active" | "blocked";
+            createdAt: string;
+            createdByAdminAt: null | string;
+            blockedAt: null | string;
+            termsAccepted: null | components["schemas"]["UserExportTermsResponse"];
         };
         UserListResponse: {
             users: components["schemas"]["UserResponse"][];
@@ -7191,6 +7294,77 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ExportUserData: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+                /** @description The User's public ID, as the Users list shows it: usr_ and 26 base32 characters. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description attachment; filename="gatekeep-user-{usr_ ID}-{yyyyMMddTHHmmssZ}.json": the User's public ID and the export's UTC time. */
+                    "Content-Disposition": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserExportResponse"];
+                };
             };
             /** @description Unauthorized */
             401: {

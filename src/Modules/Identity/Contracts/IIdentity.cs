@@ -406,4 +406,15 @@ public interface IIdentity
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]
     Task<bool> DeleteUserAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records that <paramref name="actor"/> is exporting <paramref name="userId"/>'s data (Story 5.8, FR-49): the live User's
+    /// row is locked (FOR NO KEY UPDATE) until the caller's transaction ends, so a deletion waits for it or is seen, and
+    /// <see cref="IdentityEvents.UserExported"/> is written by <paramref name="actor"/>, the User as target, with no detail.
+    /// False, writing nothing, for an unknown User, another Tenant's or a deleted one. The caller commits it before any of the
+    /// export is read, so no disclosure goes unlogged. It changes no column; as <c>gk_admin</c> only.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<bool> RecordExportAsync(CommandContext context, Actor actor, Guid userId, CancellationToken cancellationToken);
 }

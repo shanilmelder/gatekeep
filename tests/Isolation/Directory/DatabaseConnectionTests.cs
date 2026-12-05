@@ -127,7 +127,8 @@ public sealed class DatabaseConnectionTests(PostgresFixture postgres)
         { TableRegistry.Admin, "UPDATE connection SET enabled = false" },
         { TableRegistry.Admin, "DELETE FROM connection" },
         { TableRegistry.Admin, $"INSERT INTO connection (tenant_id, id, kind) VALUES ('{TenantA}', gen_random_uuid(), 'database')" },
-        { TableRegistry.Admin, "SELECT count(*) FROM password_history" },
+        // Story 5.8: a User's data export counts its earlier passwords by tenant_id and user_id; never a hash.
+        { TableRegistry.Admin, "SELECT password_hash FROM password_history" },
         { TableRegistry.Hosted, "UPDATE connection SET signup_enabled = false" },
         { TableRegistry.Hosted, "DELETE FROM connection" },
         { TableRegistry.Hosted, "UPDATE password_history SET password_hash = 'x'" },

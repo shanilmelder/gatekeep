@@ -62,6 +62,15 @@ public static class IdentityContract
         IdentityService.LockLiveUserAsync(context, userId, cancellationToken);
 
     /// <summary>
+    /// Identity's part of the context Tenant's live User <paramref name="userId"/>'s data export (Story 5.8, FR-49), or null
+    /// for an unknown, another Tenant's or a deleted User. It reads only the personal data and credential metadata
+    /// <c>gk_admin</c> is granted, never a hash, link or code, and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't a Tenant's.</exception>
+    public static Task<UserExportRecord?> ReadUserExportAsync(CommandContext context, Guid userId, CancellationToken cancellationToken) =>
+        UserExportReader.ReadAsync(context, userId, cancellationToken);
+
+    /// <summary>
     /// At most <paramref name="limit"/> of the context Tenant's deleted Users (Story 5.5), by ID order, with each one's email,
     /// skipping <paramref name="skip"/>: the ones whose rows the <c>identity.user.purge</c> Operation removes next. Sessions'
     /// and Authentication's purges take them, so neither reads Identity's tables. It only reads.

@@ -636,6 +636,14 @@ internal static class CanaryFlows
             + "Permissions' values and descriptions, and the Roles' IDs, names and held values, never a credential.",
             "Story 5.7 build review",
             new DateOnly(2026, 12, 4)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/export"),
+            "The export has no body: it writes one ID-only event, then streams the User's profile, credential metadata (times "
+            + "and a count, never a hash), Roles, Session rows and Token Families (IDs, times, scopes, never an identifier, hash "
+            + "or token) and its Log events. UserExportApiTests scans the whole document for every stored secret of the User. "
+            + "Nothing of it is stored or logged; refusals are logged by fixed code only.",
+            "Story 5.8 build review",
+            new DateOnly(2026, 12, 5)),
     ];
 
     /// <summary>Every production surface: the job and Operation registries, the Cli's commands and the hosts.</summary>

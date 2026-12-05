@@ -47,8 +47,10 @@ public sealed class PasswordCredentialTableTests(PostgresFixture postgres)
         // reads which User, purpose and use a link has, and deletes links; never a hash, a verification or a credential write.
         { TableRegistry.Admin, "SELECT password_hash FROM password_credential" },
         { TableRegistry.Admin, "SELECT id FROM password_credential" },
-        { TableRegistry.Admin, "SELECT terms_accepted_url FROM \"user\"" },
-        { TableRegistry.Admin, "SELECT created_by_admin_at FROM \"user\"" },
+        // Story 5.8: the data export reads the terms and the Admin mark, a password's times and the history's count by User,
+        // but never a hash of either.
+        { TableRegistry.Admin, "SELECT password_hash FROM password_history" },
+        { TableRegistry.Admin, "SELECT id FROM password_history" },
         { TableRegistry.Admin, "UPDATE password_credential SET connection_id = gen_random_uuid()" },
         { TableRegistry.Admin, $"INSERT INTO password_credential (tenant_id, id, user_id, connection_id, password_hash, status) VALUES ('{TenantA}', gen_random_uuid(), '{UserA}', gen_random_uuid(), '$argon2id$x', 'active')" },
         { TableRegistry.Admin, "SELECT token_hash FROM one_time_token" },

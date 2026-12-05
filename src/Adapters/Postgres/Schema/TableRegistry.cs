@@ -320,6 +320,7 @@ public static class TableRegistry
         // write it.
         // Story 5.5: Delete, as gk_admin, reads and sets only when a User was deleted; the identity.user.purge Operation, as
         // gk_worker, reads it to find the Users it deletes. gk_hosted never writes it, and user_guard_update keeps it set.
+        // Story 5.8: a User's data export, as gk_admin, also reads the Admin mark and the terms the User accepted.
         new("user", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select],
@@ -335,14 +336,18 @@ public static class TableRegistry
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_by_admin_at", "blocked_at", "deleted_at"])],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "id", "email", "email_verified_at", "created_at", "blocked_at", "deleted_at"]),
+                new ColumnGrant(Select, [
+                    "tenant_id", "id", "email", "email_verified_at", "created_at", "blocked_at", "deleted_at",
+                    "created_by_admin_at", "terms_accepted_url", "terms_accepted_at",
+                ]),
                 new ColumnGrant(Insert, ["tenant_id", "id", "email", "created_at", "created_by_admin_at"]),
                 new ColumnGrant(Update, ["blocked_at", "deleted_at"]),
             ],
         }, ["tenant_row_guard", "user_guard_update"]),
         // Story 4.6: a User's earlier password hashes, created empty. Host.Hosted keeps and reads them (Stories 4.7 and
         // 4.11); a Tenant's deletion purges them before the Users they reference, reading only the tenant_id its WHERE
-        // names, never a hash. Story 5.5: a deleted User's purge deletes its history by its User.
+        // names, never a hash. Story 5.5: a deleted User's purge deletes its history by its User. Story 5.8: a User's data
+        // export, as gk_admin, counts a User's earlier passwords by the same two columns, never reading a hash.
         new("password_history", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Delete],
@@ -350,6 +355,7 @@ public static class TableRegistry
         }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
         {
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
+            [Admin] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
         }, RowGuard),
         // Story 4.7: a User's password, pending until a verification link activates it. Host.Hosted keeps it, changing only
         // its status, hash and update time; a Tenant's deletion and the expired-state purge delete it, never reading a hash.
@@ -362,8 +368,9 @@ public static class TableRegistry
             [Hosted] = [new ColumnGrant(Update, ["status", "password_hash", "updated_at"])],
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "user_id", "status"])],
             // Story 5.1: the Users list reads which Connection a User's password was made under, never its hash. Story 5.3: Send
-            // verification reads whether the User holds an active one.
-            [Admin] = [new ColumnGrant(Select, ["tenant_id", "user_id", "connection_id", "status"])],
+            // verification reads whether the User holds an active one. Story 5.8: a User's data export reads when it was made
+            // and last changed.
+            [Admin] = [new ColumnGrant(Select, ["tenant_id", "user_id", "connection_id", "status", "created_at", "updated_at"])],
         }, RowGuard),
         // Story 4.7: an email verification link's SHA-256, used once. Host.Hosted issues and redeems it, setting only when it
         // was used; Host.Worker purges it with its Tenant and an hour after its expiry, never reading its hash. Story 5.3: Send
@@ -390,7 +397,8 @@ public static class TableRegistry
         // the expired-state purge, as gk_worker, reads only whether a Session is over. Story 5.2: the User detail, as
         // gk_admin, reads a User's Sessions' metadata, never the identifier's hash or the end reason. Story 5.4: and the row ID,
         // the public ses_ ID an Application already receives as sid, so an Admin can revoke one Session. Story 5.5: a deleted
-        // User's purge, as gk_worker, deletes its Sessions by their User.
+        // User's purge, as gk_worker, deletes its Sessions by their User. Story 5.8: a User's data export, as gk_admin, reads
+        // each of its Sessions' end reason too; still never the identifier's hash.
         new("user_session", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Update],
@@ -400,7 +408,7 @@ public static class TableRegistry
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "ended_at", "idle_expires_at", "absolute_expires_at", "user_id"])],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "id", "user_id", "amr", "auth_time", "connection_id", "idle_expires_at", "absolute_expires_at", "created_at", "ended_at"]),
+                new ColumnGrant(Select, ["tenant_id", "id", "user_id", "amr", "auth_time", "connection_id", "idle_expires_at", "absolute_expires_at", "created_at", "ended_at", "end_reason"]),
                 new ColumnGrant(Update, ["ended_at", "end_reason"]),
             ],
         }, RowGuard),
@@ -409,7 +417,8 @@ public static class TableRegistry
         // Application's deletion, as gk_admin, revokes its families and tokens by that one path, reading
         // only the columns its WHERE names; its purge, as gk_worker, deletes them by their Application. Story 5.4: a block or an
         // Admin revoke finds a Session's families by the same path, reading the Session they belong to. Story 5.5: a deleted
-        // User's purge, as gk_worker, deletes its families and tokens by their Session or their usr_ subject.
+        // User's purge, as gk_worker, deletes its families and tokens by their Session or their usr_ subject. Story 5.8: a
+        // User's data export, as gk_admin, reads a family's scopes and creation time; never its subject or properties.
         new("authorization", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert],
@@ -419,7 +428,7 @@ public static class TableRegistry
             [Hosted] = [new ColumnGrant(Update, AuthorizationUpdateColumns)],
             [Admin] =
             [
-                new ColumnGrant(Select, ["tenant_id", "id", "application_id", "status", "user_session_id"]),
+                new ColumnGrant(Select, ["tenant_id", "id", "application_id", "status", "user_session_id", "scopes", "creation_date"]),
                 new ColumnGrant(Update, AuthorizationUpdateColumns),
             ],
             // Story 4.3: the expired-state purge also finds a family no token references and a Session no family anchors.

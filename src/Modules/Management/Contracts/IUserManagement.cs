@@ -220,6 +220,87 @@ public sealed record UserRolesResult(
     IReadOnlyList<ManagedUserRole>? Roles = null,
     IReadOnlyList<ManagedUserPermission>? Permissions = null);
 
+/// <summary>How a User's data export, or one of its reads, ended (Story 5.8).</summary>
+public enum UserExportStatus
+{
+    /// <summary>Done: the event is written, or the read's result holds its part.</summary>
+    Done,
+
+    /// <summary>The path Tenant has no live User by that ID: another Tenant's and a deleted one alike. Nothing was written or read.</summary>
+    NotFound,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was read or written.</summary>
+    Forbidden,
+}
+
+/// <summary>A User's active password as its export shows it (Story 5.8): its Connection's Admin API ID and when it was made and last changed.</summary>
+public sealed record ManagedExportPassword(string Connection, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+/// <summary>
+/// The first part of a User's data export (Story 5.8, FR-49): its profile as Identity holds it, its status as the User detail
+/// shows it, its active password's metadata (null with none) and how many earlier passwords are kept, and its Roles and
+/// effective Permissions as the User Roles read gives them. Never a hash, link, code or token.
+/// </summary>
+public sealed record ManagedUserExportProfile(
+    Guid Id,
+    string? Email,
+    bool EmailVerified,
+    DateTimeOffset? EmailVerifiedAt,
+    string Status,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? CreatedByAdminAt,
+    DateTimeOffset? BlockedAt,
+    string? TermsAcceptedUrl,
+    DateTimeOffset? TermsAcceptedAt,
+    ManagedExportPassword? Password,
+    long PasswordHistoryCount,
+    IReadOnlyList<ManagedUserRole> Roles,
+    IReadOnlyList<ManagedUserPermission> Permissions);
+
+/// <summary>A User's export profile when <see cref="Status"/> is <see cref="UserExportStatus.Done"/>.</summary>
+public sealed record UserExportProfileResult(UserExportStatus Status, ManagedUserExportProfile? Profile = null);
+
+/// <summary>An Application a Token Family names, as a User's export shows it (Story 5.8): its ID and name.</summary>
+public sealed record ManagedExportApplication(Guid Id, string Name);
+
+/// <summary>
+/// One Token Family of a Session in a User's export (Story 5.8): its Application (null when it names none, or the Application
+/// is gone), its scopes, its status as stored and when it was created. Never its subject, properties or any token.
+/// </summary>
+public sealed record ManagedExportAuthorization(ManagedExportApplication? Application, IReadOnlyList<string> Scopes, string Status, DateTimeOffset? CreatedAt);
+
+/// <summary>
+/// One Session row of a User, live or ended, in its export (Story 5.8): its ID, start, authentication time, methods as stored,
+/// <c>database</c> when it was started through the Tenant's database Connection, else null, its idle and absolute expiry, when
+/// and why it ended (null while it hasn't), and its Token Families, newest first. Never its identifier or a hash.
+/// </summary>
+public sealed record ManagedExportSession(
+    Guid Id,
+    DateTimeOffset StartedAt,
+    DateTimeOffset AuthenticatedAt,
+    IReadOnlyList<string> Methods,
+    string? Connection,
+    DateTimeOffset IdleExpiresAt,
+    DateTimeOffset AbsoluteExpiresAt,
+    DateTimeOffset? EndedAt,
+    string? EndReason,
+    IReadOnlyList<ManagedExportAuthorization> Authorizations);
+
+/// <summary>Where the next page of a User's exported Sessions starts: after this Session, newest first.</summary>
+public sealed record ManagedExportSessionCursor(DateTimeOffset StartedAt, Guid Id);
+
+/// <summary>A page of a User's exported Sessions, newest first, and where the next starts (null on the last), when <see cref="Status"/> is <see cref="UserExportStatus.Done"/>.</summary>
+public sealed record UserExportSessionPage(UserExportStatus Status, IReadOnlyList<ManagedExportSession> Sessions, ManagedExportSessionCursor? Next);
+
+/// <summary>
+/// One Log event whose Actor or target is the exported User (Story 5.8): its envelope as a Log search gives it, and its detail
+/// row, null when it has none, when another Actor caused it, or when the caller doesn't hold <c>tenant.log_detail.read</c>.
+/// </summary>
+public sealed record ManagedExportLogEvent(Gatekeep.Modules.Audit.Contracts.TenantLogEntry Entry, Gatekeep.Modules.Audit.Contracts.TenantLogDetail? Detail);
+
+/// <summary>A page of the exported User's Log events, newest first, and the last one's ID when an older page follows, when <see cref="Status"/> is <see cref="UserExportStatus.Done"/>.</summary>
+public sealed record UserExportLogPage(UserExportStatus Status, IReadOnlyList<ManagedExportLogEvent> Events, Guid? Next);
+
 /// <summary>A User's deletion's result: the <c>identity.user.purge</c> Operation when <see cref="Status"/> is <see cref="UserDeleteStatus.Started"/>.</summary>
 public sealed record UserDeleteResult(UserDeleteStatus Status, ManagedOperation? Operation = null);
 
@@ -424,5 +505,68 @@ public interface IUserManagement
         Guid tenantId,
         Guid userId,
         Guid roleId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records the export of the path Tenant's User <paramref name="userId"/>'s data (Story 5.8, FR-49) with
+    /// <c>tenant.user_data.export</c>, in one command: the live User's row is locked and <c>identity.user.exported</c> written
+    /// by the caller, the User as target, with no detail. The caller commits it, and only then reads the document through
+    /// <see cref="ReadExportProfileAsync"/>, <see cref="ReadExportSessionsAsync"/> and <see cref="ReadExportLogAsync"/>, so
+    /// no disclosure goes unlogged. An unknown, deleted or other Tenant's User is <see cref="UserExportStatus.NotFound"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    [StateChanging]
+    Task<UserExportStatus> ExportAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The first part of the path Tenant's live User <paramref name="userId"/>'s export (Story 5.8), with
+    /// <c>tenant.user_data.export</c>: its profile, credential metadata, Roles and effective Permissions, read now. A User
+    /// gone since the event is <see cref="UserExportStatus.NotFound"/>. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserExportProfileResult> ReadExportProfileAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One page of the User <paramref name="userId"/>'s Session rows, live and ended, for its export (Story 5.8), with
+    /// <c>tenant.user_data.export</c>: at most <see cref="ManagementContract.UserExportPageSize"/>, newest first, after
+    /// <paramref name="after"/>, each with its Token Families and their Applications' names. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserExportSessionPage> ReadExportSessionsAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        ManagedExportSessionCursor? after,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One page of the retained Log events whose Actor or target is the User <paramref name="userId"/>, for its export (Story
+    /// 5.8), with <c>tenant.user_data.export</c>: at most <see cref="ManagementContract.UserExportPageSize"/>, newest first,
+    /// older than <paramref name="after"/>, through the Tenant's Log search. Each event the User itself caused carries its
+    /// detail row only when the caller also holds <c>tenant.log_detail.read</c>, the Log's own rule; another Actor's event never
+    /// does, and no other <c>audit_detail</c> row is read. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserExportLogPage> ReadExportLogAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        Guid? after,
         CancellationToken cancellationToken);
 }
