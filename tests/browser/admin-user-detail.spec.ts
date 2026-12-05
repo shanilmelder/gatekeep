@@ -611,8 +611,8 @@ test.describe('User detail', () => {
     await expect(page.getByTestId('user-detail-last-login')).not.toHaveText('—');
 
     // Read only: the tabs and Copy are the page's only controls. No Actions, Block, Delete, Revoke or Sign out everywhere,
-    // and no MFA or History tab. Story 5.7 adds Roles & permissions.
-    await expect(page.getByRole('tab')).toHaveText(['Details', 'Sessions & devices', 'Roles & permissions']);
+    // and no MFA tab. Story 5.7 adds Roles & permissions, and Story 7.6 History.
+    await expect(page.getByRole('tab')).toHaveText(['Details', 'Sessions & devices', 'Roles & permissions', 'History']);
     await expect(page.getByRole('button', { name: /actions|block|delete|revoke|sign out|impersonate|password|recovery/i })).toHaveCount(0);
     expect(await axe(page), 'details').toEqual([]);
 

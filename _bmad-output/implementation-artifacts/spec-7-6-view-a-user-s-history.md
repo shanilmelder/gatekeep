@@ -160,3 +160,6 @@ Status: done
 **Residual risks:**
 - History isn't read again after an action on the same page (Block, Revoke): its list refreshes on Retry or when the tab is opened again.
 - The browser specs mock the API; the role-to-`raw` rule rests on Story 7.5's server tests of the same endpoint.
+
+**CI:**
+- The first full run on PR #93 (run 47566130708) passed every job but `checks`: one browser test, the Story 5.2 Viewer test, still pinned the User page's tab list without History. The pin now includes History. Every History, Logs and `TenantLogSearchTests` case passed in that run.
