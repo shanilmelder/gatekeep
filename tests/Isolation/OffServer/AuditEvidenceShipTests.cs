@@ -280,6 +280,34 @@ public sealed class AuditEvidenceShipTests(PostgresFixture postgres, ObjectLockF
     }
 
     [Fact]
+    public async Task Chain_cut_by_retention_ships_its_checkpoint_with_a_recomputable_hash()
+    {
+        var chains = await AuditChains.CreateAsync(postgres, TenantA);
+        await chains.SealedChainAsync(TenantA, 5, 1, 2, 3);
+        var third = (await ChainCheck.ReadAsync(chains.Superuser, TenantA))[2];
+        Assert.Equal(3, await chains.ApplyRetentionAsync(TenantA));
+        Assert.Equal(1, await chains.SealAsync(TenantA));
+        var (store, custody) = (new MemoryStore(), new SigningCustody());
+        await using var loop = Loop(chains, store, custody);
+
+        Assert.Equal(3, await loop.PassAsync(Cancellation));
+
+        // ReadAsync recomputes every shipped hash, the checkpoint's included.
+        var payload = Assert.Single(await ShippedRecords.ReadAsync(store, custody));
+        Assert.Equal((4L, 6L), ((long)payload["first_seq"]!, (long)payload["last_seq"]!));
+        var checkpoint = Assert.Single(
+            ShippedRecords.Events(payload),
+            e => (string?)e!["type_code"] == AuditEvents.RetentionCheckpoint.Code.Value)!.AsObject();
+        Assert.Equal(
+            (1L, 3L, Convert.ToHexStringLower(third.Hash)),
+            ((long)checkpoint["checkpoint_epoch"]!, (long)checkpoint["checkpoint_seq"]!, (string)checkpoint["checkpoint_hash"]!));
+        Assert.Equal(6L, (long)checkpoint["seq"]!);
+        Assert.All(
+            ShippedRecords.Events(payload).Where(e => (string?)e!["type_code"] != AuditEvents.RetentionCheckpoint.Code.Value),
+            e => Assert.False(e!.AsObject().ContainsKey("checkpoint_seq")));
+    }
+
+    [Fact]
     public async Task Revocation_entry_lists_the_7_members_with_the_envelopes_IDs()
     {
         var chains = await AuditChains.CreateAsync(postgres, TenantA);

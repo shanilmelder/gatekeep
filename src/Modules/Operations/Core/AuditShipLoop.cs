@@ -21,8 +21,6 @@ internal sealed class AuditShipLoop : IAuditShipLoop
 {
     private const string ListTenants = "SELECT id FROM tenant ORDER BY id";
 
-    private const string DatabaseFailure = "Database";
-
     private readonly IAuditShipping _shipping = AuditContract.CreateShipping();
     private readonly OffServerRecordWriter _writer;
     private readonly TimeSpan _interval;
@@ -151,8 +149,10 @@ internal sealed class AuditShipLoop : IAuditShipLoop
                 }
 
                 await _writer.WriteAsync(IAuditShipLoop.RecordKind, Payload(batch, head), cancellationToken);
-                await _shipping.MarkShippedAsync(context, head.Envelope.Epoch, head.Envelope.Seq, cancellationToken);
-                await scope.CommitAsync(cancellationToken);
+
+                // The bucket has the record: a shutdown now mustn't discard the position, or the range ships twice.
+                await _shipping.MarkShippedAsync(context, head.Envelope.Epoch, head.Envelope.Seq, CancellationToken.None);
+                await scope.CommitAsync(CancellationToken.None);
                 shipped += batch.Events.Count;
             }
         }
@@ -168,9 +168,8 @@ internal sealed class AuditShipLoop : IAuditShipLoop
         }
         catch (Exception e) when (!(e is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            // The chain, a fixed kind and the error type only: a message can quote a value.
-            _logger?.LogError(
-                "Audit ship of chain {Chain} failed on {FailureKind} with {ErrorType}.", chain, DatabaseFailure, e.GetType().Name);
+            // The chain and the error type only: a message can quote a value.
+            _logger?.LogError("Audit ship of chain {Chain} failed on {ErrorType}.", chain, e.GetType().Name);
         }
 
         return (shipped, false);

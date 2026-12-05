@@ -2,7 +2,7 @@
 title: 'Story 7.2: Copy evidence off the server'
 type: 'feature'
 created: '2026-12-06'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: '1801211607f4d90ff9d193c2d851c4d916804f6b'
 review_loop_iteration: 0
 followup_review_recommended: false
@@ -11,7 +11,42 @@ context:
   - '{project-root}/_bmad-output/implementation-artifacts/spec-7-3-verify-chains-and-apply-retention.md'
 warnings:
   - oversized
-deferred: []
+deferred:
+  - summary: >-
+      A ship pass costs one transaction per Tenant every 5 seconds, so with many Tenants a pass can outlast the interval and lag can grow.
+    evidence: |-
+      AuditShipLoop opens a scope, takes the ship lock and reads the position for every Tenant each pass, even with nothing new. Tested with a handful of Tenants only. Settle it with a pass-duration measurement against Tenant count (same root as Story 7.1's seal-pass deferral); one query finding chains with sealed rows past their position would fix it.
+    location: >-
+      src/Modules/Operations/Core/AuditShipLoop.cs
+    severity: medium (unverified)
+  - summary: >-
+      The replayable revocation table follows AD-17's list for codes that exist today; reversals (identity.user.unblocked), Role and Permission removals and future Passkey or Factor removals aren't in it.
+    evidence: |-
+      Replaying a block without its later unblock would block a User who was unblocked after the backup. Every event ships in the record's events array in seq order, so the replay story (12.4) can order them, but it must decide which reversal codes join the table, and add new removal codes as Epics 6 and 8 write them.
+    location: >-
+      src/Modules/Operations/Contracts/ReplayableRevocations.cs
+    severity: medium
+  - summary: >-
+      A revocation entry carries only the envelope's IDs, which are coarse for some types (a client secret revocation targets the Application, not the secret; no time).
+    evidence: |-
+      AuditEvent has only actor and target. The same record's events array holds each event's occurred_at and actor. Story 12.4 must either replay at the coarse target or have the writing modules add finer references.
+    location: >-
+      src/Modules/Operations/Core/AuditShipLoop.cs
+    severity: medium
+  - summary: >-
+      audit verify doesn't check chains against the off-server heads, and a signed record isn't bound to its object key when read back.
+    evidence: |-
+      The server's bucket credential can't read (Story 1.30), so verifying needs an Operator-held read credential. AD-16 wants verify to walk every off-server head. Belongs with the restore and verify work in Epic 12 (and Story 1.30's deferred key-binding item).
+    location: >-
+      src/Modules/Audit/Core/AuditVerifier.cs
+    severity: medium
+  - summary: >-
+      Retention can cut a sealed range that hasn't shipped yet, if shipping is down for longer than the 90-day period.
+    evidence: |-
+      AuditRetention doesn't read audit_shipment. Only a 90-day bucket outage reaches it; the heartbeat story (11.3) would alert long before. A guard would cap the cut at the shipped seq (gk_retention SELECT on audit_shipment).
+    location: >-
+      src/Modules/Audit/Core/AuditRetention.cs
+    severity: low
 ---
 
 <intent-contract>
@@ -100,6 +135,41 @@ deferred: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+### 2026-12-06 — Review pass
+- verdicts: 31 findings — high 0, medium 3, low 19, false 7, maybe-false 2
+- findings:
+  - `[low]` `[patch]` Gap: no ship test covers a retention checkpoint, so the checkpoint columns could be dropped unnoticed — added `Chain_cut_by_retention_ships_its_checkpoint_with_a_recomputable_hash`.
+  - `[low]` `[reject]` Gap: the 20-records-per-chain cap is untested — exercising it needs over 10,000 sealed events for a throughput guard.
+  - `[low]` `[reject]` Intent: the 60-second arrival is shown with in-process loops and a test signer, not the deployed Worker — a spawned Worker can't reach a private MinIO through EgressHttp (no relaxation outside tests, Story 1.30); the Worker test shows the loop starts in the real host.
+  - `[low]` `[reject]` Intent: signing is checked with a stand-in custody — the real `dep-records` path is Story 1.30's `records test`, run in the stack check, and the Worker policy already grants sign.
+  - `[false]` `[reject]` Intent: AC2 is shown on the fixture, not the deploy config — the bucket and credential are chosen at install (Story 1.30, `install.md`); the fixture's policy is the documented one, and refusals are asserted with the non-root credential.
+  - `[false]` `[reject]` Intent: overwrite isn't tested — Story 1.30's `Second_write_to_the_same_key_adds_a_version_and_the_first_stays_locked` covers it, and record keys are fresh UUIDv7s.
+  - `[false]` `[reject]` Intent: envelope UUIDs and times could count as personal data — AD-16 defines the envelope as internal references; personal data lives in detail tables, which are never read.
+  - `[low]` `[reject]` Intent: the replayable "table" is a code list, not a stored table — AD-17 says "a code-owned table of event types".
+  - `[medium]` `[defer]` Intent: retention can remove unshipped rows — recorded in `deferred` (low there: needs a 90-day outage).
+  - `[false]` `[reject]` Blind: the position ignores epoch, so a later epoch restarting seq would be skipped — seq continues across epochs (Story 7.1 triage); a new epoch never restarts it.
+  - `[low]` `[reject]` Blind: gaps aren't logged at ship time — each record names first_seq and links by prev_hash, so a reader sees a gap; logging adds a branch for a case only a 90-day outage or tampering reaches.
+  - `[low]` `[patch]` Blind: any non-store, non-custody exception is logged as "Database" — the line now names the chain and error type only.
+  - `[low]` `[reject]` Blind: a chain failing on the database logs every pass — same as the seal loop; the heartbeat story owns stalled-evidence alerts.
+  - `[low]` `[reject]` Blind: the transaction stays open across the PUT — by design, so the position moves only with a 2xx, in the reading transaction (Boundaries).
+  - `[maybe-false]` `[defer]` Blind: pass cost grows with Tenant count — deferred as medium (unverified); a pass-duration measurement settles it.
+  - `[medium]` `[defer]` Blind: the replayable table lacks reversals, Role removals and future Passkey removals — deferred to the replay story.
+  - `[medium]` `[defer]` Blind: revocation entries can't carry finer replay data — envelope-limited; deferred to Story 12.4.
+  - `[low]` `[reject]` Blind: no dedupe rule for re-shipped records — Design Notes: duplicates are identical apart from `id` and `writtenAt`, and each event carries its `seq`.
+  - `[low]` `[patch]` Blind: T-32 and T-33 not updated — one sentence each added.
+  - `[low]` `[reject]` Blind: other untested paths (lower seq to MarkShipped, cancellation, column grants) — the monotonic upsert is shown by the concurrent-loops test, and the catalogue test pins the grants.
+  - `[low]` `[reject]` Blind: READ COMMITTED isn't enforced — same contract as the sealer; a stricter level ships a range twice at worst, which is harmless.
+  - `[low]` `[reject]` Blind: the chain name `deployment` is written in two modules — Operations can't reference Audit's internal `ChainLock`; the payload takes the name from Audit.
+  - `[low]` `[reject]` Blind: the canary exclusion is a literal table name — one table; a registry flag adds surface.
+  - `[low]` `[reject]` Blind: the Worker test sleeps 12 s and doesn't assert the failure line — the fake custody's sign answer isn't fixed, so asserting a kind would be brittle.
+  - `[false]` `[reject]` Blind: spec status is stale — the workflow moves it at review.
+  - `[maybe-false]` `[reject]` Edge: a purged chain resealed from seq 1 would hide rows under the old position — the purge runs only for a deleted Tenant past retention; it would be low if true, and the fix couples retention to shipping.
+  - `[low]` `[reject]` Edge: a deterministic Rejected on one chain starves the rest — a bucket rejecting one 500-event record but not others isn't a known failure; Rejected is a credential or policy fault that hits every chain.
+  - `[false]` `[reject]` Edge: a row CanonicalJson can't serialize stalls its chain — envelope values are UUIDs, validated type codes, kinds, integers and hex.
+  - `[low]` `[reject]` Edge: server default isolation stricter than READ COMMITTED — same as the Blind isolation row.
+  - `[low]` `[patch]` Edge: cancellation between the 2xx and the commit duplicates a record on every shutdown — MarkShipped and commit now take `CancellationToken.None`.
+  - `[false]` `[reject]` Edge: epoch ignored in the position — same refutation as the Blind epoch row.
 
 ## Design Notes
 
