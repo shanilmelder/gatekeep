@@ -617,6 +617,25 @@ internal static class CanaryFlows
             + "fixed code only, never the value.",
             "Story 5.6 build review",
             new DateOnly(2026, 12, 4)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/roles"),
+            "The read answers the User's Roles' IDs, names and descriptions and its effective Permissions' API IDs, names, "
+            + "identifiers, RBAC settings, values and descriptions, never a credential or token; the assignment takes a Role ID "
+            + "only, writes one row and an ID-only event, and answers 204. Refusals are logged by fixed code only.",
+            "Story 5.7 build review",
+            new DateOnly(2026, 12, 4)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}"),
+            "The removal has no body: it deletes one row and writes an ID-only event, answering 204. Refusals are logged by "
+            + "fixed code only.",
+            "Story 5.7 build review",
+            new DateOnly(2026, 12, 4)),
+        new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/apis/{apiId}/roles"),
+            "The RBAC matrix has no body and writes nothing: it answers the API's ID, name, identifier and RBAC setting, its "
+            + "Permissions' values and descriptions, and the Roles' IDs, names and held values, never a credential.",
+            "Story 5.7 build review",
+            new DateOnly(2026, 12, 4)),
     ];
 
     /// <summary>Every production surface: the job and Operation registries, the Cli's commands and the hosts.</summary>

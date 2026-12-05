@@ -2,7 +2,8 @@
 title: 'Story 5.7: Assign Roles and put Permissions in tokens'
 type: 'feature'
 created: '2026-12-04'
-status: 'ready-for-dev'
+baseline_revision: '77f805cc99a405f84ad07a51d11eb37103418b78'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

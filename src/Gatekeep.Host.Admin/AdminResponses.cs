@@ -225,6 +225,16 @@ internal static class AdminResponses
     public const string RolePermissionTaken = "role_permission_taken";
 
     /// <summary>
+    /// A User Role assignment (Story 5.7) whose body is malformed: not JSON, over its size cap, or no role of the right type
+    /// (no errors); or a User that already holds the most Roles (errors name the field <c>roles</c> with reason
+    /// <c>too_many</c>). Nothing was written.
+    /// </summary>
+    public const string UserRoleInvalid = "user_role_invalid";
+
+    /// <summary>A User Role assignment of a Role the User holds already (Story 5.7). Nothing was written.</summary>
+    public const string UserRoleTaken = "user_role_taken";
+
+    /// <summary>
     /// An email provider save (Story 4.4) that is malformed: not JSON, over its size cap or a top-level member of the
     /// wrong type (no errors), or a field that breaks a rule (errors name each). Nothing was written.
     /// </summary>
@@ -365,6 +375,8 @@ internal static class AdminResponses
         RoleInvalid,
         RoleNameTaken,
         RolePermissionTaken,
+        UserRoleInvalid,
+        UserRoleTaken,
     ];
 
     /// <summary>The Session cookie, expired: sent with a sign-out and a 401 for a stale cookie.</summary>

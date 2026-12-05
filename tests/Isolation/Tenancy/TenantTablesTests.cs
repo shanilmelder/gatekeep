@@ -662,7 +662,7 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     /// 5.3: it also reads whether an Admin created a User, which it never removes. Story 5.4: and whether one is blocked, which it never removes either.
     /// Story 5.5: a deleted User's purge also reads whether a User was deleted, and the User references it deletes by: a
     /// Session's User, a family's and a token's subject, a password history row's User, and a sign-in transaction's identifier and
-    /// authenticated Session.
+    /// authenticated Session. Story 5.7: a User's Roles are purged by their User.
     /// </summary>
     [Theory]
     [InlineData("user", "blocked_at,created_by_admin_at,deleted_at,email,email_verified_at,id,tenant_id")]
@@ -671,6 +671,7 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     [InlineData("token", "application_id,authorization_id,expiration_date,subject,tenant_id")]
     [InlineData("password_history", "tenant_id,user_id")]
     [InlineData("signin_transaction", "application_id,authenticated_session_id,expires_at,identifier,signup_user_id,tenant_id")]
+    [InlineData("user_role", "tenant_id,user_id")]
     public async Task Worker_may_delete_and_read_only_the_references_of_a_purged_table(string table, string columns)
     {
         var database = await postgres.NewMigratedDatabaseAsync();

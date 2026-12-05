@@ -124,7 +124,8 @@ internal sealed class RefuseUngrantedRefreshScopes : IOpenIddictServerHandler<Va
 /// <item>A requested <c>scope</c> narrows its scopes.</item>
 /// <item>From Story 3.7, the API its tokens are for is read again by its identifier: one since removed is
 /// <c>invalid_grant</c>, and one whose offline access is now off loses <c>offline_access</c>, so no new refresh token is
-/// issued. No <c>permissions</c> claim is carried over: a User holds none until Epic 5.</item>
+/// issued. No <c>permissions</c> claim is carried over: from Story 5.7, for an API with RBAC on, the User's effective
+/// Permissions are read again from current state, so a Role or Permission removed since is absent.</item>
 /// <item>It carries no <c>nonce</c>, so the new ID token has none (OIDC Core §12.2).</item>
 /// </list>
 /// </summary>
@@ -187,11 +188,15 @@ internal sealed class SignInRefresh(
 
         context.Transaction.SetProperty(RefreshTokens.FamilyProperty, family);
 
-        // Permissions are recomputed from current state: a User holds none until Epic 5, so none is carried over.
+        // Permissions are never carried over: they are read again below, from current state.
         var principal = presented.Clone(static claim => claim.Type is not (Claims.Private.Nonce or ApiTargets.PermissionsClaim));
         var identity = principal.Identity as ClaimsIdentity
             ?? throw new InvalidOperationException("A refresh token's principal has a claims identity.");
         AuthorizeEndpoint.SetUserClaims(identity, family.UserId, family.SessionId, family.AuthTime, family.Amr);
+
+        // Story 5.7: after SetUserClaims has set every claim's destinations, so this one stays the access token's alone.
+        await ApiTargets.SetUserPermissionsAsync(
+            principal, target.Api, family.UserId, transaction.Context, services.Directory, context.CancellationToken);
 
         // Only the scopes asked for, all of them granted (RefuseUngrantedRefreshScopes). Without
         // offline_access, no new refresh token is made.
@@ -290,6 +295,7 @@ internal sealed class RefuseLateRefreshes(TokenRequestTransaction transaction, T
 /// lifetime, the Application's, and can outlive it by that much.</item>
 /// <item>It drops the code's <c>nonce</c>, which OpenIddict would otherwise carry into every refresh token
 /// and every refreshed ID token. A refreshed ID token has no <c>nonce</c> (OIDC Core §12.2).</item>
+/// <item>It drops a User's <c>permissions</c> claim (Story 5.7): a refresh token stores no copy of them.</item>
 /// </list>
 /// </summary>
 internal sealed class CapRefreshTokenLifetime(
@@ -326,5 +332,8 @@ internal sealed class CapRefreshTokenLifetime(
         }
 
         principal.SetClaim(Claims.Private.Nonce, (string?)null);
+
+        // Story 5.7: no copy of a User's Permissions is ever stored in a refresh token: each refresh reads them again.
+        principal.SetClaim(ApiTargets.PermissionsClaim, (string?)null);
     }
 }

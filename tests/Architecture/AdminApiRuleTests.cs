@@ -171,7 +171,9 @@ public class AdminApiRuleTests
     /// Story 3.6: an API's identifier is never updatable. gk_admin updates only its offline access, RBAC and lifetimes,
     /// and adds and removes Permissions without editing one; gk_worker reads only what finds the built-in Management API.
     /// Story 3.7: gk_admin sets and removes grants, never updating one; gk_hosted reads only what resolving a token's API
-    /// needs, never an API's name or RBAC or a Permission's description; gk_worker reads only what its purges' WHEREs name.
+    /// needs, never an API's name or a Permission's description; gk_worker reads only what its purges' WHEREs name.
+    /// Story 5.7: gk_hosted reads an API's RBAC setting too, and of Roles only user_role and role_permission's keys, never a
+    /// Role's name or description, and writes none of them.
     /// </summary>
     [Theory]
     [InlineData(
@@ -180,7 +182,7 @@ public class AdminApiRuleTests
         new[]
         {
             "gk_admin UPDATE access_token_lifetime,id_token_lifetime,offline_access,rbac,refresh_token_absolute_lifetime,refresh_token_inactivity_lifetime",
-            "gk_hosted SELECT access_token_lifetime,built_in,id,id_token_lifetime,identifier,offline_access,refresh_token_absolute_lifetime,refresh_token_inactivity_lifetime,tenant_id",
+            "gk_hosted SELECT access_token_lifetime,built_in,id,id_token_lifetime,identifier,offline_access,rbac,refresh_token_absolute_lifetime,refresh_token_inactivity_lifetime,tenant_id",
             "gk_worker SELECT built_in,id,tenant_id",
         })]
     [InlineData(
@@ -192,7 +194,8 @@ public class AdminApiRuleTests
         new[] { "gk_admin DELETE", "gk_admin INSERT", "gk_admin SELECT", "gk_hosted SELECT", "gk_worker DELETE" },
         new[] { "gk_worker SELECT application_id,tenant_id" })]
     // Story 5.6: gk_admin creates, renames and deletes Roles and adds and removes their Permissions, never updating one;
-    // gk_worker only purges, reading tenant_id; gk_hosted reads nothing until Story 5.7.
+    // gk_worker only purges, reading tenant_id. Story 5.7: gk_hosted reads role_permission's keys and user_role, never role;
+    // gk_admin assigns and removes Roles, never updating an assignment; gk_worker purges them by Tenant or User.
     [InlineData(
         "role",
         new[] { "gk_admin DELETE", "gk_admin INSERT", "gk_admin SELECT", "gk_worker DELETE" },
@@ -200,7 +203,11 @@ public class AdminApiRuleTests
     [InlineData(
         "role_permission",
         new[] { "gk_admin DELETE", "gk_admin INSERT", "gk_admin SELECT", "gk_worker DELETE" },
-        new[] { "gk_worker SELECT tenant_id" })]
+        new[] { "gk_hosted SELECT api_id,role_id,tenant_id,value", "gk_worker SELECT tenant_id" })]
+    [InlineData(
+        "user_role",
+        new[] { "gk_admin DELETE", "gk_admin INSERT", "gk_admin SELECT", "gk_worker DELETE" },
+        new[] { "gk_hosted SELECT role_id,tenant_id,user_id", "gk_worker SELECT tenant_id,user_id" })]
     public void Registry_holds_APIs_and_Permissions_to_their_grants(string table, string[] grants, string[] columns)
     {
         var entry = Entry(table);

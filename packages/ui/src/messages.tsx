@@ -1227,6 +1227,56 @@ export interface Messages {
   roleDeleteConfirm: string;
   roleDeleted: string;
   roleDeleteFailed: string;
+  /** Story 5.7: a User's Roles & permissions tab, its Assign and Remove modals, and the RBAC page. */
+  userTabRoles: string;
+  userRolesTitle: string;
+  userRolesColumnRole: string;
+  userRolesColumnActions: string;
+  userRolesEmpty: string;
+  userRolesLoadFailed: string;
+  userRoleAssign: string;
+  userRoleAssignTitle: string;
+  userRoleAssignRole: string;
+  userRoleAssignChoose: string;
+  userRoleAssignRequired: string;
+  userRoleAssignNone: string;
+  userRoleAssignGoToRoles: string;
+  userRoleAssignRolesFailed: string;
+  userRoleAssignTaken: string;
+  userRoleAssignUnknown: string;
+  userRoleAssignLimit: string;
+  userRoleAssigned: string;
+  userRoleAssignFailed: string;
+  userRoleRemove: string;
+  /** Placeholder: {role}. */
+  userRoleRemoveLabel: string;
+  /** Placeholder: {role}. */
+  userRoleRemoveTitle: string;
+  /** Placeholder: {email}. */
+  userRoleRemoveBody: string;
+  userRoleRemoveConfirm: string;
+  userRoleRemoved: string;
+  userRoleRemoveFailed: string;
+  userPermissionsTitle: string;
+  userPermissionsColumnPermission: string;
+  userPermissionsColumnApi: string;
+  userPermissionsEmpty: string;
+  userPermissionsRbacOff: string;
+  navRbac: string;
+  rbacTitle: string;
+  rbacDescription: string;
+  rbacApi: string;
+  rbacNoApis: string;
+  rbacGoToApis: string;
+  rbacApisFailed: string;
+  rbacMatrixCaption: string;
+  rbacColumnPermission: string;
+  rbacHeld: string;
+  rbacNotHeld: string;
+  rbacNoRoles: string;
+  rbacStatusOn: string;
+  rbacStatusOff: string;
+  rbacApiSettings: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -2110,6 +2160,52 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   roleDeleteConfirm: 'Delete role',
   roleDeleted: 'Role deleted',
   roleDeleteFailed: "Couldn't delete the role.",
+  userTabRoles: 'Roles & permissions',
+  userRolesTitle: 'Roles',
+  userRolesColumnRole: 'Role',
+  userRolesColumnActions: 'Actions',
+  userRolesEmpty: 'No roles assigned',
+  userRolesLoadFailed: "Couldn't load the user's roles.",
+  userRoleAssign: 'Assign',
+  userRoleAssignTitle: 'Assign role',
+  userRoleAssignRole: 'Role',
+  userRoleAssignChoose: 'Choose a role',
+  userRoleAssignRequired: 'Choose a role.',
+  userRoleAssignNone: 'No roles to assign.',
+  userRoleAssignGoToRoles: 'Go to Roles',
+  userRoleAssignRolesFailed: "Couldn't load the roles.",
+  userRoleAssignTaken: 'This user already has that role.',
+  userRoleAssignUnknown: 'That role no longer exists. Choose another.',
+  userRoleAssignLimit: 'This user already has 50 roles. Remove one first.',
+  userRoleAssigned: 'Role assigned',
+  userRoleAssignFailed: "Couldn't assign the role.",
+  userRoleRemove: 'Remove',
+  userRoleRemoveLabel: 'Remove {role}',
+  userRoleRemoveTitle: 'Remove {role}?',
+  userRoleRemoveBody: "{email} loses this role's permissions from their next token.",
+  userRoleRemoveConfirm: 'Remove role',
+  userRoleRemoved: 'Role removed',
+  userRoleRemoveFailed: "Couldn't remove the role.",
+  userPermissionsTitle: 'Effective permissions',
+  userPermissionsColumnPermission: 'Permission',
+  userPermissionsColumnApi: 'API',
+  userPermissionsEmpty: 'No permissions',
+  userPermissionsRbacOff: 'RBAC is off for this API',
+  navRbac: 'RBAC',
+  rbacTitle: 'Role-based access control',
+  rbacDescription: "Which roles hold each of an API's permissions.",
+  rbacApi: 'API',
+  rbacNoApis: 'No API has permissions yet.',
+  rbacGoToApis: 'Go to APIs',
+  rbacApisFailed: "Couldn't load the APIs.",
+  rbacMatrixCaption: 'Permissions by role',
+  rbacColumnPermission: 'Permission',
+  rbacHeld: '✓',
+  rbacNotHeld: '—',
+  rbacNoRoles: 'No role holds these permissions yet.',
+  rbacStatusOn: 'RBAC is on for this API.',
+  rbacStatusOff: 'RBAC is off for this API: its tokens carry no permissions.',
+  rbacApiSettings: 'API settings',
 });
 
 /**

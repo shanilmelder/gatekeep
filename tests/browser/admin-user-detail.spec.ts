@@ -11,6 +11,10 @@
 // behind its destructive modal, or Unblock user at once, each with its toast and the User read again, and the Blocked
 // badge; a 409 for a User already blocked as a banner; each Session row's Revoke, its row gone with focus on the next
 // one, and Revoke all sessions; a Viewer sees none of them. The server's side is UserBlockApiTests.cs's.
+//
+// Story 5.7: the Roles & permissions tab (?tab=roles): the Roles card, each Role linking to its page, Assign and Remove
+// only with tenant.users.manage, "No roles assigned", the Assign modal's refusals and "No roles to assign.", and the
+// Effective permissions card with its RBAC-off note. The server's side is UserRolesApiTests.cs's.
 
 import AxeBuilder from '@axe-core/playwright';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -44,6 +48,37 @@ const VIEW_ONLY = 'You have view-only access to this Tenant.';
 const MAYA = `usr_${'m'.repeat(25)}a`;
 const NEW = `usr_${'n'.repeat(25)}a`;
 const BUSY = `usr_${'b'.repeat(25)}a`;
+
+const ROLES_API = `/api/v1/tenants/${TENANT}/roles`;
+const roleId = (n: number) => `rol_${String.fromCharCode(97 + n).repeat(25)}a`;
+const apiId = (n: number) => `api_${String.fromCharCode(97 + n).repeat(25)}a`;
+
+interface TenantRole {
+  id: string;
+  name: string;
+  description: string;
+  /** The Permissions it holds: its API's ID, name, identifier and RBAC switch, and the value. */
+  permissions: { api: { id: string; name: string; identifier: string; rbac: boolean }; value: string; description: string }[];
+}
+
+const ORDERS = { id: apiId(1), name: 'Orders', identifier: 'https://orders.example.com', rbac: true };
+const INVOICES = { id: apiId(2), name: 'Invoices', identifier: 'https://invoices.example.com', rbac: false };
+const SUPPORT: TenantRole = {
+  id: roleId(1),
+  name: 'Support',
+  description: 'Answers tickets',
+  permissions: [{ api: ORDERS, value: 'orders:read', description: 'Read orders' }],
+};
+const BILLING: TenantRole = {
+  id: roleId(2),
+  name: 'Billing',
+  description: '',
+  permissions: [
+    { api: ORDERS, value: 'orders:read', description: 'Read orders' },
+    { api: INVOICES, value: 'invoices:write', description: 'Write invoices' },
+  ],
+};
+const TENANT_ROLES = [BILLING, SUPPORT];
 
 interface Session {
   id: string;
@@ -128,6 +163,10 @@ interface State {
   actionAnswer: ((route: Route) => Promise<void>) | null;
   /** Answers a User delete before the default 202, such as a 404 or a 503. */
   deleteAnswer: ((route: Route) => Promise<void>) | null;
+  /** Answers a Role assignment before the default, such as a 409 or a 400 (Story 5.7). */
+  assignAnswer: ((route: Route) => Promise<void>) | null;
+  /** The Roles each User holds, by ID (Story 5.7). */
+  userRoles: Record<string, string[]>;
   /** The Session has expired: every request but the sign-in's is 401 until the renewal completes. */
   expired: boolean;
 }
@@ -154,6 +193,8 @@ interface Api {
   actions: Action[];
   /** Each User delete, as sent. */
   deletes: Action[];
+  /** Each Role assignment and removal, as sent (Story 5.7). */
+  roleWrites: Action[];
   /** Every sign-in completion, the renewal's. */
   completes: () => number;
   state: State;
@@ -170,6 +211,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
   const sends: Send[] = [];
   const actions: Action[] = [];
   const deletes: Action[] = [];
+  const roleWrites: Action[] = [];
   const details: Record<string, Detail> = structuredClone(DETAILS);
   let completes = 0;
   const state: State = {
@@ -178,8 +220,20 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     sendAnswer: null,
     actionAnswer: null,
     deleteAnswer: null,
+    assignAnswer: null,
+    userRoles: { [MAYA]: [SUPPORT.id] },
     expired: false,
     ...initial,
+  };
+  /** A User's Roles, by name, and its effective Permissions, distinct, by API name then value, as the server answers. */
+  const rolesOf = (id: string) => {
+    const held = TENANT_ROLES.filter((r) => (state.userRoles[id] ?? []).includes(r.id)).sort((a, b) => a.name.localeCompare(b.name));
+    const permissions = new Map<string, TenantRole['permissions'][number]>();
+    for (const r of held) for (const p of r.permissions) permissions.set(`${p.api.id} ${p.value}`, p);
+    return {
+      roles: held.map(({ id: heldId, name, description }) => ({ id: heldId, name, description })),
+      permissions: [...permissions.values()].sort((a, b) => a.api.name.localeCompare(b.api.name) || a.value.localeCompare(b.value)),
+    };
   };
 
   await page.route(
@@ -252,6 +306,38 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
         }
         return route.fulfill({ status: 204 });
       }
+      if (pathname === ROLES_API && method === 'GET') {
+        const roles = TENANT_ROLES.map(({ id, name, description, permissions }) => ({
+          id,
+          name,
+          description,
+          permissionCount: permissions.length,
+          createdAt: '2026-12-01T09:00:00.000Z',
+        }));
+        return json(route, 200, { roles, nextCursor: null });
+      }
+      const userRole = /^\/api\/v1\/tenants\/[^/]+\/users\/([^/]+)\/roles(?:\/([^/]+))?$/.exec(pathname);
+      if (userRole) {
+        const id = decodeURIComponent(userRole[1]!);
+        if (method !== 'GET') roleWrites.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
+        if (!details[id]) return problem(route, 404, 'not_found');
+        const held = (state.userRoles[id] ??= []);
+        if (method === 'GET') return json(route, 200, rolesOf(id));
+        if (method === 'POST') {
+          if (state.assignAnswer) return state.assignAnswer(route);
+          const { role } = route.request().postDataJSON() as { role: string };
+          if (!TENANT_ROLES.some((r) => r.id === role)) return problem(route, 404, 'not_found');
+          if (held.includes(role)) return problem(route, 409, 'user_role_taken');
+          held.push(role);
+          return route.fulfill({ status: 204 });
+        }
+        if (method === 'DELETE' && userRole[2] !== undefined) {
+          const role = decodeURIComponent(userRole[2]);
+          if (!held.includes(role)) return problem(route, 404, 'not_found');
+          state.userRoles[id] = held.filter((r) => r !== role);
+          return route.fulfill({ status: 204 });
+        }
+      }
       if (pathname.startsWith(`${USERS_API}/`) && method === 'DELETE') {
         deletes.push({ method, path: pathname, body: route.request().postData(), headers: route.request().headers() });
         if (state.deleteAnswer) return state.deleteAnswer(route);
@@ -280,7 +366,7 @@ async function answerApi(page: Page, initial: Partial<State> = {}): Promise<Api>
     },
   );
 
-  return { reads, sends, actions, deletes, completes: () => completes, state };
+  return { reads, sends, actions, deletes, roleWrites, completes: () => completes, state };
 }
 
 /** A virtual CTAP2 authenticator holding the Admin's resident credential, so the shell's renewal completes by itself. */
@@ -369,8 +455,8 @@ test.describe('User detail', () => {
     await expect(page.getByTestId('user-detail-last-login')).not.toHaveText('—');
 
     // Read only: the tabs and Copy are the page's only controls. No Actions, Block, Delete, Revoke or Sign out everywhere,
-    // and no Roles, MFA or History tab.
-    await expect(page.getByRole('tab')).toHaveText(['Details', 'Sessions & devices']);
+    // and no MFA or History tab. Story 5.7 adds Roles & permissions.
+    await expect(page.getByRole('tab')).toHaveText(['Details', 'Sessions & devices', 'Roles & permissions']);
     await expect(page.getByRole('button', { name: /actions|block|delete|revoke|sign out|impersonate|password|recovery/i })).toHaveCount(0);
     expect(await axe(page), 'details').toEqual([]);
 
@@ -990,3 +1076,136 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await axe(page), 'blocked').toEqual([]);
   });
 }
+
+test.describe('Roles & permissions (Story 5.7)', () => {
+  const rolesCard = (page: Page) => page.getByTestId('user-roles-card');
+  const permissionsCard = (page: Page) => page.getByTestId('user-permissions');
+  const assignModal = (page: Page) => page.getByRole('dialog', { name: 'Assign role' });
+  const toast = (page: Page) => page.getByTestId('toast');
+
+  test("a Viewer sees the User's Roles, each linking to its page, and its effective Permissions, with no Assign or Remove", async ({ page }) => {
+    await answerApi(page);
+    await openUser(page, MAYA);
+
+    await tab(page, 'Roles & permissions').click();
+    await expect(page).toHaveURL(new RegExp(`${USERS}/${MAYA}\\?tab=roles$`));
+    await expect(page.getByTestId('user-role-name')).toHaveText(['Support']);
+    await expect(page.getByTestId('user-role-name')).toHaveAttribute('href', `/tenants/${TENANT}/roles/${SUPPORT.id}`);
+    await expect(permissionsCard(page).getByRole('columnheader')).toHaveText(['Permission', 'API']);
+    await expect(page.getByTestId('user-permission-value')).toHaveText(['orders:read']);
+    await expect(page.getByTestId('user-permission-api')).toHaveText(['Orders']);
+    await expect(page.getByTestId('user-role-assign')).toHaveCount(0);
+    await expect(page.getByTestId('user-role-remove')).toHaveCount(0);
+    await expect(page.getByTestId('tenant-view-only')).toHaveText(VIEW_ONLY);
+    expect(await axe(page)).toEqual([]);
+
+    // The tab survives a reload.
+    await page.reload();
+    await expect(tab(page, 'Roles & permissions')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('user-role-name')).toHaveText(['Support']);
+  });
+
+  test('a Viewer sees "No roles assigned" and "No permissions", with no Assign', async ({ page }) => {
+    await answerApi(page);
+    await openUser(page, NEW, '?tab=roles');
+
+    await expect(rolesCard(page)).toContainText('No roles assigned');
+    await expect(rolesCard(page).getByRole('button', { name: 'Assign' })).toHaveCount(0);
+    await expect(permissionsCard(page)).toContainText('No permissions');
+  });
+
+  test('an Editor assigns a Role from the empty state, with a toast, and its Permissions show, noting an API whose RBAC is off', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, NEW, '?tab=roles');
+
+    await expect(rolesCard(page)).toContainText('No roles assigned');
+    // The empty state's Assign, as well as the card header's.
+    await expect(rolesCard(page).getByRole('button', { name: 'Assign' })).toHaveCount(2);
+    await rolesCard(page).getByRole('button', { name: 'Assign' }).last().click();
+    await expect(assignModal(page)).toBeVisible();
+    await expect(assignModal(page).getByLabel('Role')).toBeFocused();
+    await expect(assignModal(page).getByLabel('Role').locator('option')).toHaveText(['Choose a role', 'Billing', 'Support']);
+    expect(await axe(page), 'assign modal').toEqual([]);
+
+    // Nothing chosen: refused before anything is sent.
+    await page.getByTestId('assign-user-role-submit').click();
+    await expect(assignModal(page)).toContainText('Choose a role.');
+    expect(api.roleWrites).toHaveLength(0);
+
+    await assignModal(page).getByLabel('Role').selectOption({ label: 'Billing' });
+    await page.getByTestId('assign-user-role-submit').click();
+
+    await expect(toast(page)).toHaveText('Role assigned');
+    await expect(assignModal(page)).toHaveCount(0);
+    await expect(page.getByTestId('user-role-name')).toHaveText(['Billing']);
+    await expect(page.getByTestId('user-permission-value')).toHaveText(['invoices:write', 'orders:read']);
+    await expect(page.getByTestId('user-permission-api').first()).toContainText('RBAC is off for this API');
+    await expect(page.getByTestId('user-permission-rbac-off')).toHaveCount(1);
+    expect(await axe(page), 'assigned').toEqual([]);
+    expect(api.roleWrites).toHaveLength(1);
+    expect(api.roleWrites[0]!.method).toBe('POST');
+    expect(api.roleWrites[0]!.path).toBe(`${USERS_API}/${NEW}/roles`);
+    expect(JSON.parse(api.roleWrites[0]!.body!)).toEqual({ role: BILLING.id });
+    expect(api.roleWrites[0]!.headers['x-gatekeep-csrf']).toBe(CSRF);
+    expect(api.roleWrites[0]!.headers['x-gatekeep-tenant']).toBe(TENANT);
+  });
+
+  test('Remove confirms first, naming the Role and the email, then the row goes with a toast', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA, '?tab=roles');
+
+    await page.getByTestId('user-role-remove').click();
+    const modal = page.getByTestId('remove-user-role');
+    await expect(modal.getByRole('heading')).toHaveText('Remove Support?');
+    await expect(modal).toContainText("maya@example.test loses this role's permissions from their next token.");
+    expect(await axe(page), 'remove modal').toEqual([]);
+
+    // Cancel sends nothing.
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+    expect(api.roleWrites).toHaveLength(0);
+
+    await page.getByTestId('user-role-remove').click();
+    await modal.getByRole('button', { name: 'Remove role' }).click();
+    await expect(toast(page)).toHaveText('Role removed');
+    await expect(rolesCard(page)).toContainText('No roles assigned');
+    await expect(permissionsCard(page)).toContainText('No permissions');
+    await expect(page.getByTestId('user-role-assign')).toBeFocused();
+    expect(api.roleWrites).toHaveLength(1);
+    expect(api.roleWrites[0]!.method).toBe('DELETE');
+    expect(api.roleWrites[0]!.path).toBe(`${USERS_API}/${MAYA}/roles/${SUPPORT.id}`);
+  });
+
+  test('Assign shows a Role held since and the 50-Role limit inline, and "No roles to assign." links to Roles', async ({ page }) => {
+    const api = await answerApi(page, { tenantCapabilities: EDITOR });
+    await openUser(page, MAYA, '?tab=roles');
+
+    await page.getByTestId('user-role-assign').click();
+    await expect(assignModal(page).getByLabel('Role').locator('option')).toHaveText(['Choose a role', 'Billing']);
+    api.state.assignAnswer = (route) => problem(route, 409, 'user_role_taken');
+    await assignModal(page).getByLabel('Role').selectOption({ label: 'Billing' });
+    await page.getByTestId('assign-user-role-submit').click();
+    await expect(assignModal(page)).toContainText('This user already has that role.');
+    await expect(assignModal(page).getByLabel('Role')).toBeFocused();
+
+    api.state.assignAnswer = (route) =>
+      route.fulfill({
+        status: 400,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ code: 'user_role_invalid', traceId: TRACE, errors: [{ field: 'roles', index: null, reason: 'too_many' }] }),
+      });
+    await page.getByTestId('assign-user-role-submit').click();
+    await expect(assignModal(page)).toContainText('This user already has 50 roles. Remove one first.');
+    await page.keyboard.press('Escape');
+    await expect(assignModal(page)).toHaveCount(0);
+
+    // Holding every Role, the modal offers none.
+    api.state.userRoles[MAYA] = [SUPPORT.id, BILLING.id];
+    await page.reload();
+    await page.getByTestId('user-role-assign').click();
+    await expect(page.getByTestId('assign-user-role-none')).toContainText('No roles to assign.');
+    await expect(page.getByTestId('assign-user-role-submit')).toHaveCount(0);
+    await page.getByTestId('assign-user-role-roles-link').click();
+    await expect(page).toHaveURL(new RegExp(`/tenants/${TENANT}/roles$`));
+  });
+});

@@ -761,8 +761,9 @@ public static class TableRegistry
             },
             new Dictionary<string, IReadOnlyList<ColumnGrant>>
             {
+                // Story 5.7: and rbac, which says whether a User's token for it carries its permissions claim.
                 [Hosted] = [new ColumnGrant(Select, [
-                    "tenant_id", "id", "identifier", "built_in", "offline_access",
+                    "tenant_id", "id", "identifier", "built_in", "offline_access", "rbac",
                     "access_token_lifetime", "id_token_lifetime",
                     "refresh_token_absolute_lifetime", "refresh_token_inactivity_lifetime",
                 ])],
@@ -815,7 +816,7 @@ public static class TableRegistry
             RowGuard),
         // Story 5.6 (FR-32): each Tenant's Roles, bundles of its APIs' Permissions. Host.Admin creates and deletes them and
         // changes only their name and description; a Tenant's purge deletes them, reading only tenant_id. Host.Hosted reads
-        // nothing yet (Story 5.7).
+        // nothing of them, never a name or description: a token joins user_role to role_permission by the Role's ID (Story 5.7).
         new(
             "role",
             TableClass.Tenant,
@@ -835,6 +836,7 @@ public static class TableRegistry
         // Story 5.6: the Permissions a Role holds, one row per Permission, never one of the built-in Management API's.
         // Host.Admin adds and removes them, never updates one; removing a Permission or a Role removes its rows first. A
         // Tenant's purge deletes them before the rows they reference, reading only tenant_id.
+        // Story 5.7: Host.Hosted reads them to put a User's effective Permissions in a token for an API with RBAC on.
         new(
             "role_permission",
             TableClass.Tenant,
@@ -847,7 +849,28 @@ public static class TableRegistry
             },
             new Dictionary<string, IReadOnlyList<ColumnGrant>>
             {
+                [Hosted] = [new ColumnGrant(Select, ["tenant_id", "role_id", "api_id", "value"])],
                 [Worker] = [new ColumnGrant(Select, ["tenant_id"])],
+            },
+            RowGuard),
+        // Story 5.7 (FR-32): the Roles a User holds, one row per Role. Host.Admin assigns and removes them, never updates one;
+        // deleting a Role removes its rows first. A deleted User's purge and a Tenant's purge delete them, reading only the
+        // columns their WHERE names. Host.Hosted reads them, and nothing else of a Role, to put a User's effective
+        // Permissions in a token at every code exchange and refresh; it never writes them.
+        new(
+            "user_role",
+            TableClass.Tenant,
+            "Directory",
+            TableUse.Configuration,
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                [Admin] = [Select, Insert, Delete],
+                [Worker] = [Delete],
+            },
+            new Dictionary<string, IReadOnlyList<ColumnGrant>>
+            {
+                [Hosted] = [new ColumnGrant(Select, ["tenant_id", "user_id", "role_id"])],
+                [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
             },
             RowGuard),
         // Story 4.6 (FR-17, FR-18): each Tenant's one database Connection, its sign-up switch and its password policy.

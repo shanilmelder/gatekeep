@@ -122,10 +122,21 @@ internal sealed partial class DirectoryService
             return false;
         }
 
-        // Its Permissions first, never by a cascade: role_permission's foreign key refuses the Role's delete while any is left.
-        if (!await RoleRows.DeleteAsync(context, id, cancellationToken))
+        // Its holders and Permissions first, never by a cascade: user_role's and role_permission's foreign keys refuse the
+        // Role's delete while any is left.
+        if (await RoleRows.DeleteAsync(context, id, cancellationToken) is not { } holders)
         {
             return false;
+        }
+
+        // Story 5.7: each User that held it loses it, by the same Actor, as a removal would.
+        foreach (var userId in holders)
+        {
+            await _audit.AppendAsync(
+                context,
+                new AuditEvent(DirectoryEvents.UserRoleRemoved.Code, actor, AuditTargetKind.User, userId),
+                detail: null,
+                cancellationToken);
         }
 
         await _audit.AppendAsync(
@@ -240,6 +251,9 @@ internal enum RoleLock
 
     /// <summary>FOR UPDATE: the Role's deletion.</summary>
     Update,
+
+    /// <summary>FOR KEY SHARE: a Role assigned to a User (Story 5.7). Only the Role's deletion waits on it.</summary>
+    KeyShare,
 }
 
 /// <summary>Reads and writes <c>role</c> and <c>role_permission</c> rows (Story 5.6), always in the context Tenant.</summary>
@@ -339,6 +353,7 @@ internal static class RoleRows
         {
             RoleLock.NoKeyUpdate => Select + " FOR NO KEY UPDATE OF r",
             RoleLock.Update => Select + " FOR UPDATE OF r",
+            RoleLock.KeyShare => Select + " FOR KEY SHARE OF r",
             _ => Select,
         };
         DirectoryService.Add(command, "tenant_id", TenantOf(context));
@@ -403,9 +418,14 @@ internal static class RoleRows
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    /// <summary>Deletes the Role's Permissions, then the Role. Whether the Role was there.</summary>
-    public static async Task<bool> DeleteAsync(CommandContext context, Guid id, CancellationToken cancellationToken)
+    /// <summary>
+    /// Deletes the Role's holders (Story 5.7) and Permissions, then the Role: the Users that held it, in ID order, or null
+    /// when the Role wasn't there.
+    /// </summary>
+    public static async Task<IReadOnlyList<Guid>?> DeleteAsync(CommandContext context, Guid id, CancellationToken cancellationToken)
     {
+        var holders = await UserRoleRows.DeleteOfRoleAsync(context, id, cancellationToken);
+
         await using (var permissions = context.CreateCommand())
         {
             permissions.CommandText = DeletePermissions;
@@ -418,7 +438,7 @@ internal static class RoleRows
         command.CommandText = Delete;
         DirectoryService.Add(command, "tenant_id", TenantOf(context));
         DirectoryService.Add(command, "id", id);
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1 ? holders : null;
     }
 
     public static async Task<bool> HoldsAsync(CommandContext context, Guid roleId, Guid apiId, string value, CancellationToken cancellationToken)

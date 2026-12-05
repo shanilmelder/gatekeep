@@ -136,4 +136,27 @@ public interface IRoleManagement
         Guid apiId,
         string value,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The path Tenant's API <paramref name="apiId"/>'s RBAC matrix (Story 5.7), with <c>tenant.configuration.read</c>: the
+    /// API with its RBAC setting, its Permissions by value, and the Roles that hold at least one of them, by name, each with
+    /// the values it holds. An unknown API, another Tenant's and the built-in Management API are
+    /// <see cref="RoleStatus.NotFound"/>. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<ApiRoleMatrixResult> GetApiMatrixAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, Guid apiId, CancellationToken cancellationToken);
 }
+
+/// <summary>One Role in an API's RBAC matrix (Story 5.7): its ID, name and the values of the API's Permissions it holds, in ordinal order.</summary>
+public sealed record ManagedApiRole(Guid Id, string Name, IReadOnlyList<string> Values);
+
+/// <summary>
+/// An API's RBAC matrix (Story 5.7): the API's ID, name, identifier and RBAC setting, its Permissions by value, and the
+/// Roles holding at least one of them, by name.
+/// </summary>
+public sealed record ApiRoleMatrix(
+    Guid ApiId, string Name, string Identifier, bool Rbac, IReadOnlyList<ManagedPermission> Permissions, IReadOnlyList<ManagedApiRole> Roles);
+
+/// <summary>An RBAC matrix read's result: the matrix when <see cref="Status"/> is <see cref="RoleStatus.Done"/>.</summary>
+public sealed record ApiRoleMatrixResult(RoleStatus Status, ApiRoleMatrix? Matrix = null);

@@ -68,8 +68,9 @@ public class OperationRuleTests
     }
 
     /// <summary>
-    /// Story 5.5: the User purge is one stage too, purging Sessions, Authentication, then Identity, as Tenant deletion's purge
-    /// list orders the same modules: Sessions' and sign-in transactions' rows reference Users.
+    /// Story 5.5: the User purge is one stage too, purging Sessions, Authentication, Directory (Story 5.7), then Identity, as
+    /// Tenant deletion's purge list orders the same modules: Sessions', sign-in transactions' and Role assignments' rows
+    /// reference Users.
     /// </summary>
     [Fact]
     public void User_purge_is_one_stage_purging_in_the_Tenant_purge_order()
@@ -80,7 +81,7 @@ public class OperationRuleTests
         var owners = ((IEnumerable)contract.GetProperty("UserPurgeModules")!.GetValue(null)!).Cast<string>().ToList();
 
         Assert.Equal(["identity.user.purge"], stages);
-        Assert.Equal(["Sessions", "Authentication", "Identity"], owners);
+        Assert.Equal(["Sessions", "Authentication", "Directory", "Identity"], owners);
 
         var modules = PurgeModules();
         Assert.All(owners, o => Assert.Contains(o, modules));

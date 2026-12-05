@@ -186,6 +186,36 @@ internal sealed class RoleManagement(IAuditAppender appender) : IRoleManagement
         return Written(write);
     }
 
+    public async Task<ApiRoleMatrixResult> GetApiMatrixAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, Guid apiId, CancellationToken cancellationToken)
+    {
+        RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantConfigurationRead, principal, grant, tenantId))
+        {
+            return new ApiRoleMatrixResult(RoleStatus.Forbidden);
+        }
+
+        // No Role ever holds a Management API Permission, so the built-in API has no matrix: the same 404 as none.
+        if (await _directory.FindApiAsync(tenantContext, apiId, cancellationToken) is not { BuiltIn: false } api)
+        {
+            return new ApiRoleMatrixResult(RoleStatus.NotFound);
+        }
+
+        var permissions = await _directory.ListPermissionsAsync(tenantContext, apiId, cancellationToken) ?? [];
+        var roles = await _directory.ListApiRolesAsync(tenantContext, apiId, cancellationToken);
+        return new ApiRoleMatrixResult(
+            RoleStatus.Done,
+            new ApiRoleMatrix(
+                api.Id,
+                api.Name,
+                api.Identifier,
+                api.Rbac,
+                [.. permissions.Select(p => new ManagedPermission(p.Value, p.Description))],
+                [.. roles.Select(r => new ManagedApiRole(r.Id, r.Name, r.Values))]));
+    }
+
     private static RoleResult Written(RolePermissionWrite write) => write.Status switch
     {
         RolePermissionWriteStatus.Done => new RoleResult(RoleStatus.Done),

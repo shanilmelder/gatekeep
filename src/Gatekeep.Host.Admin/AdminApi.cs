@@ -1830,6 +1830,96 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        // Story 5.7 (FR-32, FR-16): a User's Roles, from the User page, and an API's read-only RBAC matrix.
+        app.MapGet("/api/v1/tenants/{tenantId}/users/{userId}/roles", static (HttpContext context, AdminApiServices services) => UserRolesApi.ListAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersRead),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription))
+            .WithName("ListUserRoles")
+            .WithTags(TenantTag)
+            .WithSummary("The Roles one of the path Tenant's Users holds, and its effective Permissions.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. roles lists each Role the User holds, " +
+                "with its ID, name and description, ordered by name. permissions lists the User's effective Permissions across " +
+                "every API: each Permission any of its Roles holds, once, with its API's ID, name, identifier and RBAC setting, " +
+                "and its value and description, ordered by API name then value. A token for an API carries them only while the " +
+                "API's RBAC is on. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one " +
+                "is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every " +
+                "Tenant capability refusal is.")
+            .Produces<UserRolesResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPost("/api/v1/tenants/{tenantId}/users/{userId}/roles", static (HttpContext context, AdminApiServices services) => UserRolesApi.AssignAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription),
+                new JsonRequestBody(typeof(AssignUserRoleRequest)))
+            .WithName("AssignUserRole")
+            .WithTags(TenantTag)
+            .WithSummary("Assign one of the path Tenant's Roles to one of its Users.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.users.manage; no fresh assertion. The body " +
+                "names one of this Tenant's Roles by its rol_ ID. In one transaction, under the User's then the Role's row lock, " +
+                "it writes the assignment and directory.user.role_assigned by the caller, the User as target: 204. The User's " +
+                "next token for an API with RBAC on carries the Role's Permissions of that API. A Role the User holds already is " +
+                "409 user_role_taken; a User holding 50 Roles is 400 user_role_invalid with an error on roles, reason too_many. A " +
+                "body that isn't JSON, is over 4096 bytes or misses role is 400 user_role_invalid with no errors. A userId or " +
+                "role that is malformed, names nothing of this Tenant, another Tenant's or a deleted one is the same 404 " +
+                "not_found. Nothing is written on any refusal.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapDelete("/api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}", static (HttpContext context, AdminApiServices services) => UserRolesApi.RemoveAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantUsersManage),
+                new PathParameter(UsersApi.UserRouteValue, UserIdDescription))
+            .WithName("RemoveUserRole")
+            .WithTags(TenantTag)
+            .WithSummary("Remove a Role from one of the path Tenant's Users.")
+            .WithDescription(
+                "Tenant Editors and Owners, and machine principals that hold tenant.users.manage; no fresh assertion and no " +
+                "body. It deletes the User's hold of the Role, never the Role, and writes directory.user.role_removed by the " +
+                "caller, the User as target: 204. The User's next token or refresh no longer carries the Role's Permissions; " +
+                "access tokens already issued keep them until they expire. A userId or roleId that is malformed, names nothing of " +
+                "this Tenant or another Tenant's, and a Role the User doesn't hold, are the same 404 not_found. Nothing is " +
+                "written on any refusal.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            // The request checks' tenant_mismatch: every state-changing Tenant route declares it (AdminOpenApi).
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/api/v1/tenants/{tenantId}/apis/{apiId}/roles", static (HttpContext context, AdminApiServices services) => UserRolesApi.MatrixAsync(context, services))
+            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
+            .WithName("GetApiRoles")
+            .WithTags(TenantTag)
+            .WithSummary("One of the path Tenant's APIs' RBAC matrix: its Permissions and the Roles that hold them.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. api is the API's ID, name, identifier " +
+                "and RBAC setting; permissions are its Permissions by value, each with its description; roles are only the Roles " +
+                "that hold at least one of them, ordered by name, each with its ID, name and the values it holds in ordinal " +
+                "order. An apiId that isn't an api_ ID, names no API of this Tenant, another Tenant's or the built-in Management " +
+                "API, whose Permissions no Role holds, is the same 404 not_found. A malformed, unknown or role-less Tenant is " +
+                "403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces<ApiRolesResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces<ApiProblem>(StatusCodes.Status404NotFound, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapPut("/api/v1/tenants/{tenantId}/label", static (HttpContext context, AdminApiServices services) => TenantLabelApi.SetAsync(context, services))
             .WithMetadata(
                 TenantApiEndpoint.Instance,

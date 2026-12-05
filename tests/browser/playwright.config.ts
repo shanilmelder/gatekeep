@@ -29,6 +29,7 @@
 // Story 5.1: a Tenant's Users, its field search, URL, Load more, empty states and sidebar item (admin-users.spec.ts), on that same host.
 // Story 5.2: one User's detail, its URL tabs, Sessions table, empty and refused states (admin-user-detail.spec.ts), on that same host.
 // Story 5.6: the Roles list, Create role and a Role's page with its Permissions (admin-roles.spec.ts), on that same host.
+// Story 5.7: the RBAC page's read-only matrix of an API's Permissions and Roles (admin-rbac.spec.ts), on that same host.
 // Story 4.1: the built Hosted Login bundle is served as Host.Hosted serves it, step JSON and theme
 // injected under the AD-21 headers, by hosted-step-server.mjs (hosted-step.spec.ts), and the
 // hosted-login surface tests run against that same server rather than `vite preview`.
@@ -78,7 +79,7 @@ export default defineConfig({
       name,
       // Every spec that isn't another project's own, so a new spec runs by default.
       testMatch: '*.spec.ts',
-      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'admin-roles.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts', 'hosted-setup.spec.ts', 'hosted-blocked.spec.ts'],
+      testIgnore: ['hosted-step.spec.ts', 'admin-csp.spec.ts', 'bootstrap.spec.ts', 'credential-setup.spec.ts', 'signin.spec.ts', 'controls.spec.ts', 'data.spec.ts', 'overlay.spec.ts', 'drawer.spec.ts', 'hosted.spec.ts', 'shell.spec.ts', 'admin-shell.spec.ts', 'admin-credentials.spec.ts', 'admin-recovery.spec.ts', 'admin-tenants.spec.ts', 'admin-tenant-switcher.spec.ts', 'admin-tenant-delete.spec.ts', 'admin-logs.spec.ts', 'admin-signing-keys.spec.ts', 'admin-applications.spec.ts', 'admin-apis.spec.ts', 'admin-email-provider.spec.ts', 'admin-database.spec.ts', 'admin-connections.spec.ts', 'admin-users.spec.ts', 'admin-user-detail.spec.ts', 'admin-roles.spec.ts', 'admin-rbac.spec.ts', 'hosted-signup.spec.ts', 'hosted-signin.spec.ts', 'hosted-reset.spec.ts', 'hosted-logout.spec.ts', 'hosted-setup.spec.ts', 'hosted-blocked.spec.ts'],
       use: { baseURL: `http://127.0.0.1:${port}` },
     })),
     // Hosted Login's step pages (Story 4.1), on the built bundle as Host.Hosted serves it.
@@ -231,6 +232,12 @@ export default defineConfig({
     {
       name: 'admin-roles',
       testMatch: 'admin-roles.spec.ts',
+      use: { baseURL: `http://localhost:${adminHost.port}` },
+    },
+    // A Tenant's RBAC matrix (Story 5.7), from localhost, with the API intercepted.
+    {
+      name: 'admin-rbac',
+      testMatch: 'admin-rbac.spec.ts',
       use: { baseURL: `http://localhost:${adminHost.port}` },
     },
   ],

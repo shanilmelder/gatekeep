@@ -3,7 +3,8 @@ using Gatekeep.Kernel.Persistence;
 namespace Gatekeep.Modules.Directory.Core;
 
 /// <summary>
-/// Directory's Tenant purge (Story 2.5): from Story 3.7 its grants, from Story 5.6 its Roles' Permissions and Roles, then
+/// Directory's Tenant purge (Story 2.5): from Story 3.7 its grants, from Story 5.7 its Users' Roles, from Story 5.6 its Roles'
+/// Permissions and Roles, then
 /// its client secrets, then their Applications,
 /// children before parents. Sessions' and Authentication's purges run first, since their rows reference Applications.
 /// It runs in the Tenant's own scope, so row-level security holds it to that Tenant too, and deletes
@@ -16,8 +17,12 @@ internal sealed class DirectoryPurge : ITenantPurge
         // Story 3.7: grants reference both an Application and a Permission, so they go before either.
         "DELETE FROM api_grant WHERE tenant_id = @tenant_id",
 
+        // Story 5.7: a User's Roles reference both a User and a Role, so they go before the Roles here and before Identity's
+        // purge of the Users.
+        "DELETE FROM user_role WHERE tenant_id = @tenant_id",
+
         // Story 5.6: a Role's Permissions reference both a Role and a Permission, so they go before either; then the Roles,
-        // which nothing else references.
+        // which user_role referenced.
         "DELETE FROM role_permission WHERE tenant_id = @tenant_id",
         "DELETE FROM role WHERE tenant_id = @tenant_id",
 

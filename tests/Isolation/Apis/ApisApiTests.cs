@@ -567,7 +567,7 @@ public sealed class ApisApiTests(PostgresFixture postgres)
     {
         var app = Application(new ApplicationLifetimes(application, 900, 2592000, 604800));
         var resource = api is { } seconds
-            ? new DirectoryApiTarget(Guid.CreateVersion7(), "https://api.example.com", false, false, new ApplicationLifetimes(seconds, 600, 86400, 3600))
+            ? new DirectoryApiTarget(Guid.CreateVersion7(), "https://api.example.com", false, false, false, new ApplicationLifetimes(seconds, 600, 86400, 3600))
             : null;
 
         var lifetimes = Of(app, resource);

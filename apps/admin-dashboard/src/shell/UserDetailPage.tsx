@@ -16,7 +16,7 @@ import {
   type DataTableColumn,
   type MenuItem,
 } from '@gatekeep/ui/admin';
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { navigate } from '../navigation';
 import { api } from '../session';
 import { day, failureOf } from './ApplicationsPage';
@@ -26,6 +26,7 @@ import { DeleteUserModal } from './DeleteUserModal';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import styles from './UserDetailPage.module.css';
+import { UserRoles } from './UserRoles';
 import { ago, focusAfterRevoke, methodLabel, statusLabel, statusTone, userActions, usersPath } from './users';
 
 type Messages = ReturnType<typeof useMessages>;
@@ -109,7 +110,7 @@ export interface UserDetailPageProps {
  * email as the title with its status badge, whether it is verified, and a stat strip of the last login and the sign-up
  * date. Then the URL-addressable tabs: Details, the Profile card, every missing value "—"; and Sessions & devices, the
  * User's live Sessions as a table, "No active sessions" when there are none, and a note when only the 50 most recent are
- * shown. No Roles, Impersonate or Sign out everywhere, and no MFA or History tab. A 404 is "This no longer
+ * shown. No Impersonate or Sign out everywhere, and no MFA or History tab. A 404 is "This no longer
  * exists." with a link back to Users, a 403 the forbidden page, and any other failure a banner with Retry. Viewers see
  * the same page under the view-only banner, with no action at all.
  *
@@ -125,6 +126,9 @@ export interface UserDetailPageProps {
  *
  * Story 5.5 adds Delete user, the menu's last item, destructive: a confirmation typing the email exactly, then the
  * DELETE. A 202 goes back to the Users list with "User deleted"; a 404 is "This no longer exists."
+ *
+ * Story 5.7 adds a third tab, Roles & permissions (`?tab=roles`): the Roles the User holds, with Assign and Remove for
+ * tenant.users.manage, and its effective Permissions (UserRoles).
  */
 export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProps) {
   const messages = useMessages();
@@ -146,6 +150,7 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
   const focusAfter = useRef<number | null>(null);
   // Set at once, before React re-renders, so a second press sends nothing.
   const inFlight = useRef(false);
+  const userGone = useCallback(() => setLoad({ kind: 'notFound' }), []);
 
   // Another User, or the same one read again by Retry, starts with no notice showing.
   useEffect(() => {
@@ -547,6 +552,19 @@ export function UserDetailPage({ request, tenantId, userId }: UserDetailPageProp
                     </div>
                   )}
                 </div>
+              ),
+            },
+            {
+              id: 'roles',
+              label: messages.userTabRoles,
+              panel: (
+                <UserRoles
+                  request={request}
+                  tenantId={tenantId}
+                  user={{ id: ready.id, email: ready.email ?? null }}
+                  canManage={canManage}
+                  onGone={userGone}
+                />
               ),
             },
           ]}

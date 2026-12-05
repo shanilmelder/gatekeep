@@ -257,4 +257,16 @@ public static class ManagementContract
 
     /// <summary>Whether a string is a Roles list cursor the API gave (Story 5.6).</summary>
     public static bool IsRoleCursor(string? value) => Gatekeep.Modules.Directory.Contracts.RoleCursor.TryParse(value, out _);
+
+    /// <summary>The most Roles one User holds (Story 5.7).</summary>
+    public const int MaxRolesPerUser = Gatekeep.Kernel.Limits.SecurityLimits.MaxRolesPerUser;
+
+    /// <summary>The field a User Role assignment refused at the limit names (Story 5.7): the User's Roles as a whole.</summary>
+    public const string UserRolesField = "roles";
+
+    /// <summary>The reason a User Role assignment at the limit gives (Story 5.7).</summary>
+    public const string UserRolesTooMany = Gatekeep.Modules.Directory.Contracts.RoleReasons.TooMany;
+
+    /// <summary>The fields a User Role assignment's errors name (Story 5.7).</summary>
+    public static IReadOnlyList<string> UserRoleFields { get; } = [UserRolesField];
 }

@@ -443,9 +443,10 @@ public interface IDirectory
         CommandContext context, Actor actor, Guid id, string? name, string? description, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes the context Tenant's Role <paramref name="id"/> (Story 5.6): first every Permission it holds, then the Role,
-    /// never by a cascade, and writes <c>directory.role.deleted</c> by <paramref name="actor"/>, in the caller's
-    /// transaction. Whether the Tenant had the Role.
+    /// Deletes the context Tenant's Role <paramref name="id"/> (Story 5.6): first every User's hold of it (Story 5.7) and
+    /// every Permission it holds, then the Role, never by a cascade, and writes one <c>directory.user.role_removed</c> per
+    /// User that held it and <c>directory.role.deleted</c>, all by <paramref name="actor"/>, in the caller's transaction.
+    /// Whether the Tenant had the Role.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]
@@ -472,6 +473,58 @@ public interface IDirectory
     [StateChanging]
     Task<RolePermissionWrite> RemoveRolePermissionAsync(
         CommandContext context, Actor actor, Guid roleId, Guid apiId, string value, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The Roles the context Tenant's User <paramref name="userId"/> holds (Story 5.7), by name, compared case-insensitively,
+    /// then ID. Empty for an unknown User: the caller decides the User exists. It only reads.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<IReadOnlyList<DirectoryUserRole>> ListUserRolesAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The context Tenant's User <paramref name="userId"/>'s effective Permissions across every API (Story 5.7): each
+    /// Permission any of its Roles holds, once, with its API's name, identifier and RBAC setting, by API name, API ID, then
+    /// value. It only reads.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<IReadOnlyList<DirectoryUserPermission>> ListUserPermissionsAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The values of the context Tenant's API <paramref name="apiId"/>'s Permissions that the Roles of its User
+    /// <paramref name="userId"/> hold (Story 5.7, FR-16), each once, in ordinal order, read as they stand now: empty when it
+    /// holds none. A token for an API with RBAC on carries them. It reads only <c>user_role</c> and <c>role_permission</c>'s
+    /// keys, all <c>gk_hosted</c> may read of them, never a Role's name, and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<IReadOnlyList<string>> EffectivePermissionsAsync(CommandContext context, Guid userId, Guid apiId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The context Tenant's Roles that hold at least one of the API <paramref name="apiId"/>'s Permissions (Story 5.7, the
+    /// RBAC matrix), by name, compared case-insensitively, then ID, each with the values it holds, in ordinal order. It only
+    /// reads.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<IReadOnlyList<DirectoryApiRole>> ListApiRolesAsync(CommandContext context, Guid apiId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Assigns the context Tenant's Role <paramref name="roleId"/> to its User <paramref name="userId"/> (Story 5.7, FR-32),
+    /// under the Role's key share lock, in the caller's transaction, and writes <c>directory.user.role_assigned</c> by
+    /// <paramref name="actor"/>, the User as target. The caller has decided the User is live and holds its row's lock, so
+    /// assignments to one User are serialised. An unknown Role, one the User holds, or a User already at
+    /// <see cref="Gatekeep.Kernel.Limits.SecurityLimits.MaxRolesPerUser"/> writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<UserRoleWriteStatus> AssignUserRoleAsync(CommandContext context, Actor actor, Guid userId, Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the context Tenant's Role <paramref name="roleId"/> from its User <paramref name="userId"/> (Story 5.7), in the
+    /// caller's transaction, and writes <c>directory.user.role_removed</c> by <paramref name="actor"/>, the User as target. A
+    /// User that doesn't hold it is <see cref="UserRoleWriteStatus.NotFound"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<UserRoleWriteStatus> RemoveUserRoleAsync(CommandContext context, Actor actor, Guid userId, Guid roleId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Makes sure the context's Tenant has its built-in Management API (Story 3.6, FR-16), named

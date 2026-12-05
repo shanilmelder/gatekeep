@@ -147,6 +147,10 @@ public static class RouteRegistry
         new("DELETE", "/api/v1/tenants/{tenantId}/roles/{roleId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("POST", "/api/v1/tenants/{tenantId}/roles/{roleId}/permissions", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, Body: """{"api":"api_aaaaaaaaaaaaaaaaaaaaaaaaaa","value":"cross:tenant"}"""),
         new("DELETE", "/api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["apiId"] = "api_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["value"] = "cross:tenant" }),
+        new("GET", "/api/v1/tenants/{tenantId}/users/{userId}/roles", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+        new("POST", "/api/v1/tenants/{tenantId}/users/{userId}/roles", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }, Body: """{"role":"rol_aaaaaaaaaaaaaaaaaaaaaaaaaa"}"""),
+        new("DELETE", "/api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", ["roleId"] = "rol_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+        new("GET", "/api/v1/tenants/{tenantId}/apis/{apiId}/roles", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["apiId"] = "api_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
         new("POST", "/api/v1/tenants/{tenantId}/assertions", CaseKind.TenantPath, Body: """{"action":"tenant.label.manage","target":null}"""),
 
         // Program.cs's fallbacks.

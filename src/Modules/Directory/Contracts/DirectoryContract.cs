@@ -255,6 +255,16 @@ public static class DirectoryContract
     public static ITenantPurge TenantPurge { get; } = new DirectoryPurge();
 
     /// <summary>
+    /// Directory's purge of deleted Users (Story 5.7, AD-30): deletes the context Tenant's <c>user_role</c> rows of
+    /// <paramref name="userIds"/>, so the Roles they held no longer reference them. The <c>identity.user.purge</c> Operation
+    /// calls it before Identity's purge of the same Users, whose rows it references. It reads no Identity table. An empty
+    /// list deletes nothing. A second run deletes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    public static Task PurgeUsersAsync(CommandContext context, IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken) =>
+        UserRoleRows.DeleteOfUsersAsync(context, userIds, cancellationToken);
+
+    /// <summary>
     /// The context Tenant's deleted Applications' IDs (Story 3.5), whose rows the <c>directory.application.purge</c>
     /// Operation removes: Sessions' and Authentication's purges take them, so neither reads Directory's tables. It only reads.
     /// </summary>
