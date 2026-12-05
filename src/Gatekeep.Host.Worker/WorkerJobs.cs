@@ -1,5 +1,6 @@
 using Gatekeep.Adapters.Hosting;
 using Gatekeep.Kernel.Email;
+using Gatekeep.Kernel.Records;
 using Gatekeep.Kernel.Secrets;
 using Gatekeep.Modules.Operations.Contracts;
 
@@ -20,8 +21,9 @@ internal static class WorkerSettings
         "Host.Worker",
         [Dispatch, Worker, Sealer, Retention],
         HasPublicEndpoint: false,
-        // The alert channel and the off-server bucket are required, though nothing calls them until
-        // Story 11.1 and Story 7.2, so no Deployment runs without them (Story 1.30).
+        // The alert channel and the off-server bucket are required, so no Deployment runs without them
+        // (Story 1.30). The audit ship loop writes to the bucket (Story 7.2); nothing calls the alert
+        // channel until Story 11.1.
         UsesOffServer: true,
         // Story 4.5: the send job hands each email to IEmailSender, over the egress path only.
         SendsEmail: true);
@@ -33,7 +35,7 @@ internal static class WorkerSettings
 internal static class WorkerJobs
 {
     /// <summary>
-    /// Registers the runner, the schedule and the audit seal loop. Each is built only when the host starts, so a
+    /// Registers the runner, the schedule, the audit seal loop and the audit ship loop. Each is built only when the host starts, so a
     /// host refused at startup never builds them. With key custody configured, the runner
     /// decrypts credential payloads through it. Without it, such a job fails with a fixed
     /// reason code.
@@ -59,9 +61,16 @@ internal static class WorkerJobs
             AuditSealService.Interval,
             provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Audit.Sealer")));
 
+        services.AddSingleton(provider => OperationsContract.CreateShipLoop(
+            provider.GetRequiredService<HostDatabases>()[WorkerSettings.Sealer],
+            provider.GetRequiredService<OffServerRecordWriter>(),
+            AuditShipService.Interval,
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Audit.Shipper")));
+
         services.AddHostedService<JobRunnerService>();
         services.AddHostedService<JobScheduleService>();
         services.AddHostedService<AuditSealService>();
+        services.AddHostedService<AuditShipService>();
         return services;
     }
 }
@@ -81,6 +90,14 @@ internal sealed class JobScheduleService(IJobScheduleRunner schedule) : Backgrou
 internal sealed class AuditSealService(IAuditSealLoop loop) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => loop.RunAsync(stoppingToken);
+}
+
+/// <summary>Copies every audit chain's sealed events off the server every 5 seconds, as <c>gk_sealer</c> (AD-17).</summary>
+internal sealed class AuditShipService(IAuditShipLoop loop) : BackgroundService
+{
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => loop.RunAsync(stoppingToken);
 }

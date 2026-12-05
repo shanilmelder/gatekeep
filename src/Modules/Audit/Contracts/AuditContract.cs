@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Gatekeep.Kernel.Audit;
 using Gatekeep.Modules.Audit.Adapters;
 using Gatekeep.Modules.Audit.Core;
@@ -20,6 +21,18 @@ public static class AuditContract
     /// Tenant scope: <c>gk_worker</c> runs it.
     /// </summary>
     public static IAuditErasure CreateErasure() => new AuditErasure();
+
+    /// <summary>
+    /// What the off-server ship loop reads and records per chain (AD-17, Story 7.2). It must run as <c>gk_sealer</c>, the only
+    /// role holding anything on <c>audit_shipment</c>.
+    /// </summary>
+    public static IAuditShipping CreateShipping() => new AuditShipping();
+
+    /// <summary>
+    /// One shipped event of an <c>audit_segment</c> record: exactly the canonical envelope's members, plus <c>prev_hash</c>
+    /// (null at genesis) and <c>hash</c> as lower-case hex, so its hash recomputes from the record alone.
+    /// </summary>
+    public static JsonObject ShippedEvent(ShippedRow row) => AuditShipping.ShippedEvent(row);
 
     /// <summary>The chain verifier (AD-16, FR-40). It only reads: <c>gk_cli</c> runs it.</summary>
     public static IAuditVerifier CreateVerifier() => new AuditVerifier();
