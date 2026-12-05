@@ -2,8 +2,8 @@
 title: 'Story 7.2: Copy evidence off the server'
 type: 'feature'
 created: '2026-12-06'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'in-progress'
+baseline_revision: '1801211607f4d90ff9d193c2d851c4d916804f6b'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -78,18 +78,18 @@ deferred: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/Adapters/Postgres/Migrations/Migration20261212000000ShipAuditEvidence.cs` -- create `audit_shipment (chain text PRIMARY KEY CHECK (chain = 'deployment' OR chain ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'), epoch bigint NOT NULL CHECK (epoch >= 1), seq bigint NOT NULL CHECK (seq >= 1), shipped_at timestamptz NOT NULL)` with the `gk_sealer` grants. `Down` is forward-only, like its neighbours.
-- [ ] `src/Adapters/Postgres/Schema/TableRegistry.cs` -- the matching entry, with a comment.
-- [ ] `src/Modules/Audit/Contracts/IAuditShipping.cs`, `Core/AuditShipping.cs`, `AuditContract.cs` -- `ReadUnshippedAsync(CommandContext, int maxEvents, CancellationToken)` takes the ship lock, reads the context's chain position and returns a batch: the chain name and sealed events past the position (envelope, `prev_hash`, `hash`), cut at an epoch change. `MarkShippedAsync(CommandContext, long epoch, long seq, CancellationToken)` upserts the position, monotonic. A public `AuditContract.ShippedEvent(...)` builds one event's `JsonObject`.
-- [ ] `src/Modules/Operations/Contracts/ReplayableRevocations.cs` -- the code-owned table (AD-17): the definitions listed in the Code Map, each with a one-line note on what a replay re-applies, plus `Contains(AuditTypeCode)`.
-- [ ] `src/Modules/Operations/Core/AuditShipLoop.cs`, `Contracts/IAuditShipLoop.cs`, `OperationsContract.cs` -- `CreateShipLoop(sealerDatabase, OffServerRecordWriter writer, TimeSpan interval, ILogger? logger)`. `PassAsync` and `RunAsync` work as the Boundaries say, with up to 20 batches per chain per pass. It logs "Audit ship loop started." once the role is confirmed.
-- [ ] `src/Gatekeep.Host.Worker/WorkerJobs.cs` -- `AuditShipService` with a 5-second interval, registered as a hosted service. Update the `UsesOffServer` comment.
-- [ ] `tests/Isolation/OffServer/AuditShipTests.cs` (name free, but not clashing with the existing `AuditShipTests.cs`, e.g. `AuditEvidenceShipTests.cs`) -- cover every matrix row with `MemoryStore` and `SigningCustody`. Verify each record's signature, recompute every shipped hash in C# from the record alone, and check linking across records.
-- [ ] Same file, against `ObjectLockFixture` -- run the real seal and ship loops together (1 s and 5 s). Append one Tenant event; within 60 seconds its record is in the bucket in compliance mode, retained at least `RetentionPeriods.LogDays - 1` days, with a verifying signature. The server credential's delete, version delete and shorter retention on that object are refused, and the version stays.
-- [ ] `tests/Isolation/OffServer/ReplayableRevocationTests.cs` -- every entry is a published definition, with no duplicates, and the set equals the pinned list. A shipped revocation entry has exactly the 7 members, each a UUID, a type code, a target kind, an integer or null.
-- [ ] `tests/Isolation/Jobs/WorkerStartupTests.cs` -- a configured Worker logs "Audit ship loop started." and keeps running.
-- [ ] `tests/Isolation/MigrateCommandTests.cs` -- count 58.
-- [ ] `docs/threat-model.md` -- T-31 and TB-6: shipping is built (name the tests). Still open: verifying against off-server heads, and retention can cut a range that hasn't shipped.
+- [x] `src/Adapters/Postgres/Migrations/Migration20261212000000ShipAuditEvidence.cs` -- create `audit_shipment (chain text PRIMARY KEY CHECK (chain = 'deployment' OR chain ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'), epoch bigint NOT NULL CHECK (epoch >= 1), seq bigint NOT NULL CHECK (seq >= 1), shipped_at timestamptz NOT NULL)` with the `gk_sealer` grants. `Down` is forward-only, like its neighbours.
+- [x] `src/Adapters/Postgres/Schema/TableRegistry.cs` -- the matching entry, with a comment.
+- [x] `src/Modules/Audit/Contracts/IAuditShipping.cs`, `Core/AuditShipping.cs`, `AuditContract.cs` -- `ReadUnshippedAsync(CommandContext, int maxEvents, CancellationToken)` takes the ship lock, reads the context's chain position and returns a batch: the chain name and sealed events past the position (envelope, `prev_hash`, `hash`), cut at an epoch change. `MarkShippedAsync(CommandContext, long epoch, long seq, CancellationToken)` upserts the position, monotonic. A public `AuditContract.ShippedEvent(...)` builds one event's `JsonObject`.
+- [x] `src/Modules/Operations/Contracts/ReplayableRevocations.cs` -- the code-owned table (AD-17): the definitions listed in the Code Map, each with a one-line note on what a replay re-applies, plus `Contains(AuditTypeCode)`.
+- [x] `src/Modules/Operations/Core/AuditShipLoop.cs`, `Contracts/IAuditShipLoop.cs`, `OperationsContract.cs` -- `CreateShipLoop(sealerDatabase, OffServerRecordWriter writer, TimeSpan interval, ILogger? logger)`. `PassAsync` and `RunAsync` work as the Boundaries say, with up to 20 batches per chain per pass. It logs "Audit ship loop started." once the role is confirmed.
+- [x] `src/Gatekeep.Host.Worker/WorkerJobs.cs` -- `AuditShipService` with a 5-second interval, registered as a hosted service. Update the `UsesOffServer` comment.
+- [x] `tests/Isolation/OffServer/AuditShipTests.cs` (name free, but not clashing with the existing `AuditShipTests.cs`, e.g. `AuditEvidenceShipTests.cs`) -- cover every matrix row with `MemoryStore` and `SigningCustody`. Verify each record's signature, recompute every shipped hash in C# from the record alone, and check linking across records.
+- [x] Same file, against `ObjectLockFixture` -- run the real seal and ship loops together (1 s and 5 s). Append one Tenant event; within 60 seconds its record is in the bucket in compliance mode, retained at least `RetentionPeriods.LogDays - 1` days, with a verifying signature. The server credential's delete, version delete and shorter retention on that object are refused, and the version stays.
+- [x] `tests/Isolation/OffServer/ReplayableRevocationTests.cs` -- every entry is a published definition, with no duplicates, and the set equals the pinned list. A shipped revocation entry has exactly the 7 members, each a UUID, a type code, a target kind, an integer or null.
+- [x] `tests/Isolation/Jobs/WorkerStartupTests.cs` -- a configured Worker logs "Audit ship loop started." and keeps running.
+- [x] `tests/Isolation/MigrateCommandTests.cs` -- count 58.
+- [x] `docs/threat-model.md` -- T-31 and TB-6: shipping is built (name the tests). Still open: verifying against off-server heads, and retention can cut a range that hasn't shipped.
 
 **Acceptance Criteria:**
 - Given a running seal loop and ship loop against an Object Lock bucket, when a Tenant event is appended, then within 60 seconds a signed `audit_segment` record holding it arrives in compliance mode.

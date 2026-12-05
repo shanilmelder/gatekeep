@@ -223,6 +223,25 @@ public static class TableRegistry
                 [Cli] = [Select, Insert],
             },
             Triggers: DetailTriggers("deployment_audit_detail")),
+
+        // Story 7.2 (AD-17): how far each chain has been copied off the server, one row per chain
+        // (`deployment` or a Tenant ID), keyed by name and holding no Tenant data, so it is control
+        // with no row-level security. Only the ship loop, as gk_sealer, reads and writes it, and it
+        // updates only the position and its time, never the chain. The loop moves a position only
+        // forward, after the bucket accepted the record.
+        new(
+            "audit_shipment",
+            TableClass.Control,
+            "Audit",
+            TableUse.Runtime,
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                [Sealer] = [Select, Insert],
+            },
+            new Dictionary<string, IReadOnlyList<ColumnGrant>>
+            {
+                [Sealer] = [new ColumnGrant(Update, ["epoch", "seq", "shipped_at"])],
+            }),
         new(
             "job",
             TableClass.Control,
