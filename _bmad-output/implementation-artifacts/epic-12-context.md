@@ -42,6 +42,7 @@ Give the Operator (Esm) a safe way to back up, restore, upgrade and re-key a sin
 - **Off-server record:** sealed security events, revocations and chain heads go to an Object Lock (compliance mode) S3-API bucket on a separate provider. They are signed by a Deployment Transit key that only `Host.Worker` and `Gatekeep.Cli` can use. The replayable revocation types are a code-owned table carrying the internal IDs needed to re-apply them: keys, Token Families, Sessions, Users, Admins, client secrets, password changes, Factor and Passkey removals, and Recovery Code use.
 - **Audit:** `gatekeep audit verify` accepts a break between epochs only where a signed restore record names it. The restore event raises a Security Alert through the code-owned alert table.
 - **Key custody:** all key access goes through the Kernel `IKeyCustody` port. The CLI's OpenBao policy can create, rotate, rewrap and delete keys, encrypt `social` and `email`, and sign and verify off-server records. Nobody may export keys. Transit key names are prefixed by purpose (`sig-`, `mgmt-`, `{class}-{tenantId}`, `dep-{class}`).
+- **Disk protection:** the Master Key's separation protects backups only; protecting a stolen disk or powered-off server is the Docker host's own disk encryption, which Gatekeep can't verify.
 - **Upgrade:** stop the hosts, run forward-only migrations as `gk_migrator`, then start the new version. Before any of that, verify each image signature against a public key pinned on the server, outside the image.
 - **Release signing:** build and signing are separate CI jobs. The build job runs third-party code and holds no secrets. The signing key is held in hardware by Esm. Dependencies install from lockfiles with install scripts disabled.
 
@@ -55,5 +56,5 @@ Give the Operator (Esm) a safe way to back up, restore, upgrade and re-key a sin
 - Epic 7: real restore and upgrade events replace the Story 7.7 Deployment Log fixtures. The off-server record, sealer and chains come from the audit and alert work in Epics 7 and 11.
 - Epic 11 (Story 11.1): the restore Security Alert closes its pending-list entry.
 - Epic 9: Signing Key lifecycle, JWKS and rotation.
-- Epic 1: the Compose stack and safe secrets.
+- Epic 1: the Compose stack and safe secrets, `IKeyCustody`/OpenBao Transit, and the alert channel and off-server store connection (Story 1.30) that backups and the off-server record write to.
 - Epic 13 (`gatekeep rekey`, compromise response) builds on this epic's restore.
