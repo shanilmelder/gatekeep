@@ -53,6 +53,15 @@ public static class IdentityContract
         IdentityService.IsBlockedOrDeletedAsync(context, userId, cancellationToken);
 
     /// <summary>
+    /// Whether <paramref name="userId"/> is a live User of the context Tenant (Story 5.7): neither unknown, another Tenant's,
+    /// nor deleted. When it is, its row stays locked (FOR NO KEY UPDATE) until the caller's transaction ends, so a change to
+    /// the Roles it holds is serialised with every other one and with its deletion. It writes nothing; as <c>gk_admin</c> only.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't a Tenant's.</exception>
+    public static Task<bool> LockLiveUserAsync(CommandContext context, Guid userId, CancellationToken cancellationToken) =>
+        IdentityService.LockLiveUserAsync(context, userId, cancellationToken);
+
+    /// <summary>
     /// At most <paramref name="limit"/> of the context Tenant's deleted Users (Story 5.5), by ID order, with each one's email,
     /// skipping <paramref name="skip"/>: the ones whose rows the <c>identity.user.purge</c> Operation removes next. Sessions'
     /// and Authentication's purges take them, so neither reads Identity's tables. It only reads.

@@ -134,6 +134,21 @@ public static class DirectoryEvents
         "A Permission was removed from a Role, or from its API while the Role held it. Names the Role only.",
         AuditOutcome.Success);
 
+    /// <summary>Written when an Editor, Owner or machine client assigns a Role to a User (Story 5.7, FR-32). The target is the User.</summary>
+    public static readonly AuditEventDefinition UserRoleAssigned = new(
+        new AuditTypeCode("directory.user.role_assigned"),
+        "A Role was assigned to a User: their next token for an API with RBAC on carries its Permissions. Names the User only.",
+        AuditOutcome.Success);
+
+    /// <summary>
+    /// Written when a Role is removed from a User (Story 5.7), by an Admin's removal or, once per User holding it, by the
+    /// Role's deletion, with the same Actor. The target is the User.
+    /// </summary>
+    public static readonly AuditEventDefinition UserRoleRemoved = new(
+        new AuditTypeCode("directory.user.role_removed"),
+        "A Role was removed from a User, or deleted while the User held it: their next token or refresh no longer carries its Permissions. Names the User only.",
+        AuditOutcome.Success);
+
     /// <summary>
     /// Written when an Editor, Owner or machine client turns sign-up on or off for the Tenant's database Connection (Story
     /// 4.6, FR-17). A save that changes nothing writes no event. The target is the Tenant, which has exactly one.

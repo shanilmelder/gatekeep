@@ -622,11 +622,16 @@ public sealed class RolesApiTests(PostgresFixture postgres)
         Assert.Equal(1L, await host.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{b}' AND type_code LIKE 'directory.role.%'"));
     }
 
-    /// <summary>What no role may do to <c>role</c> and <c>role_permission</c>, by role: gk_hosted reads nothing yet (Story 5.7).</summary>
+    /// <summary>
+    /// What no role may do to <c>role</c> and <c>role_permission</c>, by role: gk_hosted reads nothing of <c>role</c>, and
+    /// from Story 5.7 only reads <c>role_permission</c>'s keys, never writing it.
+    /// </summary>
     public static TheoryData<string, string> Refusals => new()
     {
         { TableRegistry.Hosted, "SELECT count(*) FROM role" },
-        { TableRegistry.Hosted, "SELECT count(*) FROM role_permission" },
+        { TableRegistry.Hosted, "SELECT name FROM role" },
+        { TableRegistry.Hosted, "DELETE FROM role_permission" },
+        { TableRegistry.Hosted, "INSERT INTO role_permission (tenant_id, role_id, api_id, value) VALUES (current_setting('gatekeep.tenant_id')::uuid, gen_random_uuid(), gen_random_uuid(), 'a:b')" },
         { TableRegistry.Hosted, "DELETE FROM role" },
         { TableRegistry.Admin, "UPDATE role SET created_at = now()" },
         { TableRegistry.Admin, "UPDATE role SET tenant_id = tenant_id" },

@@ -41,6 +41,7 @@ import { DEPLOYMENT_LOGS_PATH } from './logs';
 import { NAV, visibleItems } from './nav';
 import { NotFoundPage } from './NotFoundPage';
 import { createRenewal, type Renewal, type RenewalState } from './renewal';
+import { RbacPage } from './RbacPage';
 import { RoleDetailPage } from './RoleDetailPage';
 import { roleOfPath } from './roles';
 import { RolesPage } from './RolesPage';
@@ -179,9 +180,9 @@ interface Mismatch {
 /**
  * A Tenant path's page (Story 1.28): the Tenant's landing, its settings, its Logs (Story 7.4), its
  * Signing keys (Story 9.1), its Users (Story 5.1) and one User (Story 5.2), its Applications and one Application (Story 3.1), its APIs and one API (Story 3.6), or its
- * Email provider (Story 4.4), its Database Connection (Story 4.6), or its Roles and one Role (Story 5.6).
+ * Email provider (Story 4.4), its Database Connection (Story 4.6), its Roles and one Role (Story 5.6), or its RBAC page (Story 5.7).
  */
-const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/roles(\/[^/]+)?|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
+const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/roles(\/[^/]+)?|\/rbac|\/signing-keys|\/email-provider|\/database|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
 
 /** The Deployment Log page's scope. LogsPage keys its reads on the scope's plain values, so any equal scope would do. */
 const DEPLOYMENT_SCOPE = { kind: 'deployment' } as const;
@@ -564,7 +565,10 @@ function ShellFrame({ adminId }: { adminId: string }) {
       );
     // One Role's page (Story 5.6), then the Roles list: any Tenant Role reads them.
     else if (roleId !== null) page = <RoleDetailPage key={`${tenantId} ${roleId}`} request={shellRequest} tenantId={tenantId} roleId={roleId} />;
-    else if (answered.path.endsWith('/roles')) page = <RolesPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
+    // Exactly the Tenant's own route, never an API ID such as "roles" or "rbac" under /apis.
+    else if (/^\/tenants\/[^/]+\/roles$/.test(answered.path)) page = <RolesPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
+    // RBAC (Story 5.7): the read-only matrix, which any Tenant Role reads; its API is in the URL's query.
+    else if (/^\/tenants\/[^/]+\/rbac$/.test(answered.path)) page = <RbacPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
     // One API's page (Story 3.6), then the APIs list: any Tenant Role reads them.
     else if (apiId !== null) page = <ApiDetailPage key={`${tenantId} ${apiId}`} request={shellRequest} tenantId={tenantId} apiId={apiId} />;
     else if (answered.path.endsWith('/apis')) page = <ApisPage key={tenantId} request={shellRequest} tenantId={tenantId} />;

@@ -393,7 +393,7 @@ internal static class ApiRows
     // Story 3.7: what a token for the API needs, and only the columns gk_hosted may read.
     private const string SelectTarget =
         """
-        SELECT id, identifier, built_in, offline_access,
+        SELECT id, identifier, built_in, offline_access, rbac,
                access_token_lifetime, id_token_lifetime, refresh_token_absolute_lifetime, refresh_token_inactivity_lifetime
         FROM api WHERE tenant_id = @tenant_id AND identifier = @identifier
         """;
@@ -566,7 +566,8 @@ internal static class ApiRows
                 reader.GetString(1),
                 reader.GetBoolean(2),
                 reader.GetBoolean(3),
-                new ApplicationLifetimes(reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7)))
+                reader.GetBoolean(4),
+                new ApplicationLifetimes(reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7), reader.GetInt32(8)))
             : null;
     }
 

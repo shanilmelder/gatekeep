@@ -297,6 +297,9 @@ public static class SecurityLimits
     /// <summary>The most Permissions one Role holds: 100 (Story 5.6). Another is refused until one is removed.</summary>
     public const int MaxPermissionsPerRole = 100;
 
+    /// <summary>The most Roles one User holds: 50 (Story 5.7). Another is refused until one is removed.</summary>
+    public const int MaxRolesPerUser = 50;
+
     /// <summary>The longest Role name, after trimming: 100 characters (Story 5.6), as the table checks.</summary>
     public const int MaxRoleNameLength = 100;
 

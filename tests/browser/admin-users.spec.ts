@@ -611,6 +611,8 @@ test.describe('Users', () => {
     // Story 5.6: the group still holds Roles, which tenant.configuration.read reads; Users is gone from it.
     await nav(page).getByRole('button', { name: 'User management' }).click();
     await expect(nav(page).getByRole('link', { name: 'Roles' })).toBeVisible();
+    // Story 5.7: and RBAC, which tenant.configuration.read reads too.
+    await expect(nav(page).getByRole('link', { name: 'RBAC' })).toBeVisible();
     await expect(nav(page).getByRole('link', { name: 'Users' })).toHaveCount(0);
 
     // Typed in, the page is forbidden and reads nothing.

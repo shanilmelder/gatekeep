@@ -33,7 +33,8 @@ internal static class AuthorizeEndpoint
 
     /// <summary>
     /// The only scopes an authorization grants (Stories 2.9 and 2.10): <c>openid</c>, always, and
-    /// <c>offline_access</c>, for a refresh token. A User holds no API Permission until Epic 5 (Story 3.7).
+    /// <c>offline_access</c>, for a refresh token. A User's API Permissions travel in the access token's <c>permissions</c>
+    /// claim (Story 5.7), never in <c>scope</c>.
     /// </summary>
     public static readonly IReadOnlySet<string> GrantableScopes = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -234,7 +235,8 @@ internal sealed class TrustRedirectTarget(IOpenIddictApplicationManager applicat
 /// <c>invalid_target</c>, and the authorization keeps it as its tokens' audience. <c>openid</c> is required, and the only
 /// other scope granted is <c>offline_access</c>, for an Application allowed the <c>refresh_token</c>
 /// grant. Without an API, any other scope is <c>invalid_scope</c>; with one, another scope is one of its Permissions,
-/// which a User can't hold until Epic 5, and is dropped silently. <c>offline_access</c> for any other Application is
+/// which a User holds only through Roles, carried in the access token's <c>permissions</c> claim (Story 5.7), never in
+/// <c>scope</c>, so it is dropped silently. <c>offline_access</c> for any other Application is
 /// <c>invalid_scope</c>; a
 /// <c>max_age</c> that isn't a non-negative integer is <c>invalid_request</c> (Story 2.11); and no sign-in
 /// can complete without the User, so <c>prompt=none</c> is <c>login_required</c>. <c>prompt=login</c> and
@@ -287,7 +289,8 @@ internal sealed class ValidateGatekeepAuthorizationRequest(
         if (api is not null && scopes.Any(s => !AuthorizeEndpoint.GrantableScopes.Contains(s)))
         {
             // Dropped before OpenIddict's own scope permission check, which would refuse them: they are the API's
-            // Permissions, which a User can't hold until Epic 5, and an ungranted scope is never an error (FR-16).
+            // Permissions, which reach a User's token only through its Roles, in the permissions claim (Story 5.7), and an
+            // ungranted scope is never an error (FR-16).
             context.Request.Scope = string.Join(' ', scopes.Where(AuthorizeEndpoint.GrantableScopes.Contains));
             scopes = context.Request.GetScopes();
         }

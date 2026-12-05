@@ -6494,8 +6494,8 @@
         "tags": [
           "Tenants"
         ],
-        "summary": "Delete a Role and every Permission it holds.",
-        "description": "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no body. In one transaction it deletes the Permissions the Role holds, then the Role, and writes directory.role.deleted by the caller: 204. A roleId that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's is the same 404 not_found.",
+        "summary": "Delete a Role, every Permission it holds and every assignment of it.",
+        "description": "Tenant Editors and Owners, and machine principals that hold tenant.roles.manage; no fresh assertion and no body. In one transaction it removes the Role from every User holding it, writing directory.user.role_removed by the caller for each, the User as target (Story 5.7); deletes the Permissions the Role holds, then the Role; and writes directory.role.deleted by the caller: 204. Those Users' next tokens no longer carry the Role's Permissions. A roleId that isn't a rol_ ID, names no Role of this Tenant or names another Tenant's is the same 404 not_found.",
         "operationId": "DeleteRole",
         "parameters": [
           {
@@ -6766,6 +6766,393 @@
         "x-gatekeep-access": {
           "kind": "capability",
           "capability": "tenant.roles.manage",
+          "scope": "tenant",
+          "machineAllowed": true,
+          "freshAssertion": "never"
+        },
+        "x-gatekeep-recovery-allowed": false
+      }
+    },
+    "/api/v1/tenants/{tenantId}/users/{userId}/roles": {
+      "get": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "The Roles one of the path Tenant's Users holds, and its effective Permissions.",
+        "description": "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. roles lists each Role the User holds, with its ID, name and description, ordered by name. permissions lists the User's effective Permissions across every API: each Permission any of its Roles holds, once, with its API's ID, name, identifier and RBAC setting, and its value and description, ordered by API name then value. A token for an API carries them only while the API's RBAC is on. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.",
+        "operationId": "ListUserRoles",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "description": "The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRolesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "adminSession": [ ]
+          }
+        ],
+        "x-gatekeep-setup-allowed": false,
+        "x-gatekeep-access": {
+          "kind": "capability",
+          "capability": "tenant.users.read",
+          "scope": "tenant",
+          "machineAllowed": true,
+          "freshAssertion": "never"
+        },
+        "x-gatekeep-recovery-allowed": false
+      },
+      "post": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Assign one of the path Tenant's Roles to one of its Users.",
+        "description": "Tenant Editors and Owners, and machine principals that hold tenant.users.manage; no fresh assertion. The body names one of this Tenant's Roles by its rol_ ID. In one transaction, under the User's then the Role's row lock, it writes the assignment and directory.user.role_assigned by the caller, the User as target: 204. The User's next token for an API with RBAC on carries the Role's Permissions of that API. A Role the User holds already is 409 user_role_taken; a User holding 50 Roles is 400 user_role_invalid with an error on roles, reason too_many. A body that isn't JSON, is over 4096 bytes or misses role is 400 user_role_invalid with no errors. A userId or role that is malformed, names nothing of this Tenant, another Tenant's or a deleted one is the same 404 not_found. Nothing is written on any refusal.",
+        "operationId": "AssignUserRole",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "description": "The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Gatekeep-Tenant",
+            "in": "header",
+            "description": "The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignUserRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "adminSession": [ ],
+            "csrf": [ ]
+          }
+        ],
+        "x-gatekeep-setup-allowed": false,
+        "x-gatekeep-access": {
+          "kind": "capability",
+          "capability": "tenant.users.manage",
+          "scope": "tenant",
+          "machineAllowed": true,
+          "freshAssertion": "never"
+        },
+        "x-gatekeep-recovery-allowed": false
+      }
+    },
+    "/api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}": {
+      "delete": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Remove a Role from one of the path Tenant's Users.",
+        "description": "Tenant Editors and Owners, and machine principals that hold tenant.users.manage; no fresh assertion and no body. It deletes the User's hold of the Role, never the Role, and writes directory.user.role_removed by the caller, the User as target: 204. The User's next token or refresh no longer carries the Role's Permissions; access tokens already issued keep them until they expire. A userId or roleId that is malformed, names nothing of this Tenant or another Tenant's, and a Role the User doesn't hold, are the same 404 not_found. Nothing is written on any refusal.",
+        "operationId": "RemoveUserRole",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "description": "The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Gatekeep-Tenant",
+            "in": "header",
+            "description": "The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The User's public ID, as the Users list shows it: usr_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "roleId",
+            "in": "path",
+            "description": "The Role's public ID, as the User's Roles list it: rol_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "adminSession": [ ],
+            "csrf": [ ]
+          }
+        ],
+        "x-gatekeep-setup-allowed": false,
+        "x-gatekeep-access": {
+          "kind": "capability",
+          "capability": "tenant.users.manage",
+          "scope": "tenant",
+          "machineAllowed": true,
+          "freshAssertion": "never"
+        },
+        "x-gatekeep-recovery-allowed": false
+      }
+    },
+    "/api/v1/tenants/{tenantId}/apis/{apiId}/roles": {
+      "get": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "One of the path Tenant's APIs' RBAC matrix: its Permissions and the Roles that hold them.",
+        "description": "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. api is the API's ID, name, identifier and RBAC setting; permissions are its Permissions by value, each with its description; roles are only the Roles that hold at least one of them, ordered by name, each with its ID, name and the values it holds in ordinal order. An apiId that isn't an api_ ID, names no API of this Tenant, another Tenant's or the built-in Management API, whose Permissions no Role holds, is the same 404 not_found. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.",
+        "operationId": "GetApiRoles",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "description": "The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in.",
+            "required": true,
+            "schema": {
+              "pattern": "^ten_[a-z2-7]{25}[aeimquy4]$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "apiId",
+            "in": "path",
+            "description": "The API's public ID, as the APIs list shows it: api_ and 26 base32 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRolesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "adminSession": [ ]
+          }
+        ],
+        "x-gatekeep-setup-allowed": false,
+        "x-gatekeep-access": {
+          "kind": "capability",
+          "capability": "tenant.configuration.read",
           "scope": "tenant",
           "machineAllowed": true,
           "freshAssertion": "never"
@@ -7307,7 +7694,9 @@
               "user_not_blocked",
               "role_invalid",
               "role_name_taken",
-              "role_permission_taken"
+              "role_permission_taken",
+              "user_role_invalid",
+              "user_role_taken"
             ],
             "type": "string"
           },
@@ -7386,7 +7775,8 @@
               "emailVerificationOff",
               "defaultAudience",
               "email",
-              "api"
+              "api",
+              "roles"
             ],
             "type": "string"
           },
@@ -7537,6 +7927,74 @@
           },
           "createdAt": {
             "type": "string"
+          }
+        }
+      },
+      "ApiRolePermissionResponse": {
+        "required": [
+          "value",
+          "description"
+        ],
+        "type": "object",
+        "properties": {
+          "value": {
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}:[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        }
+      },
+      "ApiRoleResponse": {
+        "required": [
+          "id",
+          "name",
+          "values"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^rol_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "values": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}:[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ApiRolesResponse": {
+        "required": [
+          "api",
+          "permissions",
+          "roles"
+        ],
+        "type": "object",
+        "properties": {
+          "api": {
+            "$ref": "#/components/schemas/PermissionApiResponse"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiRolePermissionResponse"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiRoleResponse"
+            }
           }
         }
       },
@@ -7869,6 +8327,18 @@
           "refreshTokenInactivityLifetime": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "AssignUserRoleRequest": {
+        "required": [
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "role": {
+            "pattern": "^rol_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
           }
         }
       },
@@ -8595,6 +9065,32 @@
             "type": "boolean"
           },
           "personalData": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PermissionApiResponse": {
+        "required": [
+          "id",
+          "name",
+          "identifier",
+          "rbac"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^api_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "identifier": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "rbac": {
             "type": "boolean"
           }
         }
@@ -9696,6 +10192,27 @@
           }
         }
       },
+      "UserPermissionResponse": {
+        "required": [
+          "api",
+          "value",
+          "description"
+        ],
+        "type": "object",
+        "properties": {
+          "api": {
+            "$ref": "#/components/schemas/PermissionApiResponse"
+          },
+          "value": {
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}:[a-z0-9][a-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        }
+      },
       "UserResponse": {
         "required": [
           "id",
@@ -9735,6 +10252,50 @@
           },
           "createdAt": {
             "type": "string"
+          }
+        }
+      },
+      "UserRoleResponse": {
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^rol_[a-z2-7]{25}[aeimquy4]$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 200,
+            "type": "string"
+          }
+        }
+      },
+      "UserRolesResponse": {
+        "required": [
+          "roles",
+          "permissions"
+        ],
+        "type": "object",
+        "properties": {
+          "roles": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserRoleResponse"
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserPermissionResponse"
+            }
           }
         }
       },

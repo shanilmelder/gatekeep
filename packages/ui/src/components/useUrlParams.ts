@@ -21,9 +21,13 @@ function same<N extends string>(names: readonly N[], a: UrlParams<N>, b: UrlPara
  * on them. A null value removes its parameter; other query parameters and the hash are kept.
  * The sibling of `useUrlTab`, which keeps one.
  *
- * Returns the values (null for each the URL lacks) and the function that sets them.
+ * Returns the values (null for each the URL lacks) and the function that sets them. With `replace`, the change replaces
+ * the current history entry instead of pushing one: for a default a page writes into the URL (Story 5.7), so Back doesn't
+ * return to the same page without it.
  */
-export function useUrlParams<N extends string>(names: readonly N[]): [UrlParams<N>, (values: Partial<Record<N, string | null>>) => void] {
+export function useUrlParams<N extends string>(
+  names: readonly N[],
+): [UrlParams<N>, (values: Partial<Record<N, string | null>>, options?: { replace?: boolean }) => void] {
   const key = names.join('\u0000');
   const namesRef = useRef(names);
   namesRef.current = names;
@@ -45,7 +49,7 @@ export function useUrlParams<N extends string>(names: readonly N[]): [UrlParams<
   }, [key]);
 
   const set = useCallback(
-    (changes: Partial<Record<N, string | null>>) => {
+    (changes: Partial<Record<N, string | null>>, options?: { replace?: boolean }) => {
       const url = new URL(window.location.href);
       for (const name of namesRef.current) {
         if (!(name in changes)) continue;
@@ -53,7 +57,10 @@ export function useUrlParams<N extends string>(names: readonly N[]): [UrlParams<
         if (value === null || value === undefined) url.searchParams.delete(name);
         else url.searchParams.set(name, value);
       }
-      if (url.href !== window.location.href) window.history.pushState(window.history.state, '', url);
+      if (url.href !== window.location.href) {
+        if (options?.replace) window.history.replaceState(window.history.state, '', url);
+        else window.history.pushState(window.history.state, '', url);
+      }
       // The other instances, and this one, read the URL again.
       window.dispatchEvent(new Event(CHANGE));
     },

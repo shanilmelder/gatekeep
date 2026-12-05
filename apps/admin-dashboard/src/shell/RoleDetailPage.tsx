@@ -583,7 +583,7 @@ const MAX_API_PAGES = 20;
 const API_READS_AT_ONCE = 4;
 
 /** Every API of the Tenant with its Permissions, page by page then one detail each, or why not. */
-async function readApis(request: ShellRequest, tenantId: string, signal: AbortSignal): Promise<{ apis: ApiWithPermissions[] } | { failure: Failure }> {
+export async function readApis(request: ShellRequest, tenantId: string, signal: AbortSignal): Promise<{ apis: ApiWithPermissions[] } | { failure: Failure }> {
   const ids: string[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_API_PAGES; page++) {

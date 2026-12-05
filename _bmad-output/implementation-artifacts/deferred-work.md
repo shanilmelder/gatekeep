@@ -489,3 +489,18 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-4-14-run-openid-conformance-on-real-sign-in.md`
   summary: Decide whether ID tokens carry an `acr` claim, and honour `acr_values` if so.
   evidence: `oidcc-ensure-request-with-acr-values-succeeds` warns; FR-23 names `auth_time` and `amr` only.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-7-assign-roles-and-put-permissions-in-tokens.md`
+  summary: Retry or map a deadlock (40P01) between Role delete and the User purge instead of answering 503 to the Admin.
+  evidence: Story 5.7 review (BH2). Both delete overlapping `user_role` rows in scan order. The purge retries `DeadlockDetected`; the Admin path maps `DbException` to 503.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-7-assign-roles-and-put-permissions-in-tokens.md`
+  summary: Replace the Assign modal's and RBAC page's silent 1,000-Role / 20-page read caps with a search or a truncation notice.
+  evidence: Story 5.7 review (BH6, EC7). There is no per-Tenant Role cap, so Roles past the cap are never offered.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-7-assign-roles-and-put-permissions-in-tokens.md`
+  summary: Bound the `permissions` claim size, the RBAC matrix's Roles, and holders per Role.
+  evidence: Story 5.7 review (BH7, EC3, BH1). A claim can carry 200 values per API, and the matrix and Role delete scale with holders.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-7-assign-roles-and-put-permissions-in-tokens.md`
+  summary: Read a User's Roles and effective Permissions from one snapshot.
+  evidence: Story 5.7 review (EC8). `UserManagement.Roles` makes two reads at READ COMMITTED.
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-7-assign-roles-and-put-permissions-in-tokens.md`
+  summary: Add race tests for assign vs Role delete and the 50-Role limit, a cross-Tenant Remove test, and a focus-to-next-row test.
+  evidence: Story 5.7 review (VG5, VG11, VG13).

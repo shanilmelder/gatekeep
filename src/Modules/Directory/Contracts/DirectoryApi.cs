@@ -122,9 +122,10 @@ public sealed record PermissionWrite(PermissionWriteStatus Status, IReadOnlyList
 /// An API as the protocol endpoints resolve it by its identifier (Story 3.7, RFC 8707): what a token for it needs, and
 /// nothing more. <paramref name="BuiltIn"/> marks the Tenant's Management API, which <c>Host.Hosted</c> refuses (AD-33);
 /// <paramref name="OfflineAccess"/> says whether a refresh token may be issued for it; a token for it lives the shorter of
-/// its <paramref name="Lifetimes"/> and its Application's (FR-15).
+/// its <paramref name="Lifetimes"/> and its Application's (FR-15). With <paramref name="Rbac"/> on, a User's access token for it
+/// carries the User's effective Permissions for it in its <c>permissions</c> claim (Story 5.7).
 /// </summary>
-public sealed record DirectoryApiTarget(Guid Id, string Identifier, bool BuiltIn, bool OfflineAccess, ApplicationLifetimes Lifetimes);
+public sealed record DirectoryApiTarget(Guid Id, string Identifier, bool BuiltIn, bool OfflineAccess, bool Rbac, ApplicationLifetimes Lifetimes);
 
 /// <summary>
 /// One machine-to-machine Application's grant on an API (Story 3.7, FR-16): the Application, its name, and the values of

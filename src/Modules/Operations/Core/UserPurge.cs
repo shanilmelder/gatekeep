@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Modules.Authentication.Contracts;
+using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
 using Gatekeep.Modules.Operations.Contracts;
 using Gatekeep.Modules.Sessions.Contracts;
@@ -15,7 +16,7 @@ namespace Gatekeep.Modules.Operations.Core;
 /// <para>
 /// The stage reads at most <see cref="UsersPerPass"/> deleted Users and purges each under its own savepoint, in owning-module
 /// order: Sessions' tokens, Token Families and Sessions (their Session IDs read first), Authentication's sign-in transactions
-/// (by sign-up User, authenticated Session or identifier), then Identity's links, password credentials, password history and
+/// (by sign-up User, authenticated Session or identifier), Directory's Role assignments (Story 5.7), then Identity's links, password credentials, password history and
 /// the User itself, children before parents. It then reads again, up to <see cref="Passes"/> times, so a User deleted while it
 /// ran is usually purged in the same run; one deleted after its last read is left, hidden and revoked, for the sweep. It is
 /// idempotent: a rerun re-reads the marked set and deletes only what is left.
@@ -38,10 +39,11 @@ internal static class UserPurge
     public static readonly IReadOnlyList<OperationCode> Stages = [PurgeStage];
 
     /// <summary>
-    /// The modules the stage purges, in this order: Sessions and Authentication before Identity, because
-    /// <c>user_session</c> and <c>signin_transaction</c> reference <c>"user"</c> with <c>ON DELETE RESTRICT</c>.
+    /// The modules the stage purges, in this order: Sessions, Authentication and Directory before Identity, because
+    /// <c>user_session</c>, <c>signin_transaction</c> and (Story 5.7) <c>user_role</c> reference <c>"user"</c> with
+    /// <c>ON DELETE RESTRICT</c>.
     /// </summary>
-    public static readonly IReadOnlyList<string> PurgeModules = ["Sessions", "Authentication", "Identity"];
+    public static readonly IReadOnlyList<string> PurgeModules = ["Sessions", "Authentication", "Directory", "Identity"];
 
     /// <summary>
     /// Every <c>tenant</c> table the stage deletes a deleted User's rows from, in the order it deletes them. The registry test
@@ -54,6 +56,7 @@ internal static class UserPurge
         "authorization",
         "user_session",
         "signin_transaction",
+        "user_role",
         "one_time_token",
         "password_credential",
         "password_history",
@@ -164,6 +167,7 @@ internal static class UserPurge
             var sessions = await SessionsContract.UserSessionIdsAsync(context, ids, cancellationToken);
             await SessionsContract.PurgeUsersAsync(context, ids, cancellationToken);
             await AuthenticationContract.PurgeUsersAsync(context, ids, sessions, emails, cancellationToken);
+            await DirectoryContract.PurgeUsersAsync(context, ids, cancellationToken);
             await IdentityContract.PurgeDeletedUsersAsync(context, ids, cancellationToken);
         }
         catch (DbException e) when (e.SqlState is ForeignKeyViolation or RestrictViolation or SerializationFailure or DeadlockDetected or LockNotAvailable)

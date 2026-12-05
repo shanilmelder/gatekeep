@@ -216,7 +216,8 @@ internal static class AdminOpenApi
                         "field",
                         [.. ManagementContract.ApplicationSettingsFields.Concat(ManagementContract.ApplicationLifetimeFields).Concat(ManagementContract.ApiFields)
                             .Concat(ManagementContract.EmailProviderFields).Concat(ManagementContract.ConnectionFields)
-                            .Concat(ManagementContract.UserFields).Concat(ManagementContract.RoleFields).Distinct(StringComparer.Ordinal)]);
+                            .Concat(ManagementContract.UserFields).Concat(ManagementContract.RoleFields).Concat(ManagementContract.UserRoleFields)
+                            .Distinct(StringComparer.Ordinal)]);
                     Enumerate(
                         schema,
                         "reason",
@@ -361,6 +362,47 @@ internal static class AdminOpenApi
                         "nextCursor",
                         $"^[A-Za-z0-9_-]{{{ManagementContract.MinRoleCursorLength},{ManagementContract.MaxRoleCursorLength}}}$",
                         ManagementContract.MaxRoleCursorLength);
+                }
+                else if (type == typeof(AssignUserRoleRequest))
+                {
+                    Bound(schema, "role", RoleIdPattern, maxLength: null);
+                }
+                else if (type == typeof(UserRoleResponse))
+                {
+                    Bound(schema, "id", RoleIdPattern, maxLength: null);
+                    Bound(schema, "name", pattern: null, maxLength: ManagementContract.MaxRoleNameLength);
+                    Bound(schema, "description", pattern: null, maxLength: ManagementContract.MaxRoleDescriptionLength);
+                }
+                else if (type == typeof(PermissionApiResponse))
+                {
+                    Bound(schema, "id", ApiIdPattern, maxLength: null);
+                    Bound(schema, "name", pattern: null, maxLength: ManagementContract.MaxApiNameLength);
+                    Bound(schema, "identifier", pattern: null, maxLength: ManagementContract.MaxApiIdentifierLength);
+                }
+                else if (type == typeof(UserPermissionResponse) || type == typeof(ApiRolePermissionResponse))
+                {
+                    Bound(schema, "value", PermissionPattern, maxLength: null);
+                    Bound(schema, "description", pattern: null, maxLength: ManagementContract.MaxPermissionDescriptionLength);
+                }
+                else if (type == typeof(UserRolesResponse))
+                {
+                    if (schema.Properties?.TryGetValue("roles", out var held) == true && held is OpenApiSchema heldList)
+                    {
+                        heldList.MaxItems = ManagementContract.MaxRolesPerUser;
+                    }
+                }
+                else if (type == typeof(ApiRoleResponse))
+                {
+                    Bound(schema, "id", RoleIdPattern, maxLength: null);
+                    Bound(schema, "name", pattern: null, maxLength: ManagementContract.MaxRoleNameLength);
+                    if (schema.Properties?.TryGetValue("values", out var values) == true && values is OpenApiSchema valueList)
+                    {
+                        valueList.MaxItems = ManagementContract.MaxPermissionsPerRole;
+                        if (valueList.Items is OpenApiSchema item)
+                        {
+                            item.Pattern = PermissionPattern;
+                        }
+                    }
                 }
                 else if (type == typeof(ApplicationSecretCreatedResponse))
                 {

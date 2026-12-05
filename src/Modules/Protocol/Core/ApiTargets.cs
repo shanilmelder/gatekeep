@@ -1,8 +1,12 @@
 using System.Collections.Immutable;
 using System.Security.Claims;
+using System.Text.Json;
+using Gatekeep.Kernel.Identifiers;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Protocol.Contracts;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.JsonWebTokens;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
 using static OpenIddict.Abstractions.OpenIddictConstants;
@@ -48,7 +52,11 @@ internal static class ApiTargets
     /// </summary>
     public const string ApiClaim = "gk_api";
 
-    /// <summary>The access token claim listing the Permissions it carries, a JSON array, in the same order as <c>scope</c>.</summary>
+    /// <summary>
+    /// The access token claim listing the Permissions it carries, a JSON array in ordinal order: a machine client's granted
+    /// ones, in the same order as <c>scope</c> (Story 3.7), or a User's effective ones for an API with RBAC on (Story 5.7),
+    /// which never go in <c>scope</c>.
+    /// </summary>
     public const string PermissionsClaim = "permissions";
 
     public const string OneApiDescription = "Name one API, with resource or audience.";
@@ -60,6 +68,9 @@ internal static class ApiTargets
     public const string OtherApiDescription = "The requested API isn't the one this grant is for.";
 
     public const string GoneDescription = "The API this grant is for is no longer available.";
+
+    /// <summary>A code whose principal names no User (Story 5.7): never one Gatekeep issued.</summary>
+    public const string NoUserDescription = "The grant names no user.";
 
     /// <summary>
     /// A User token's audience when its request named no API and the Tenant has no default audience (Story 4.9): the
@@ -149,6 +160,48 @@ internal static class ApiTargets
 
         context.Transaction.SetProperty(ApiProperty, api);
         return (true, api);
+    }
+
+    /// <summary>
+    /// A User's effective Permissions for <paramref name="api"/> (Story 5.7, FR-16, FR-32), read from current state in the
+    /// request's own transaction, and never carried over: any <c>permissions</c> claim <paramref name="principal"/> has is
+    /// removed first. For an API with RBAC on, the values its Roles hold now go in a <c>permissions</c> JSON array,
+    /// distinct and in ordinal order, empty when it holds none, for the access token only: never the ID token, and never
+    /// <c>scope</c>. With RBAC off, or no API (the userinfo audience), there is no claim.
+    /// </summary>
+    public static async Task SetUserPermissionsAsync(
+        ClaimsPrincipal principal, DirectoryApiTarget? api, Guid userId, CommandContext database, IDirectory directory, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(directory);
+        var identity = principal.Identity as ClaimsIdentity
+            ?? throw new InvalidOperationException("A User's principal has a claims identity.");
+
+        identity.RemoveClaims(PermissionsClaim);
+
+        // The built-in Management API never reaches a User's token (Story 3.7 refuses it as a target), and no Role holds its
+        // Permissions; it never gets the claim either way.
+        if (api is not { Rbac: true, BuiltIn: false })
+        {
+            return;
+        }
+
+        var permissions = await directory.EffectivePermissionsAsync(database, userId, api.Id, cancellationToken);
+
+        // A JSON array, whatever the count: none is still an array.
+        var claim = new Claim(PermissionsClaim, JsonSerializer.Serialize(permissions), JsonClaimValueTypes.JsonArray);
+        claim.SetDestinations(Destinations.AccessToken);
+        identity.AddClaim(claim);
+    }
+
+    /// <summary>
+    /// The User a code's principal is for: its <c>sub</c>, a <c>usr_</c> public ID. False when it names none, which no code
+    /// Gatekeep issued does: the caller refuses the grant.
+    /// </summary>
+    public static bool TryUserOf(ClaimsPrincipal principal, out Guid userId)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        return PublicId.TryParse(PublicIdType.User, principal.GetClaim(Claims.Subject), out userId);
     }
 
     /// <summary>
@@ -242,7 +295,8 @@ internal sealed class ResolveTokenTarget(TokenRequestTransaction transaction, To
 /// <summary>
 /// A code exchange's API (Story 3.7): the one the authorization kept as the code's audience, read again as it stands
 /// now (<see cref="ApiTargets.ReadAgainAsync"/>). When its offline access is off, the exchange issues no refresh token,
-/// whatever the authorization granted. Users hold no Permissions until Epic 5, so no other scope is added.
+/// whatever the authorization granted. From Story 5.7, when its RBAC is on, the access token carries the User's effective
+/// Permissions for it, read now (<see cref="ApiTargets.SetUserPermissionsAsync"/>); no scope is ever added.
 /// </summary>
 internal sealed class SignInCode(TokenRequestTransaction transaction, TokenEndpointServices services)
     : IOpenIddictServerHandler<HandleTokenRequestContext>
@@ -265,13 +319,30 @@ internal sealed class SignInCode(TokenRequestTransaction transaction, TokenEndpo
 
         var presented = context.Principal ?? throw new InvalidOperationException("A code exchange has the code's principal.");
         var target = await ApiTargets.ReadAgainAsync(context, presented, transaction.Context, services.Directory);
-        if (!target.Valid || target.Api is not { OfflineAccess: false } || !presented.HasScope(Scopes.OfflineAccess))
+        if (!target.Valid)
         {
             return;
         }
 
-        var principal = presented.Clone(static _ => true);
+        var rbac = target.Api is { Rbac: true };
+        var offlineOff = target.Api is { OfflineAccess: false } && presented.HasScope(Scopes.OfflineAccess);
+        if (!rbac && !offlineOff)
+        {
+            return;
+        }
+
+        // A code names its User: one that doesn't was never Gatekeep's, so the grant is refused, never a failure.
+        if (!ApiTargets.TryUserOf(presented, out var userId))
+        {
+            services.Logger?.LogWarning("A code exchange was refused: its grant names no User.");
+            context.Reject(Errors.InvalidGrant, ApiTargets.NoUserDescription);
+            return;
+        }
+
+        var principal = presented.Clone(static claim => claim.Type != ApiTargets.PermissionsClaim);
         ApiTargets.KeepOfflineAccessRule(principal, target.Api);
+        await ApiTargets.SetUserPermissionsAsync(
+            principal, target.Api, userId, transaction.Context, services.Directory, context.CancellationToken);
         context.SignIn(principal);
     }
 }

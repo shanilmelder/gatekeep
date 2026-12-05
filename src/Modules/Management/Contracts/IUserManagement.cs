@@ -183,6 +183,43 @@ public enum UserDeleteStatus
     PurgeNotStarted,
 }
 
+/// <summary>One Role a User holds as the Admin API shows it (Story 5.7): its ID, name and description.</summary>
+public sealed record ManagedUserRole(Guid Id, string Name, string Description);
+
+/// <summary>
+/// One of a User's effective Permissions as the Admin API shows it (Story 5.7): its API's ID, name, identifier and RBAC
+/// setting, and its value and description.
+/// </summary>
+public sealed record ManagedUserPermission(Guid ApiId, string ApiName, string ApiIdentifier, bool ApiRbac, string Value, string Description);
+
+/// <summary>How a read or change of a User's Roles ended (Story 5.7).</summary>
+public enum UserRolesStatus
+{
+    /// <summary>Done: a read's result holds the Roles and Permissions; a write's event is written.</summary>
+    Done,
+
+    /// <summary>
+    /// The path Tenant has no live User by that ID, no Role by that ID, or for a removal the User doesn't hold it: another
+    /// Tenant's and a deleted one alike. Nothing was written.
+    /// </summary>
+    NotFound,
+
+    /// <summary>The User already holds the Role. Nothing was written.</summary>
+    Taken,
+
+    /// <summary>The User already holds the most Roles. Nothing was written.</summary>
+    LimitReached,
+
+    /// <summary>The capability isn't held in the path Tenant, decided again here (AD-5). Nothing was read or written.</summary>
+    Forbidden,
+}
+
+/// <summary>A User's Roles read's result: its Roles by name and its effective Permissions, when <see cref="Status"/> is <see cref="UserRolesStatus.Done"/>.</summary>
+public sealed record UserRolesResult(
+    UserRolesStatus Status,
+    IReadOnlyList<ManagedUserRole>? Roles = null,
+    IReadOnlyList<ManagedUserPermission>? Permissions = null);
+
 /// <summary>A User's deletion's result: the <c>identity.user.purge</c> Operation when <see cref="Status"/> is <see cref="UserDeleteStatus.Started"/>.</summary>
 public sealed record UserDeleteResult(UserDeleteStatus Status, ManagedOperation? Operation = null);
 
@@ -338,5 +375,54 @@ public interface IUserManagement
         TenantRoleGrant? grant,
         Guid tenantId,
         Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The Roles the path Tenant's User <paramref name="userId"/> holds, by name, and its effective Permissions across every
+    /// API, each once, by API name then value (Story 5.7), with <c>tenant.users.read</c>. An unknown, deleted or other
+    /// Tenant's User is <see cref="UserRolesStatus.NotFound"/>. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<UserRolesResult> ListRolesAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Assigns the path Tenant's Role <paramref name="roleId"/> to its User <paramref name="userId"/> (Story 5.7, FR-32) with
+    /// <c>tenant.users.manage</c>, in one command: the User's row is locked, then the Role's, and the assignment and
+    /// <c>directory.user.role_assigned</c> by the caller are written. An unknown User or Role is
+    /// <see cref="UserRolesStatus.NotFound"/>; a Role it holds <see cref="UserRolesStatus.Taken"/>; a User already at
+    /// <see cref="Gatekeep.Kernel.Limits.SecurityLimits.MaxRolesPerUser"/> <see cref="UserRolesStatus.LimitReached"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    [StateChanging]
+    Task<UserRolesStatus> AssignRoleAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        Guid roleId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the Role <paramref name="roleId"/> from the path Tenant's User <paramref name="userId"/> (Story 5.7) with
+    /// <c>tenant.users.manage</c>, writing <c>directory.user.role_removed</c> by the caller. An unknown User, or a Role it
+    /// doesn't hold, is <see cref="UserRolesStatus.NotFound"/>. Its next token or refresh no longer carries the Role's
+    /// Permissions.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    [StateChanging]
+    Task<UserRolesStatus> RemoveRoleAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        Guid userId,
+        Guid roleId,
         CancellationToken cancellationToken);
 }

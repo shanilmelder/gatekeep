@@ -55,6 +55,8 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `directory.role.permission_added` | Directory | Success | One of an API's Permissions was added to a Role. Names the Role only. | None |
 | `directory.role.permission_removed` | Directory | Success | A Permission was removed from a Role, or from its API while the Role held it. Names the Role only. | None |
 | `directory.role.updated` | Directory | Success | A Role's name or description was changed. Names the Role only. A save that changes nothing writes no event. | None |
+| `directory.user.role_assigned` | Directory | Success | A Role was assigned to a User: their next token for an API with RBAC on carries its Permissions. Names the User only. | None |
+| `directory.user.role_removed` | Directory | Success | A Role was removed from a User, or deleted while the User held it: their next token or refresh no longer carries its Permissions. Names the User only. | None |
 | `identity.password.reset` | Identity | Success | A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target. | Password resets |
 | `identity.user.blocked` | Identity | Success | An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target. | None |
 | `identity.user.created` | Identity | Success | An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email. | None |

@@ -73,6 +73,8 @@ describe('switching', () => {
     assert.equal(switchHref('/tenants/ten_a/apis/api_x', 'ten_c'), '/tenants/ten_c/apis');
     assert.equal(switchHref('/tenants/ten_a/roles', 'ten_c'), '/tenants/ten_c/roles');
     assert.equal(switchHref('/tenants/ten_a/roles/rol_x', 'ten_c'), '/tenants/ten_c/roles');
+    // Story 5.7: the RBAC page, its API (the query) dropped, as it is the other Tenant's.
+    assert.equal(switchHref('/tenants/ten_a/rbac', 'ten_c'), '/tenants/ten_c/rbac');
   });
 
   it('is always same-origin and path-absolute, with the ID encoded', () => {

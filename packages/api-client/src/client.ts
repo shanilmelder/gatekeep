@@ -109,6 +109,22 @@ export type CreateRoleRequest = components['schemas']['CreateRoleRequest'];
 /** A Role save (Story 5.6): a field left out keeps its value. */
 export type UpdateRoleRequest = components['schemas']['UpdateRoleRequest'];
 export type AddRolePermissionRequest = components['schemas']['AddRolePermissionRequest'];
+/** The API a User's effective Permission is of, with whether RBAC is on for it (Story 5.7). */
+export type PermissionApiResponse = components['schemas']['PermissionApiResponse'];
+/** One Role a User holds (Story 5.7): its `rol_` ID, name and description. */
+export type UserRoleResponse = components['schemas']['UserRoleResponse'];
+/** One of a User's effective Permissions (Story 5.7): its API, value and description. */
+export type UserPermissionResponse = components['schemas']['UserPermissionResponse'];
+/** A User's Roles, by name, and effective Permissions across every API, by API name then value (Story 5.7). */
+export type UserRolesResponse = components['schemas']['UserRolesResponse'];
+/** Assigns one Role to a User by its `rol_` ID (Story 5.7). */
+export type AssignUserRoleRequest = components['schemas']['AssignUserRoleRequest'];
+/** One of an API's Permissions as the RBAC matrix lists it (Story 5.7). */
+export type ApiRolePermissionResponse = components['schemas']['ApiRolePermissionResponse'];
+/** One Role holding at least one of an API's Permissions, with the values it holds (Story 5.7). */
+export type ApiRoleResponse = components['schemas']['ApiRoleResponse'];
+/** One API's RBAC matrix (Story 5.7): the API, its Permissions, and the Roles holding any of them. */
+export type ApiRolesResponse = components['schemas']['ApiRolesResponse'];
 /** The Tenant's email provider (Story 4.4): `configured` only when it has none, and never its secret. */
 export type EmailProviderResponse = components['schemas']['EmailProviderResponse'];
 /** An email provider's non-secret settings: only its kind's members (Story 4.4). */
@@ -734,6 +750,36 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request(
         `/api/v1/tenants/${encodeURIComponent(tenantId)}/roles/${encodeURIComponent(roleId)}/permissions/${encodeURIComponent(apiId)}/${encodeURIComponent(value)}` as '/api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}',
         'delete',
+      ),
+    /**
+     * One User's Roles and effective Permissions (Story 5.7): tenant.users.read. Both IDs go into the path encoded.
+     */
+    listUserRoles: (tenantId: string, userId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/roles` as '/api/v1/tenants/{tenantId}/users/{userId}/roles',
+        'get',
+      ),
+    /**
+     * Assigns a Role to a User (Story 5.7): a 204. A Role the User holds already is 409 user_role_taken; past 50 Roles is
+     * 400 user_role_invalid. Both IDs go into the path encoded.
+     */
+    assignUserRole: (tenantId: string, userId: string, body: AssignUserRoleRequest) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/roles` as '/api/v1/tenants/{tenantId}/users/{userId}/roles',
+        'post',
+        body,
+      ),
+    /** Removes a Role from a User (Story 5.7): a 204, or 404 when the User doesn't hold it. Every ID goes into the path encoded. */
+    removeUserRole: (tenantId: string, userId: string, roleId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}` as '/api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}',
+        'delete',
+      ),
+    /** One API's RBAC matrix (Story 5.7): its Permissions and the Roles holding them. The built-in API is 404. Both IDs go into the path encoded. */
+    getApiRoles: (tenantId: string, apiId: string) =>
+      request(
+        `/api/v1/tenants/${encodeURIComponent(tenantId)}/apis/${encodeURIComponent(apiId)}/roles` as '/api/v1/tenants/{tenantId}/apis/{apiId}/roles',
+        'get',
       ),
     /** The Tenant's email provider without its secret (Story 4.4): `{ configured: false }` when it has none. Its ID goes into the path encoded. */
     getEmailProvider: (tenantId: string) =>

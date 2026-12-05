@@ -394,6 +394,11 @@ public class CapabilityRuleTests
         ("delete /api/v1/tenants/{tenantId}/users/{userId}/sessions", "tenant.users.manage", true),
         // Story 5.5: delete a User; its purge runs as an Operation.
         ("delete /api/v1/tenants/{tenantId}/users/{userId}", "tenant.users.manage", true),
+        // Story 5.7: a User's Roles, read with the User and assigned and removed from the User page with tenant.users.manage,
+        // never tenant.roles.manage, which stays for defining Roles.
+        ("get /api/v1/tenants/{tenantId}/users/{userId}/roles", "tenant.users.read", true),
+        ("post /api/v1/tenants/{tenantId}/users/{userId}/roles", "tenant.users.manage", true),
+        ("delete /api/v1/tenants/{tenantId}/users/{userId}/roles/{roleId}", "tenant.users.manage", true),
     ];
 
     private static readonly (string Route, string Capability, bool MachineAllowed)[] ConnectionRoutes =
@@ -433,6 +438,9 @@ public class CapabilityRuleTests
         ("delete /api/v1/tenants/{tenantId}/roles/{roleId}", "tenant.roles.manage"),
         ("post /api/v1/tenants/{tenantId}/roles/{roleId}/permissions", "tenant.roles.manage"),
         ("delete /api/v1/tenants/{tenantId}/roles/{roleId}/permissions/{apiId}/{value}", "tenant.roles.manage"),
+
+        // Story 5.7: an API's read-only RBAC matrix.
+        ("get /api/v1/tenants/{tenantId}/apis/{apiId}/roles", "tenant.configuration.read"),
     ];
 
     private static readonly string[] ClientSecretRoutes =

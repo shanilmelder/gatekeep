@@ -831,6 +831,41 @@ describe('api-client', () => {
     assert.equal(added.problem?.code, 'role_permission_taken');
   });
 
+  it("reads, assigns and removes a User's Roles with every ID encoded, the page Tenant and the CSRF header on the writes (Story 5.7)", async () => {
+    const { calls, fetch } = fakeFetch(409, JSON.stringify({ code: 'user_role_taken', traceId: 't' }), 'application/problem+json');
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    await client.listUserRoles('ten_a', 'usr_b/c');
+    const assigned = await client.assignUserRole('ten_a', 'usr_b/c', { role: 'rol_d' });
+    await client.removeUserRole('ten_a', 'usr_b/c', 'rol_d/e');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a/users/usr_b%2Fc/roles');
+    assert.equal(calls[0].init.method, 'GET');
+    assert.equal(calls[0].init.headers[CSRF_HEADER], undefined);
+    assert.equal(calls[1].input, '/api/v1/tenants/ten_a/users/usr_b%2Fc/roles');
+    assert.equal(calls[1].init.method, 'POST');
+    assert.equal(calls[1].init.body, JSON.stringify({ role: 'rol_d' }));
+    assert.equal(calls[1].init.headers[CSRF_HEADER], 'csrf-1');
+    assert.equal(calls[1].init.headers[TENANT_HEADER], 'ten_a');
+    assert.equal(calls[2].input, '/api/v1/tenants/ten_a/users/usr_b%2Fc/roles/rol_d%2Fe');
+    assert.equal(calls[2].init.method, 'DELETE');
+    assert.equal(calls[2].init.body, undefined);
+    assert.equal(calls[2].init.headers[CSRF_HEADER], 'csrf-1');
+    assert.equal(assigned.ok, false);
+    assert.equal(assigned.problem?.code, 'user_role_taken');
+  });
+
+  it("reads an API's RBAC matrix with both IDs encoded (Story 5.7)", async () => {
+    const { calls, fetch } = fakeFetch(200, JSON.stringify({ api: {}, permissions: [], roles: [] }));
+    const client = createApiClient({ fetch, csrfToken: () => 'csrf-1', pageTenant: () => 'ten_a' });
+
+    await client.getApiRoles('ten_a', 'api_b/c');
+
+    assert.equal(calls[0].input, '/api/v1/tenants/ten_a/apis/api_b%2Fc/roles');
+    assert.equal(calls[0].init.method, 'GET');
+    assert.equal(calls[0].init.headers[CSRF_HEADER], undefined);
+  });
+
   it("reads, saves and removes a Tenant's email provider with its ID encoded, the page Tenant and the CSRF header on the writes", async () => {
     const provider = {
       configured: true,

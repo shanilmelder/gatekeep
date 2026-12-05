@@ -53,6 +53,7 @@ internal static class TenantSeeds
             "INSERT INTO application_connection (tenant_id, application_id, connection_id, enabled) " +
             $"SELECT '{t}', '{n}', id, true FROM connection WHERE tenant_id = '{t}' ON CONFLICT DO NOTHING"),
         ("user", (t, n) => $"INSERT INTO \"user\" (tenant_id, id) VALUES ('{t}', '{n}')"),
+        ("user_role", (t, n) => $"INSERT INTO user_role (tenant_id, user_id, role_id) VALUES ('{t}', '{n}', '{n}')"),
         ("password_history", (t, n) =>
             $"INSERT INTO password_history (tenant_id, id, user_id, password_hash) VALUES ('{t}', '{n}', '{n}', '$argon2id$seeded')"),
         ("password_credential", (t, n) =>

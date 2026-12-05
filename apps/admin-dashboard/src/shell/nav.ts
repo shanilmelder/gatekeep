@@ -15,7 +15,7 @@
 // Branding → Email provider, which any Tenant Role sees, read-only but for a Tenant Owner; Story 4.6 Authentication →
 // Database, which any Tenant Role sees, its password policy read-only but for a Tenant Owner; Story 5.1 User management →
 // Users, for tenant.users.read, which any Tenant Role holds; Story 5.6 User management → Roles, which any Tenant Role sees,
-// read-only but for Editors and Owners.
+// read-only but for Editors and Owners; Story 5.7 User management → RBAC, the read-only matrix, which any Tenant Role sees.
 
 import type { AdminNavGroupId, AdminNavItem, Messages } from '@gatekeep/ui/admin';
 import { apisPath } from './apis';
@@ -24,6 +24,7 @@ import { databasePath } from './database';
 import { emailProviderPath } from './emailProvider';
 import type { Capability } from './capabilities';
 import { DEPLOYMENT_LOGS_PATH } from './logs';
+import { rbacPath } from './rbac';
 import { rolesPath } from './roles';
 import { usersPath } from './users';
 
@@ -74,6 +75,12 @@ export const NAV: readonly NavEntry[] = [
     group: 'users',
     label: 'rolesTitle',
     href: rolesPath,
+    requires: 'tenant.configuration.read',
+  },
+  {
+    group: 'users',
+    label: 'navRbac',
+    href: (tenantId) => rbacPath(tenantId),
     requires: 'tenant.configuration.read',
   },
   {

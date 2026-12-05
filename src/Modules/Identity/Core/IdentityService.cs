@@ -292,6 +292,12 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
     private const string HoldUser =
         """SELECT blocked_at IS NOT NULL, deleted_at IS NOT NULL FROM "user" WHERE tenant_id = @tenant_id AND id = @id FOR SHARE""";
 
+    // Story 5.7: a live User, holding its row FOR NO KEY UPDATE until the transaction ends, before one of its Roles is assigned
+    // or removed. Two assignments to one User serialise on it, so its Role limit holds; a Delete's UPDATE waits for it, or it
+    // waits for the Delete and finds the User gone. FOR NO KEY UPDATE needs gk_admin's UPDATE on blocked_at and deleted_at.
+    private const string LockLiveUser =
+        """SELECT true FROM "user" WHERE tenant_id = @tenant_id AND id = @id AND deleted_at IS NULL FOR NO KEY UPDATE""";
+
     // Story 5.5: only while unset, so a second Delete changes nothing. Only the column gk_admin may read and set is named.
     private const string DeleteUser =
         """
@@ -965,6 +971,20 @@ internal sealed class IdentityService(IAuditAppender audit, TimeProvider time) :
         ArgumentNullException.ThrowIfNull(context);
         await using var command = context.CreateCommand();
         command.CommandText = SelectRefused;
+        Add(command, "tenant_id", TenantOf(context));
+        Add(command, "id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="userId"/> is a live User of the context Tenant (Story 5.7), locking its row FOR NO KEY UPDATE
+    /// until the transaction ends: false, locking nothing, for an unknown, another Tenant's or a deleted User.
+    /// </summary>
+    internal static async Task<bool> LockLiveUserAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = LockLiveUser;
         Add(command, "tenant_id", TenantOf(context));
         Add(command, "id", userId);
         return await command.ExecuteScalarAsync(cancellationToken) is true;
