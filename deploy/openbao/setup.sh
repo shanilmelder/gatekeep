@@ -33,7 +33,7 @@ RECOVERY_THRESHOLD="${GATEKEEP_RECOVERY_THRESHOLD:-3}"
 TOKEN_TTL="${GATEKEEP_TOKEN_TTL:-15m}"
 TOKEN_MAX_TTL="${GATEKEEP_TOKEN_MAX_TTL:-1h}"
 
-ROLES="host-hosted host-admin host-worker cli"
+ROLES="host-hosted host-admin host-worker cli backup"
 
 # The container user of each role, as set in deploy/docker/*.Dockerfile and compose.yaml.
 # Compose mounts each file into that container only, as a secret it alone can read.
@@ -43,6 +43,8 @@ owner_of() {
         host-admin) echo 10002 ;;
         host-worker) echo 10003 ;;
         cli) echo 10004 ;;
+        # backup-shipper (Story 12.1), which runs the cli image as a uid of its own.
+        backup) echo 10007 ;;
         *) return 1 ;;
     esac
 }

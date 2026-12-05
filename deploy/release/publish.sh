@@ -37,7 +37,7 @@ KEY="${GATEKEEP_SIGNING_KEY:-}"
 REGISTRY="${GATEKEEP_REGISTRY:-}"
 TAG="${GATEKEEP_RELEASE_TAG:-}"
 # Must equal DEFAULT_SERVICES in build.sh (ReleaseConfigTests holds them together).
-RELEASE_SERVICES="hosted admin worker caddy cli openbao release-tools"
+RELEASE_SERVICES="hosted admin worker caddy cli openbao postgres release-tools"
 COSIGN_VERSION=v2.6.5
 CRANE_VERSION=v0.22.1
 CRANE_COMMIT=8a72a424fdecb4caa14f2d525e5d2503331442b5

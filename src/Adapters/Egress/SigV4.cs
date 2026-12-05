@@ -34,16 +34,36 @@ public static class SigV4
         string secretAccessKey,
         string region,
         DateTimeOffset now,
+        string service) =>
+        SignHashed(request, SHA256.HashData(body), accessKeyId, secretAccessKey, region, now, service);
+
+    /// <summary>
+    /// The same signature over a body whose SHA-256 the caller has already taken, so a body streamed
+    /// from a file (Story 12.1) is never held in memory to be hashed here.
+    /// </summary>
+    public static string SignHashed(
+        HttpRequestMessage request,
+        byte[] bodySha256,
+        string accessKeyId,
+        string secretAccessKey,
+        string region,
+        DateTimeOffset now,
         string service)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(service);
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(bodySha256);
+        if (bodySha256.Length != SHA256.HashSizeInBytes)
+        {
+            throw new ArgumentException("A SHA-256 is 32 bytes.", nameof(bodySha256));
+        }
+
         var uri = request.RequestUri ?? throw new ArgumentException("The request has no URI.", nameof(request));
 
         var utc = now.UtcDateTime;
         var amzDate = utc.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
         var date = utc.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-        var payloadHash = Convert.ToHexStringLower(SHA256.HashData(body));
+        var payloadHash = Convert.ToHexStringLower(bodySha256);
         // IdnHost drops an IPv6 literal's brackets, and a Host header without them is malformed.
         var hostName = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.IdnHost;
         var host = uri.IsDefaultPort ? hostName : $"{hostName}:{uri.Port.ToString(CultureInfo.InvariantCulture)}";

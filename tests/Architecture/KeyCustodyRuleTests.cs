@@ -48,6 +48,12 @@ public class KeyCustodyRuleTests
     /// <summary>The one Transit path that names no key: the key list.</summary>
     private const string ListPath = "transit/keys";
 
+    private const string SnapshotPath = "sys/storage/raft/snapshot";
+
+    private const string RevokeSelfPath = "auth/token/revoke-self";
+
+    private const string BackupPolicy = "backup.hcl";
+
     private static readonly Regex Listener = new(@"listener\s+""(?<type>\w+)""\s*\{(?<body>[^}]*)\}", RegexOptions.Singleline | RegexOptions.Compiled);
 
     public static TheoryData<string> PolicyFiles =>
@@ -157,10 +163,10 @@ public class KeyCustodyRuleTests
     }
 
     [Fact]
-    public void Four_policies_exist_one_per_host_and_the_Cli()
+    public void Five_policies_exist_one_per_host_the_Cli_and_the_backup_shipper()
     {
         Assert.Equal(
-            ["cli.hcl", "host-admin.hcl", "host-hosted.hcl", "host-worker.hcl"],
+            ["backup.hcl", "cli.hcl", "host-admin.hcl", "host-hosted.hcl", "host-worker.hcl"],
             PolicyFiles.Select(f => Path.GetFileName((string)f)).Order());
     }
 
@@ -168,7 +174,41 @@ public class KeyCustodyRuleTests
     [MemberData(nameof(PolicyFiles))]
     public void Policy_has_no_export_or_backup_path_and_every_key_write_denies_exportable(string file)
     {
-        Assert.Empty(PolicyViolations(File.ReadAllText(Path.Combine(Root, file))));
+        Assert.Empty(PolicyViolations(File.ReadAllText(Path.Combine(Root, file)), Path.GetFileName(file)));
+    }
+
+    /// <summary>
+    /// Story 12.1: the Raft snapshot path is in backup.hcl and nowhere else, read only, and backup.hcl
+    /// has nothing else under <c>sys/</c> and no key path.
+    /// </summary>
+    [Theory]
+    [InlineData("path \"sys/storage/raft/snapshot\" {\n  capabilities = [\"read\"]\n}", BackupPolicy, 0)]
+    [InlineData("path \"sys/storage/raft/snapshot\" {\n  capabilities = [\"read\"]\n}", "cli.hcl", 1)]
+    [InlineData("path \"sys/storage/raft/snapshot\" {\n  capabilities = [\"read\"]\n}", null, 1)]
+    [InlineData("path \"sys/storage/raft/snapshot\" {\n  capabilities = [\"read\", \"sudo\"]\n}", BackupPolicy, 1)]
+    [InlineData("path \"sys/storage/raft/snapshot\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 1)]
+    [InlineData("path \"sys/storage/raft/snapshot-force\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 1)]
+    [InlineData("path \"sys/storage/raft/*\" {\n  capabilities = [\"read\"]\n}", BackupPolicy, 1)]
+    [InlineData("path \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 0)]
+    [InlineData("path \"auth/token/revoke-self\" {\n  capabilities = [\"update\"]\n}", "cli.hcl", 1)]
+    [InlineData("path \"auth/token/create\" {\n  capabilities = [\"update\"]\n}", BackupPolicy, 1)]
+    public void Snapshot_path_is_allowed_only_in_the_backup_policy_and_only_to_read(string policy, string? file, int violations)
+    {
+        Assert.Equal(violations, PolicyViolations(policy, file).Count);
+    }
+
+    [Fact]
+    public void Backup_policy_takes_a_snapshot_and_signs_records_and_nothing_else()
+    {
+        var code = HclComment.Replace(File.ReadAllText(Path.Combine(Root, DeployDirectory, "policies", BackupPolicy)), string.Empty);
+
+        Assert.Equal(
+            ["auth/token/revoke-self", "sys/storage/raft/snapshot", "transit/sign/dep-records"],
+            PolicyPath.Matches(code).Select(m => m.Groups["path"].Value).Order(StringComparer.Ordinal));
+        foreach (var other in PolicyFiles.Select(f => (string)f).Where(f => Path.GetFileName(f) != BackupPolicy))
+        {
+            Assert.DoesNotContain("sys/", HclComment.Replace(File.ReadAllText(Path.Combine(Root, other)), string.Empty), StringComparison.Ordinal);
+        }
     }
 
     [Theory]
@@ -191,7 +231,7 @@ public class KeyCustodyRuleTests
     [InlineData("path \"transit/keys/*\" {\n  capabilities = [\"list\"]\n}", 1)]
     public void Policy_violation_detection(string policy, int violations)
     {
-        Assert.Equal(violations, PolicyViolations(policy).Count);
+        Assert.Equal(violations, PolicyViolations(policy, null).Count);
     }
 
     [Fact]
@@ -308,7 +348,7 @@ public class KeyCustodyRuleTests
         return match.Success ? match.Groups["body"].Value : string.Empty;
     }
 
-    private static List<string> PolicyViolations(string policy)
+    private static List<string> PolicyViolations(string policy, string? file)
     {
         var code = HclComment.Replace(policy, string.Empty);
         var violations = new List<string>();
@@ -330,6 +370,18 @@ public class KeyCustodyRuleTests
                 if (Capabilities.Match(body).Groups["caps"].Value.Trim() != "\"list\"")
                 {
                     violations.Add($"{path}: may only list");
+                }
+
+                continue;
+            }
+
+            // Story 12.1: backup-shipper's snapshot, read only, and revoking its own token, in its own policy alone.
+            if (path is SnapshotPath or RevokeSelfPath && file == BackupPolicy)
+            {
+                var allowed = path == SnapshotPath ? "read" : "update";
+                if (Capabilities.Match(body).Groups["caps"].Value.Trim() != $"\"{allowed}\"")
+                {
+                    violations.Add($"{path}: may only {allowed}");
                 }
 
                 continue;

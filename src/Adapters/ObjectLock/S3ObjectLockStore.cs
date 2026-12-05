@@ -137,8 +137,30 @@ public sealed class S3ObjectLockStore : IOffServerStore, IDisposable
         return whole < until ? whole.AddSeconds(1) : whole;
     }
 
-    public async Task PutAsync(string key, ReadOnlyMemory<byte> content, string contentType, CancellationToken cancellationToken)
+    public Task PutAsync(string key, ReadOnlyMemory<byte> content, string contentType, CancellationToken cancellationToken)
     {
+        var body = content.ToArray();
+        return SendAsync(key, new ByteArrayContent(body), OffServerDigest.Of(body), contentType, cancellationToken);
+    }
+
+    /// <summary>
+    /// The streamed write (Story 12.1): the same signed <c>PUT</c>, its body read from
+    /// <paramref name="content"/> as it goes, with the length, <c>Content-MD5</c> and payload hash from
+    /// <paramref name="digest"/>. Content that turns out longer or shorter than the digest fails the
+    /// request, and the bucket refuses content whose MD5 differs, so nothing but the hashed bytes lands.
+    /// </summary>
+    public Task PutAsync(string key, Stream content, OffServerDigest digest, string contentType, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(digest);
+        var body = new StreamContent(new UnownedStream(content));
+        body.Headers.ContentLength = digest.Length;
+        return SendAsync(key, body, digest, contentType, cancellationToken);
+    }
+
+    private async Task SendAsync(string key, HttpContent body, OffServerDigest digest, string contentType, CancellationToken cancellationToken)
+    {
+        using var content = body;
         if (!OffServerObjectKey.IsValid(key))
         {
             throw new ArgumentException("An object key is segments of letters, digits, '.', '_' and '-', joined by '/'.", nameof(key));
@@ -147,20 +169,16 @@ public sealed class S3ObjectLockStore : IOffServerStore, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(contentType);
 
         var (accessKeyId, secretAccessKey) = ReadCredential();
-        var body = content.ToArray();
         var now = _time.GetUtcNow();
 
-        using var request = new HttpRequestMessage(HttpMethod.Put, ObjectUri(key))
-        {
-            Content = new ByteArrayContent(body),
-        };
+        using var request = new HttpRequestMessage(HttpMethod.Put, ObjectUri(key)) { Content = content };
         request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
-        request.Content.Headers.ContentMD5 = MD5.HashData(body);
+        request.Content.Headers.ContentMD5 = digest.Md5;
         request.Headers.TryAddWithoutValidation("x-amz-object-lock-mode", ComplianceMode);
         request.Headers.TryAddWithoutValidation(
             "x-amz-object-lock-retain-until-date",
             RetainUntil(now).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'.000Z'", CultureInfo.InvariantCulture));
-        SigV4.Sign(request, body, accessKeyId, secretAccessKey, _options.Region, now, SigV4.S3);
+        SigV4.SignHashed(request, digest.Sha256, accessKeyId, secretAccessKey, _options.Region, now, SigV4.S3);
 
         HttpResponseMessage response;
         try
@@ -223,4 +241,42 @@ public sealed class S3ObjectLockStore : IOffServerStore, IDisposable
             return value;
         }
     }
+}
+
+/// <summary>Reads through to the caller's stream and leaves it open when the request is disposed: the caller owns it.</summary>
+internal sealed class UnownedStream(Stream inner) : Stream
+{
+    public override bool CanRead => inner.CanRead;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+
+    public override int Read(Span<byte> buffer) => inner.Read(buffer);
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        inner.ReadAsync(buffer, offset, count, cancellationToken);
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        inner.ReadAsync(buffer, cancellationToken);
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }

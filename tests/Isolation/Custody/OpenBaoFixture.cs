@@ -41,7 +41,10 @@ public class OpenBaoFixture : IAsyncLifetime
     public const string Worker = "host-worker";
     public const string Cli = "cli";
 
-    public static readonly IReadOnlyList<string> Roles = [Hosted, Admin, Worker, Cli];
+    /// <summary>backup-shipper (Story 12.1): the Raft snapshot and the backup manifest's signature.</summary>
+    public const string Backup = "backup";
+
+    public static readonly IReadOnlyList<string> Roles = [Hosted, Admin, Worker, Cli, Backup];
 
     private const int TestPort = 8210;
 

@@ -19,7 +19,7 @@ public sealed record OffServerRecord(string Key, Guid Id, DateTimeOffset Written
 /// </summary>
 public static class OffServerRecords
 {
-    /// <summary>The Deployment key that signs records. Only <c>Host.Worker</c> and <c>Gatekeep.Cli</c> may use it.</summary>
+    /// <summary>The Deployment key that signs records. Only <c>Host.Worker</c>, <c>Gatekeep.Cli</c> and the backup shipper (Story 12.1, sign only) may use it.</summary>
     public static readonly KeyName SigningKey = KeyName.ForDeployment(DeploymentKeyClass.Records);
 
     public const string ContentType = "application/json";

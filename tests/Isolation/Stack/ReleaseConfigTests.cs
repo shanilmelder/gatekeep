@@ -77,7 +77,8 @@ public sealed class ReleaseConfigTests
         var services = Overlay.Value.GetProperty("services");
         var environment = SampleEnvironment();
 
-        foreach (var name in BuiltServices.Concat(["keygen", "openbao-setup", "openbao-audit-shipper"]))
+        foreach (var name in BuiltServices.Concat(["keygen", "openbao-setup", "openbao-audit-shipper",
+            "postgres-passwords", "backup", "backup-keygen", "backup-shipper"]))
         {
             var service = services.GetProperty(name);
             Assert.False(service.TryGetProperty("build", out _), $"{name} still builds from source.");
@@ -89,6 +90,9 @@ public sealed class ReleaseConfigTests
                 "keygen" or "openbao-setup" => "openbao",
                 // Story 1.30: the shipper runs the cli image.
                 "openbao-audit-shipper" => "cli",
+                // Story 12.1: the backup tools run the postgres image, and the backup shipper the cli image.
+                "postgres-passwords" or "backup" or "backup-keygen" => "postgres",
+                "backup-shipper" => "cli",
                 _ => name,
             };
             Assert.Equal(environment[Variable(source)], image);
