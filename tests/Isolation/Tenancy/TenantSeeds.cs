@@ -63,6 +63,10 @@ internal static class TenantSeeds
         ("webauthn_credential", (t, n) =>
             "INSERT INTO webauthn_credential (tenant_id, id, user_id, kind, credential_id, public_key, sign_count, aaguid, backup_eligible, backed_up) " +
             $"VALUES ('{t}', '{n}', '{n}', 'passkey', sha256(convert_to('{t}{n}', 'UTF8')), decode('01', 'hex'), 0, '{n}', false, false)"),
+        // Story 6.2: a User's Recovery Code: its HMAC only.
+        ("recovery_code", (t, n) =>
+            "INSERT INTO recovery_code (tenant_id, id, user_id, code_hmac, hmac_key_version) " +
+            $"VALUES ('{t}', '{n}', '{n}', sha256(convert_to('{t}{n}', 'UTF8')), 1)"),
         ("one_time_token", (t, n) =>
             "INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at) " +
             $"VALUES ('{t}', '{n}', '{n}', '{n}', 'email_verification', sha256(convert_to('{t}{n}', 'UTF8')), now() + interval '1 day')"),

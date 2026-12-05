@@ -4,6 +4,7 @@ using Gatekeep.Kernel.Audit;
 using Gatekeep.Kernel.Jobs;
 using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Persistence;
+using Gatekeep.Kernel.Secrets;
 using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
@@ -15,13 +16,17 @@ namespace Gatekeep.Modules.Authentication.Core;
 /// <summary>
 /// Hosted Login's Passkey offer (Story 6.1). The challenge lives on the sign-in transaction, as its SHA-256 with its expiry;
 /// the User is the one the transaction's live Session is for, so the offer reaches only the account that just verified.
+/// From Story 6.2, a created Passkey issues the User's first Recovery Codes when they hold no confirmed ones: HMACs in
+/// Identity's table, and the pending set as ciphertext on the transaction, until the User confirms they saved it.
 /// </summary>
 internal sealed class PasskeyOfferService(
     TimeProvider time,
     ISessions sessions,
     IPasskeys passkeys,
     IJobEnqueuer enqueuer,
-    IWebAuthnVerifier verifier) : IPasskeyOffer
+    IWebAuthnVerifier verifier,
+    IRecoveryCodes recoveryCodes,
+    IKeyCustody? custody) : IPasskeyOffer
 {
     private const int ChallengeBytes = 32;
 
@@ -48,10 +53,12 @@ internal sealed class PasskeyOfferService(
         RETURNING step_version
         """;
 
+    // Story 6.2: with the resolution, the Recovery Codes' marker and pending set when the Passkey issued them.
     private const string Resolve =
         $"""
         UPDATE signin_transaction
-        SET completed_steps = array_append(completed_steps, @resolved),
+        SET completed_steps = completed_steps || @appended,
+            recovery_codes_ciphertext = CAST(@codes_ciphertext AS text),
             passkey_challenge_sha256 = NULL, passkey_challenge_expires_at = NULL,
             step_version = step_version + 1, expires_at = @expires_at
         WHERE {AtOffer}
@@ -63,6 +70,8 @@ internal sealed class PasskeyOfferService(
     private readonly IPasskeys _passkeys = passkeys ?? throw new ArgumentNullException(nameof(passkeys));
     private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
     private readonly IWebAuthnVerifier _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
+    private readonly IRecoveryCodes _recoveryCodes = recoveryCodes ?? throw new ArgumentNullException(nameof(recoveryCodes));
+    private readonly IKeyCustody? _custody = custody;
 
     public async Task<WebAuthnCreationOptions?> BeginAsync(
         CommandContext context, SignInTransaction transaction, WebAuthnRelyingParty relyingParty, CancellationToken cancellationToken)
@@ -147,20 +156,41 @@ internal sealed class PasskeyOfferService(
             runAfter: null,
             cancellationToken);
 
-        var moved = await ResolveAsync(context, tenantId, transaction.Id, cancellationToken);
-        return new PasskeyOfferResult(PasskeyOfferStatus.Created, moved.StepVersion, moved.ExpiresAt);
+        // Story 6.2: a first enrolment issues the User's Recovery Codes, unless they already hold confirmed ones. Custody comes
+        // before any code is written; a failure throws, and the caller's rollback keeps nothing, the Passkey included.
+        KeyCiphertext? codes = null;
+        if (!await _recoveryCodes.HasConfirmedAsync(context, account.UserId, cancellationToken))
+        {
+            var issued = await _recoveryCodes.IssueAsync(context, account.UserId, cancellationToken);
+            codes = await RecoveryCodeSets.EncryptAsync(_custody, tenantId, issued, cancellationToken);
+        }
+
+        var moved = await ResolveAsync(context, tenantId, transaction.Id, codes, cancellationToken);
+        return new PasskeyOfferResult(PasskeyOfferStatus.Created, moved.StepVersion, moved.ExpiresAt, RecoveryCodesOffered: codes is not null);
     }
 
     public Task<MovedSignIn> SkipAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
     {
         var tenantId = RequireOffer(context, transaction);
-        return ResolveAsync(context, tenantId, transaction.Id, cancellationToken);
+
+        // "Not now" never issues Recovery Codes.
+        return ResolveAsync(context, tenantId, transaction.Id, codes: null, cancellationToken);
     }
 
-    private async Task<MovedSignIn> ResolveAsync(CommandContext context, Guid tenantId, Guid transactionId, CancellationToken cancellationToken)
+    private async Task<MovedSignIn> ResolveAsync(
+        CommandContext context, Guid tenantId, Guid transactionId, KeyCiphertext? codes, CancellationToken cancellationToken)
     {
         var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
-        var stepVersion = await StepAsync(context, Resolve, tenantId, transactionId, cancellationToken, ("expires_at", expiresAt));
+        string[] appended = codes is null ? [SignInSteps.Passkey] : [SignInSteps.Passkey, SignInSteps.RecoveryCodesOffered];
+        var stepVersion = await StepAsync(
+            context,
+            Resolve,
+            tenantId,
+            transactionId,
+            cancellationToken,
+            ("expires_at", expiresAt),
+            ("appended", appended),
+            ("codes_ciphertext", codes?.Value));
         return new MovedSignIn(stepVersion, expiresAt);
     }
 

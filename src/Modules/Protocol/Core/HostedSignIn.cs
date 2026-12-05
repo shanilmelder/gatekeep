@@ -169,6 +169,7 @@ internal static class SignInStepResponses
 
     /// <summary>
     /// The transaction's current step, from the steps it records as passed: (Story 6.1) the Passkey offer while it is pending;
+    /// (Story 6.2) "Save your recovery codes" while a first enrolment's codes are unconfirmed;
     /// once authenticated, the redirect that resumes the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
     /// required; at Signup, Signup with <paramref name="policy"/>; after a reset request, the neutral confirmation with "Back
     /// to login", and at Forgot password, Forgot password (Story 4.11); past Login's email, the Password step while the database
@@ -196,6 +197,12 @@ internal static class SignInStepResponses
         if (transaction.PasskeyOfferPending)
         {
             return StepResponse.Passkey(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
+        }
+
+        // Story 6.2: a first enrolment's Recovery Codes stand until the User confirms them, never the redirect. No code here.
+        if (transaction.RecoveryCodesPending)
+        {
+            return StepResponse.RecoveryCodes(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
         }
 
         if (transaction.HasPassed(SignInSteps.Authenticated))
@@ -326,9 +333,9 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         var binding = SignInCookies.Read(http, ProtocolContract.TransactionCookie);
         var transaction = binding is null ? null : await services.Authentication.FindAsync(context, binding, cancellationToken);
 
-        // Story 6.1: a resume can't skip the Passkey offer. The transaction stays bound, and the browser goes back to Login, which
-        // shows the offer until it is resolved.
-        if (transaction is { PasskeyOfferPending: true, CompletedAt: null }
+        // Story 6.1: a resume can't skip the Passkey offer, nor (Story 6.2) unconfirmed Recovery Codes. The transaction stays
+        // bound, and the browser goes back to Login, which shows the step until it is done.
+        if (transaction is { CompletedAt: null } && (transaction.PasskeyOfferPending || transaction.RecoveryCodesPending)
             && transaction.ApplicationId == request.ApplicationId
             && !transaction.IsExpiredAt(services.Time.GetUtcNow()))
         {
@@ -339,6 +346,7 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
 
         if (transaction is null
             || transaction.PasskeyOfferPending
+            || transaction.RecoveryCodesPending
             || transaction.CompletedAt is not null
             || transaction.ApplicationId != request.ApplicationId
             || !SameParameters(transaction.Parameters, request.Parameters)
@@ -445,6 +453,10 @@ internal static partial class LoginEndpoints
         endpoints.MapPost(ProtocolContract.PasskeyOptionsPath, (RequestDelegate)PasskeyOptionsAsync);
         endpoints.MapPost(ProtocolContract.PasskeyPath, (RequestDelegate)PasskeyCreateAsync);
         endpoints.MapPost(ProtocolContract.PasskeySkipPath, (RequestDelegate)PasskeySkipAsync);
+
+        // Story 6.2: "Save your recovery codes" after a first enrolment.
+        endpoints.MapPost(ProtocolContract.RecoveryCodesPath, (RequestDelegate)RecoveryCodesRevealAsync);
+        endpoints.MapPost(ProtocolContract.RecoveryCodesConfirmPath, (RequestDelegate)RecoveryCodesConfirmAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -1745,6 +1757,17 @@ internal static partial class LoginEndpoints
             Http.Response.Headers.RetryAfter = Math.Max(1, (long)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
             return AnswerAsync(
                 StatusCodes.Status429TooManyRequests, StepResponse.GenericError(Tenant.Name, SignInStepResponses.TemporarilyUnavailable, TraceId));
+        }
+
+        /// <summary>
+        /// Key custody failed or didn't answer (Story 6.2): 503 Generic error <c>temporarily_unavailable</c>, with nothing kept,
+        /// since the caller never commits. Only the operation and the kind of failure are logged.
+        /// </summary>
+        public Task CustodyFailedAsync(KeyCustodyException failure)
+        {
+            Services.Logger?.LogWarning("Key custody failed for a Hosted Login request on {Operation} with {Failure}.", failure.Operation, failure.Failure);
+            return AnswerAsync(
+                StatusCodes.Status503ServiceUnavailable, StepResponse.GenericError(Tenant.Name, SignInStepResponses.TemporarilyUnavailable, TraceId));
         }
 
         /// <summary>A body Protocol can't read: 400 Generic error <c>invalid_request</c>, nothing read or written.</summary>

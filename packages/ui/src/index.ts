@@ -45,6 +45,8 @@ export { SOCIAL_MAX, SocialButtons, type SocialButtonsProps, type SocialProvider
 export { StatusIcon, type StatusIconProps, type StatusIconStatus } from './components/StatusIcon';
 // Story 6.1: the Passkey offer's ticks.
 export { TickList, type TickListProps } from './components/TickList';
+// Story 6.2: a User's Recovery Codes.
+export { RecoveryCodeList, type RecoveryCodeListProps } from './components/RecoveryCodeList';
 
 // Sign-up (Story 4.7): the inline link-styled action, the password strength meter, "Resend email" with its countdown,
 // and the password rules a browser can check, which the Admin Dashboard's policy preview lists too.

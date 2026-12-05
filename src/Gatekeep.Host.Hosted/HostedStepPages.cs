@@ -26,4 +26,10 @@ internal sealed class HostedStepPages(StepPageTemplate template) : IStepPages
         ArgumentNullException.ThrowIfNull(step);
         return StepPageTemplate.WriteJsonAsync(http, statusCode, step.ToJson(), cancellationToken);
     }
+
+    public Task WriteRevealAsync(HttpContext http, RecoveryCodesReveal reveal, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reveal);
+        return StepPageTemplate.WriteJsonAsync(http, StatusCodes.Status200OK, reveal.ToJson(), cancellationToken);
+    }
 }

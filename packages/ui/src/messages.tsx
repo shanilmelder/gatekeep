@@ -231,6 +231,17 @@ export interface Messages {
   passkeyOfferCreate: string;
   passkeyOfferNotNow: string;
   passkeyOfferFailed: string;
+  /**
+   * "Save your recovery codes" after a first Passkey (Story 6.2): heading, body, the list's name, what Copy copies, "Download
+   * .txt", the saved checkbox and the message Continue shows while it is unticked.
+   */
+  recoveryCodesTitle: string;
+  recoveryCodesBody: string;
+  recoveryCodesList: string;
+  recoveryCodesWhat: string;
+  recoveryCodesDownload: string;
+  recoveryCodesSaved: string;
+  recoveryCodesUnsaved: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1449,6 +1460,13 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   passkeyOfferCreate: 'Create passkey',
   passkeyOfferNotNow: 'Not now',
   passkeyOfferFailed: "That passkey didn't work. Try again or use another method.",
+  recoveryCodesTitle: 'Save your recovery codes',
+  recoveryCodesBody: "If you lose your device, each code works once. We won't show them again.",
+  recoveryCodesList: 'Recovery codes',
+  recoveryCodesWhat: 'recovery codes',
+  recoveryCodesDownload: 'Download .txt',
+  recoveryCodesSaved: "I've saved these codes somewhere safe",
+  recoveryCodesUnsaved: "Confirm you've saved your codes.",
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

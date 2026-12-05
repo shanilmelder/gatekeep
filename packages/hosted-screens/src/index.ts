@@ -28,3 +28,5 @@ export { StillSignedInScreen, type StillSignedInScreenProps } from './StillSigne
 export { BlockedAccountScreen, type BlockedAccountScreenProps } from './BlockedAccountScreen';
 // Story 6.1: the Passkey offer after a verified email.
 export { PasskeyOfferScreen, type PasskeyOfferScreenProps } from './PasskeyOfferScreen';
+// Story 6.2: the Recovery Codes a first Passkey issued.
+export { RecoveryCodesScreen, type RecoveryCodesScreenProps } from './RecoveryCodesScreen';

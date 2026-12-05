@@ -141,6 +141,18 @@ public static class ProtocolContract
     /// <summary>"Not now" at the Passkey offer (Story 6.1): <c>{stepVersion}</c>, answered with the redirect.</summary>
     public const string PasskeySkipPath = "/login/api/passkey/skip";
 
+    /// <summary>
+    /// "Save your recovery codes" asks for its codes (Story 6.2): <c>{stepVersion}</c>, answered with <c>{codes}</c>, the pending
+    /// set decrypted now, shown this once per request and never embedded in a page; or the current step when none is pending.
+    /// </summary>
+    public const string RecoveryCodesPath = "/login/api/recovery-codes";
+
+    /// <summary>
+    /// "Continue" at "Save your recovery codes" (Story 6.2): <c>{stepVersion, saved}</c>, answered with the redirect once
+    /// <c>saved</c> is true, else the step again with its error.
+    /// </summary>
+    public const string RecoveryCodesConfirmPath = "/login/api/recovery-codes/confirm";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -178,7 +190,9 @@ public static class ProtocolContract
     /// host's <c>IJobEnqueuer</c>, which the host must register, and hashes within <see cref="PasswordHashLimits"/>, the
     /// defaults unless the host registered its own first. Password reset (Story 4.11) counts under
     /// <see cref="PasswordResetLimits"/> and hashes through the same gate. The Passkey offer (Story 6.1) verifies its
-    /// ceremonies through the host's <c>IWebAuthnVerifier</c>, which the host must register.
+    /// ceremonies through the host's <c>IWebAuthnVerifier</c>, which the host must register. Recovery Codes (Story 6.2) are
+    /// issued, shown and confirmed through the host's <c>IKeyCustody</c>, when it registered one; without it, issuing them fails
+    /// with 503 and nothing is kept.
     /// <para>
     /// Every code flow needs S256 PKCE (FR-13). <paramref name="conformanceTenant"/>, the Tenant Subdomain
     /// <c>GATEKEEP_CONFORMANCE_TENANT</c> names (Story 4.14, AD-25), relaxes one rule for that one Tenant: while its label,
