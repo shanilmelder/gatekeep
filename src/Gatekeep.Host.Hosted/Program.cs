@@ -1,9 +1,11 @@
+using Gatekeep.Adapters.Fido2;
 using Gatekeep.Adapters.Hosting;
 using Gatekeep.Adapters.Logging;
 using Gatekeep.Host.Hosted;
 using Gatekeep.Kernel.Audit;
 using Gatekeep.Kernel.Jobs;
 using Gatekeep.Kernel.Secrets;
+using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Audit.Contracts;
 using Gatekeep.Modules.Operations.Contracts;
 using Gatekeep.Modules.Protocol.Contracts;
@@ -48,6 +50,8 @@ builder.Services.AddSingleton<IAuditAppender>(AuditContract.CreateAppender());
 // link under the Tenant's payload key (host-hosted.hcl), and the database lets gk_hosted enqueue only notification types.
 builder.Services.AddSingleton<IJobEnqueuer>(provider =>
     OperationsContract.CreateEnqueuer(OperationsContract.ProductionRegistry, provider.GetService<IKeyCustody>()));
+// Story 6.1: the Passkey offer's ceremonies, through the stateless Fido2 adapter. The RP is always the resolved Tenant's.
+builder.Services.AddSingleton<IWebAuthnVerifier>(Fido2WebAuthn.Create());
 // Story 4.14: the conformance Tenant, if one is named, whose code flows may leave out PKCE while it is labelled Dev.
 builder.Services.AddGatekeepProtocol(
     services => services.GetRequiredService<HostDatabases>()["Hosted"],

@@ -19,6 +19,8 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// <see cref="Authenticated"/>. From Story 4.9 a transaction at <see cref="Identifier"/> stands at the Password step, and
 /// the correct password of a User whose email isn't verified records <see cref="Registered"/> after it. From Story 4.11,
 /// "Forgot password?" records <see cref="Reset"/> after <see cref="Identifier"/>, and a reset request <see cref="ResetSent"/>.
+/// From Story 6.1, a verified sign-up's authentication may record <see cref="PasskeyOffered"/> with it, and the offer's
+/// resolution <see cref="Passkey"/>.
 /// </summary>
 public static class SignInSteps
 {
@@ -45,6 +47,15 @@ public static class SignInSteps
 
     /// <summary>A credential step authenticated the User, and a Session was issued.</summary>
     public const string Authenticated = "authenticated";
+
+    /// <summary>
+    /// Story 6.1: a sign-up's verified email authenticated the User while the Tenant offers a Passkey, recorded with
+    /// <see cref="Authenticated"/>: the transaction stands at the Passkey offer until <see cref="Passkey"/> resolves it.
+    /// </summary>
+    public const string PasskeyOffered = "passkey_offered";
+
+    /// <summary>Story 6.1: the Passkey offer was resolved, by a created Passkey or "Not now".</summary>
+    public const string Passkey = "passkey";
 }
 
 /// <summary>
@@ -56,6 +67,8 @@ public static class SignInSteps
 /// <param name="CompletedAt">When the authorization request it was for completed; a completed transaction is never used again.</param>
 /// <param name="SignupUserId">The User its sign-up registered (Story 4.7); null for an address already verified, which gets nothing.</param>
 /// <param name="SignupCredentialId">The pending credential its sign-up made (Story 4.7). Only that credential's activation signs this transaction in.</param>
+/// <param name="PasskeyChallengeSha256">The SHA-256 of a pending Passkey registration's challenge (Story 6.1), or null with none.</param>
+/// <param name="PasskeyChallengeExpiresAt">When that challenge expires (Story 6.1), or null with none.</param>
 public sealed record SignInTransaction(
     Guid Id,
     Guid ApplicationId,
@@ -67,10 +80,19 @@ public sealed record SignInTransaction(
     DateTimeOffset ExpiresAt,
     DateTimeOffset? CompletedAt,
     Guid? SignupUserId = null,
-    Guid? SignupCredentialId = null)
+    Guid? SignupCredentialId = null,
+    byte[]? PasskeyChallengeSha256 = null,
+    DateTimeOffset? PasskeyChallengeExpiresAt = null)
 {
     /// <summary>Whether <paramref name="step"/> has passed.</summary>
     public bool HasPassed(string step) => CompletedSteps.Contains(step, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether it stands at the Passkey offer (Story 6.1): authenticated with the offer recorded, and not yet resolved. Until
+    /// then its current step is the offer, never the redirect.
+    /// </summary>
+    public bool PasskeyOfferPending =>
+        HasPassed(SignInSteps.Authenticated) && HasPassed(SignInSteps.PasskeyOffered) && !HasPassed(SignInSteps.Passkey);
 
     /// <summary>Whether its sliding life has run out at <paramref name="now"/>.</summary>
     public bool IsExpiredAt(DateTimeOffset now) => ExpiresAt <= now;

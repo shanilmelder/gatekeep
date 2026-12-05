@@ -1,10 +1,11 @@
 // Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3): Continue, Keep going, sign-up's, the Password step's, reset's,
-// Log out and Set password. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
+// Log out and Set password, and from Story 6.1 the Passkey offer's. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
 // with a step, which the client renders as it renders the page's own. The browser sends the Origin and the HttpOnly
 // transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
 // password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's.
 
 import { invalidStep, parseStep, type Step } from './step';
+import type { PasskeyCredential } from './webauthn';
 
 /** Login's identifier step. */
 export const IDENTIFIER_PATH = '/login/api/identifier';
@@ -57,6 +58,11 @@ export const LOGOUT_PATH = '/login/api/logout';
 /** Story 5.3: "Set password" on an Admin-created User's setup link page, with the link-bound CSRF token. */
 export const SETUP_COMPLETE_PATH = '/login/api/setup/complete';
 
+/** Story 6.1: the Passkey offer's options request, its create request and its "Not now". */
+export const PASSKEY_OPTIONS_PATH = '/login/api/passkey/options';
+export const PASSKEY_PATH = '/login/api/passkey';
+export const PASSKEY_SKIP_PATH = '/login/api/passkey/skip';
+
 /** The header the CSRF token goes in. */
 export const CSRF_HEADER = 'X-Gatekeep-CSRF';
 
@@ -80,7 +86,10 @@ type ApiPath =
   | typeof RESET_COMPLETE_PATH
   | typeof RESET_NEW_LINK_PATH
   | typeof LOGOUT_PATH
-  | typeof SETUP_COMPLETE_PATH;
+  | typeof SETUP_COMPLETE_PATH
+  | typeof PASSKEY_OPTIONS_PATH
+  | typeof PASSKEY_PATH
+  | typeof PASSKEY_SKIP_PATH;
 
 async function post(path: ApiPath, body: object, csrfToken: string, tenant: string): Promise<Step> {
   let response: Response;
@@ -193,4 +202,19 @@ export function postLogout(
 ): Promise<Step> {
   const { idTokenHint, postLogoutRedirectUri, state, clientId } = parameters;
   return post(LOGOUT_PATH, { idTokenHint, postLogoutRedirectUri, state, clientId }, csrfToken, tenant);
+}
+
+/** Story 6.1: "Create passkey"'s options, at the Passkey step's version. The answer carries them, or says it didn't work. */
+export function postPasskeyOptions(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(PASSKEY_OPTIONS_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.1: the credential the browser created, as JSON with its binary values as base64url, for the server to verify. */
+export function postPasskey(stepVersion: number, credential: PasskeyCredential, csrfToken: string, tenant: string): Promise<Step> {
+  return post(PASSKEY_PATH, { stepVersion, credential }, csrfToken, tenant);
+}
+
+/** Story 6.1: the Passkey offer's "Not now". */
+export function postPasskeySkip(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(PASSKEY_SKIP_PATH, { stepVersion }, csrfToken, tenant);
 }

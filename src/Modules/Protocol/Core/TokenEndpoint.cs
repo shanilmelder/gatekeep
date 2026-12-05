@@ -48,8 +48,12 @@ internal sealed class TokenEndpointServices(
     IPasswordReset? passwordReset = null,
     PasswordResetLimits? passwordResetLimits = null,
     bool credentialStepOffered = false,
-    IAccountSetup? accountSetup = null)
+    IAccountSetup? accountSetup = null,
+    IPasskeyOffer? passkeyOffer = null)
 {
+    /// <summary>Hosted Login's Passkey offer after a sign-up's verified email (Story 6.1).</summary>
+    public IPasskeyOffer PasskeyOffer { get; } = passkeyOffer ?? throw new ArgumentNullException(nameof(passkeyOffer));
+
     /// <summary>An Admin-created User's first password from an account setup link (Story 5.3), sharing sign-up's hashing gate.</summary>
     public IAccountSetup AccountSetup { get; } = accountSetup ?? throw new ArgumentNullException(nameof(accountSetup));
 

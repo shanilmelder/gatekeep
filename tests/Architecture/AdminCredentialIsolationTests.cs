@@ -15,7 +15,8 @@ namespace Gatekeep.Tests.Architecture;
 /// block mark and Session revocation (a Session's public ID and a family's Session), Story 5.5's deletion mark, and Story 5.8's
 /// data export exemption (a User's Admin mark and accepted terms, a password's times, a password history count by
 /// <c>tenant_id</c> and <c>user_id</c>, a Session's <c>end_reason</c>, and a family's scopes and creation time; never a hash,
-/// subject or token), and Story 5.9's erase mark, which hold no credential; and neither Admins nor the Fido2 adapter reaches
+/// subject or token), Story 5.9's erase mark, and Story 6.1's export read of a Passkey's kind, times and backup state, which
+/// hold no credential; and neither Admins nor the Fido2 adapter reaches
 /// those modules, directly or through another module, in the edge list the build enforces.
 /// </summary>
 public class AdminCredentialIsolationTests
@@ -57,9 +58,10 @@ public class AdminCredentialIsolationTests
             // when a User was deleted. Story 5.8: a User's data export reads the Admin mark and accepted terms, a password's
             // creation and update times, the count of earlier passwords by User, a Session's end reason and a family's scopes
             // and creation time; never a hash, subject, token or properties. Story 5.9: Erase reads and sets when a User's
-            // erasure was asked for. Each table's exemptions are merged, so one named
+            // erasure was asked for. Story 6.1: the export lists a User's Passkeys by kind, times and backup state, never a
+            // credential byte. Each table's exemptions are merged, so one named
             // twice must match them all.
-            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants, UserExportGrants, UserEraseGrants }
+            var exemptions = new[] { RevocationGrants, UserSearchGrants, UserCreateGrants, UserBlockGrants, UserDeleteGrants, UserExportGrants, UserEraseGrants, PasskeyExportGrants }
                 .Where(e => e.ContainsKey(name))
                 .ToList();
             if (exemptions.Count != 0)
@@ -152,6 +154,15 @@ public class AdminCredentialIsolationTests
     private static readonly Dictionary<string, string[]> UserEraseGrants = new(StringComparer.Ordinal)
     {
         ["user"] = ["SELECT erase_requested_at", "UPDATE erase_requested_at"],
+    };
+
+    /// <summary>
+    /// Story 6.1's named exemption: a User's data export lists its Passkeys by kind, times and backup state, by
+    /// <c>tenant_id</c> and <c>user_id</c>. Never a credential ID, public key, AAGUID, signature counter or transport, and no write.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> PasskeyExportGrants = new(StringComparer.Ordinal)
+    {
+        ["webauthn_credential"] = ["SELECT backed_up,created_at,kind,last_used_at,tenant_id,user_id"],
     };
 
     /// <summary>Story 5.3: gk_admin's only table-level grant on a User module table, sorted.</summary>

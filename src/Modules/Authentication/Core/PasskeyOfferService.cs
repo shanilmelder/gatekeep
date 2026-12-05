@@ -1,0 +1,231 @@
+using System.Data.Common;
+using System.Security.Cryptography;
+using Gatekeep.Kernel.Audit;
+using Gatekeep.Kernel.Jobs;
+using Gatekeep.Kernel.Limits;
+using Gatekeep.Kernel.Persistence;
+using Gatekeep.Kernel.WebAuthn;
+using Gatekeep.Modules.Authentication.Contracts;
+using Gatekeep.Modules.Identity.Contracts;
+using Gatekeep.Modules.Notifications.Contracts;
+using Gatekeep.Modules.Sessions.Contracts;
+
+namespace Gatekeep.Modules.Authentication.Core;
+
+/// <summary>
+/// Hosted Login's Passkey offer (Story 6.1). The challenge lives on the sign-in transaction, as its SHA-256 with its expiry;
+/// the User is the one the transaction's live Session is for, so the offer reaches only the account that just verified.
+/// </summary>
+internal sealed class PasskeyOfferService(
+    TimeProvider time,
+    ISessions sessions,
+    IPasskeys passkeys,
+    IJobEnqueuer enqueuer,
+    IWebAuthnVerifier verifier) : IPasskeyOffer
+{
+    private const int ChallengeBytes = 32;
+
+    // Only a live transaction at the offer: authenticated, offered and not yet resolved.
+    private const string AtOffer =
+        """
+        tenant_id = @tenant_id AND id = @id AND completed_at IS NULL
+          AND @offered = ANY (completed_steps) AND NOT (@resolved = ANY (completed_steps))
+        """;
+
+    private const string StoreChallenge =
+        $"""
+        UPDATE signin_transaction
+        SET passkey_challenge_sha256 = @challenge, passkey_challenge_expires_at = @challenge_expires_at
+        WHERE {AtOffer}
+        RETURNING step_version
+        """;
+
+    private const string ClearChallenge =
+        $"""
+        UPDATE signin_transaction
+        SET passkey_challenge_sha256 = NULL, passkey_challenge_expires_at = NULL
+        WHERE {AtOffer}
+        RETURNING step_version
+        """;
+
+    private const string Resolve =
+        $"""
+        UPDATE signin_transaction
+        SET completed_steps = array_append(completed_steps, @resolved),
+            passkey_challenge_sha256 = NULL, passkey_challenge_expires_at = NULL,
+            step_version = step_version + 1, expires_at = @expires_at
+        WHERE {AtOffer}
+        RETURNING step_version
+        """;
+
+    private readonly TimeProvider _time = time ?? throw new ArgumentNullException(nameof(time));
+    private readonly ISessions _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
+    private readonly IPasskeys _passkeys = passkeys ?? throw new ArgumentNullException(nameof(passkeys));
+    private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
+    private readonly IWebAuthnVerifier _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
+
+    public async Task<WebAuthnCreationOptions?> BeginAsync(
+        CommandContext context, SignInTransaction transaction, WebAuthnRelyingParty relyingParty, CancellationToken cancellationToken)
+    {
+        var tenantId = RequireOffer(context, transaction);
+        ArgumentNullException.ThrowIfNull(relyingParty);
+
+        if (await AccountAsync(context, transaction, cancellationToken) is not { } account)
+        {
+            return null;
+        }
+
+        var challenge = RandomNumberGenerator.GetBytes(ChallengeBytes);
+        var options = _verifier.BeginRegistration(
+            new WebAuthnRegistrationBegin(relyingParty, UserOf(account), account.Credentials, challenge));
+
+        await StepAsync(
+            context,
+            StoreChallenge,
+            tenantId,
+            transaction.Id,
+            cancellationToken,
+            ("challenge", SHA256.HashData(challenge)),
+            ("challenge_expires_at", _time.GetUtcNow() + SecurityLimits.WebAuthnChallengeLifetime));
+        return options;
+    }
+
+    public async Task<PasskeyOfferResult> FinishAsync(
+        CommandContext context,
+        SignInTransaction transaction,
+        WebAuthnRelyingParty relyingParty,
+        WebAuthnAttestation? attestation,
+        CancellationToken cancellationToken)
+    {
+        var tenantId = RequireOffer(context, transaction);
+        ArgumentNullException.ThrowIfNull(relyingParty);
+
+        // The challenge is consumed whatever the result: a second answer to it is refused.
+        var stepVersion = await StepAsync(context, ClearChallenge, tenantId, transaction.Id, cancellationToken);
+        var refused = new PasskeyOfferResult(PasskeyOfferStatus.Refused, stepVersion, transaction.ExpiresAt);
+
+        if (attestation is null
+            || transaction.PasskeyChallengeSha256 is not { } challengeSha256
+            || transaction.PasskeyChallengeExpiresAt is not { } challengeExpiresAt
+            || challengeExpiresAt <= _time.GetUtcNow())
+        {
+            return refused;
+        }
+
+        if (await AccountAsync(context, transaction, cancellationToken) is not { } account)
+        {
+            return refused;
+        }
+
+        var result = await _verifier.FinishRegistrationAsync(
+            new WebAuthnRegistrationFinish(relyingParty, UserOf(account), account.Credentials, challengeSha256, attestation),
+            cancellationToken);
+
+        // Registration requires user verification; a credential without it is refused as the verifier would.
+        if (result.Credential is not { UserVerified: true } credential)
+        {
+            return refused;
+        }
+
+        if (await _passkeys.AddAsync(context, account.UserId, credential, cancellationToken) != PasskeyAddStatus.Added)
+        {
+            return refused;
+        }
+
+        // A new credential ends every other Session and Token Family of the User, never the one creating it.
+        await _sessions.RevokeAccessAsync(
+            context,
+            new RevocationScope.User(account.UserId),
+            exceptSessionId: transaction.AuthenticatedSessionId,
+            RevocationReason.CredentialChange,
+            Actor.User(account.UserId),
+            cancellationToken);
+        await _enqueuer.EnqueueAsync(
+            context,
+            NotificationsContract.SendEmailJob,
+            NotificationsContract.EmailPayload(account.UserId, NotificationsContract.SecurityNotificationTemplate),
+            runAfter: null,
+            cancellationToken);
+
+        var moved = await ResolveAsync(context, tenantId, transaction.Id, cancellationToken);
+        return new PasskeyOfferResult(PasskeyOfferStatus.Created, moved.StepVersion, moved.ExpiresAt);
+    }
+
+    public Task<MovedSignIn> SkipAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
+    {
+        var tenantId = RequireOffer(context, transaction);
+        return ResolveAsync(context, tenantId, transaction.Id, cancellationToken);
+    }
+
+    private async Task<MovedSignIn> ResolveAsync(CommandContext context, Guid tenantId, Guid transactionId, CancellationToken cancellationToken)
+    {
+        var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
+        var stepVersion = await StepAsync(context, Resolve, tenantId, transactionId, cancellationToken, ("expires_at", expiresAt));
+        return new MovedSignIn(stepVersion, expiresAt);
+    }
+
+    /// <summary>The live account of the transaction's live Session, or null when either is gone.</summary>
+    private async Task<PasskeyAccount?> AccountAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
+    {
+        if (transaction.AuthenticatedSessionId is not { } sessionId
+            || await _sessions.FindLiveAsync(context, sessionId, cancellationToken) is not { } session)
+        {
+            return null;
+        }
+
+        return await _passkeys.FindAccountAsync(context, session.UserId, cancellationToken);
+    }
+
+    /// <summary>The account as an authenticator shows it: its email, never an internal ID.</summary>
+    private static WebAuthnUser UserOf(PasskeyAccount account)
+    {
+        var name = string.IsNullOrEmpty(account.Email) ? "Account" : account.Email;
+        return new WebAuthnUser(account.Handle, name, name);
+    }
+
+    private static Guid RequireOffer(CommandContext context, SignInTransaction transaction)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(transaction);
+        var tenantId = context.TenantId
+            ?? throw new InvalidOperationException("A Passkey offer is reached only in a Tenant context.");
+        if (!transaction.PasskeyOfferPending || transaction.CompletedAt is not null)
+        {
+            throw new InvalidOperationException("The sign-in transaction isn't at the Passkey offer.");
+        }
+
+        return tenantId;
+    }
+
+    private static async Task<int> StepAsync(
+        CommandContext context,
+        string sql,
+        Guid tenantId,
+        Guid transactionId,
+        CancellationToken cancellationToken,
+        params (string Name, object? Value)[] parameters)
+    {
+        await using var command = context.CreateCommand();
+        command.CommandText = sql;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", transactionId);
+        Add(command, "offered", SignInSteps.PasskeyOffered);
+        Add(command, "resolved", SignInSteps.Passkey);
+        foreach (var (name, value) in parameters)
+        {
+            Add(command, name, value);
+        }
+
+        return await command.ExecuteScalarAsync(cancellationToken) is int version
+            ? version
+            : throw new InvalidOperationException("The sign-in transaction isn't at the Passkey offer.");
+    }
+
+    private static void Add(DbCommand command, string name, object? value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value ?? DBNull.Value;
+        command.Parameters.Add(parameter);
+    }
+}

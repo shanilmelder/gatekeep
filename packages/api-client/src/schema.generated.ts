@@ -772,6 +772,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenantId}/settings/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The path Tenant's Passkey settings: whether Hosted Login's Passkey offer after email verification is off.
+         * @description Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. promptOff is false, so the offer shows, until a Tenant turns it off. It writes nothing and holds no credential data. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        get: operations["GetTenantPasskeySettings"];
+        /**
+         * Turn Hosted Login's Passkey offer after email verification on or off for the path Tenant.
+         * @description Editors and Owners, and machine principals allowed tenant.settings.manage, in an active Tenant. promptOff is required: true stops Hosted Login offering a Passkey after a sign-up's email is verified, false offers it. A change writes tenancy.tenant.settings_updated on the Tenant's own Log, targeting the Tenant and recording no value; an unchanged save writes nothing and is 200. No other setting changes. The answer is the settings as GET gives them. A body that isn't JSON, is over 1024 bytes, lacks promptOff or has it of the wrong type is 400 tenant_settings_invalid. A Tenant that isn't active is 409 tenant_not_active. A malformed, unknown or role-less Tenant, and a Viewer, is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        put: operations["SetTenantPasskeySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{tenantId}/applications": {
         parameters: {
             query?: never;
@@ -1367,7 +1391,7 @@ export interface paths {
         put?: never;
         /**
          * Export what the path Tenant holds about one of its Users, as a JSON download.
-         * @description Tenant Owners, and machine principals that hold tenant.user_data.export; no fresh assertion and no body. First, in its own transaction, it locks the live User and writes identity.user.exported by the caller, the User as target, with no detail; only once that has committed is any of the document read, so no disclosure goes unlogged. Then it reads the User's current state and streams the document, format gatekeep.user-export.v1, as it reads it: the User's profile and status, its active password's Connection and times and how many earlier passwords are kept, its Roles and effective Permissions as GET /users/{userId}/roles gives them, every Session row it has, live and ended, newest first, each with its Token Families (Application, scopes, status, creation time), and every retained Log event whose Actor or target it is, newest first, this export's own included. A Log event's detail (IP address, User-Agent, email) is given only for an event the User itself caused, and only when the caller also holds tenant.log_detail.read, as in the Log; other Actors are named by public ID only, never their detail. Public IDs carry their prefixes, times are RFC 3339 UTC and absent values are null. It holds no password or hash, Session identifier or hash, token, reference ID, payload, link, code or secret. The answer is 200 application/json with Cache-Control: no-store and Content-Disposition naming the file; no copy is kept in any table, file or cache, and nothing of it is logged. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one is the same 404 not_found, and nothing is written; a User deleted between the event and the read is 404 before any of the body is sent. A failure to write the event is 503 with no body. An Editor or Viewer is 403 access_denied, audited as every Tenant capability refusal is.
+         * @description Tenant Owners, and machine principals that hold tenant.user_data.export; no fresh assertion and no body. First, in its own transaction, it locks the live User and writes identity.user.exported by the caller, the User as target, with no detail; only once that has committed is any of the document read, so no disclosure goes unlogged. Then it reads the User's current state and streams the document, format gatekeep.user-export.v1, as it reads it: the User's profile and status, its active password's Connection and times and how many earlier passwords are kept, its Passkeys (kind, creation and last use times, whether backed up; never a credential ID or public key), its Roles and effective Permissions as GET /users/{userId}/roles gives them, every Session row it has, live and ended, newest first, each with its Token Families (Application, scopes, status, creation time), and every retained Log event whose Actor or target it is, newest first, this export's own included. A Log event's detail (IP address, User-Agent, email) is given only for an event the User itself caused, and only when the caller also holds tenant.log_detail.read, as in the Log; other Actors are named by public ID only, never their detail. Public IDs carry their prefixes, times are RFC 3339 UTC and absent values are null. It holds no password or hash, Session identifier or hash, token, reference ID, payload, link, code or secret. The answer is 200 application/json with Cache-Control: no-store and Content-Disposition naming the file; no copy is kept in any table, file or cache, and nothing of it is logged. A userId that isn't a usr_ ID, names no User of this Tenant, another Tenant's or a deleted one is the same 404 not_found, and nothing is written; a User deleted between the event and the read is 404 before any of the body is sent. A failure to write the event is 503 with no body. An Editor or Viewer is 403 access_denied, audited as every Tenant capability refusal is.
          */
         post: operations["ExportUserData"];
         delete?: never;
@@ -1962,6 +1986,9 @@ export interface components {
             /** @enum {string} */
             label: "dev" | "staging" | "prod";
         };
+        SetTenantPasskeySettingsRequest: {
+            promptOff?: null | boolean;
+        };
         SetTenantSettingsRequest: {
             termsUrl?: null | string;
             emailVerificationOff?: null | boolean;
@@ -2051,6 +2078,9 @@ export interface components {
             events: components["schemas"]["TenantLogEventResponse"][];
             nextCursor: null | string;
         };
+        TenantPasskeySettingsResponse: {
+            promptOff: boolean;
+        };
         TenantResponse: {
             id: string;
             name: string;
@@ -2101,6 +2131,7 @@ export interface components {
             password: null | components["schemas"]["UserExportPasswordResponse"];
             /** Format: int64 */
             passwordHistoryCount: number;
+            passkeys: components["schemas"]["UserExportPasskeyResponse"][];
         };
         UserExportLogDetailResponse: {
             ipAddress: null | string;
@@ -2114,6 +2145,12 @@ export interface components {
             actor: components["schemas"]["UserExportReferenceResponse"];
             target: null | components["schemas"]["UserExportReferenceResponse"];
             detail: null | components["schemas"]["UserExportLogDetailResponse"];
+        };
+        UserExportPasskeyResponse: {
+            kind: string;
+            createdAt: string;
+            lastUsedAt: null | string;
+            backedUp: boolean;
         };
         UserExportPasswordResponse: {
             /** @enum {string} */
@@ -4748,6 +4785,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TenantSettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetTenantPasskeySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPasskeySettingsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SetTenantPasskeySettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTenantPasskeySettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPasskeySettingsResponse"];
                 };
             };
             /** @description Bad Request */

@@ -971,6 +971,45 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        // Story 6.1: the Passkeys page's one switch, apart from the settings card, whose contract is unchanged.
+        app.MapGet("/api/v1/tenants/{tenantId}/settings/passkeys", static (HttpContext context, AdminApiServices services) => TenantSettingsApi.GetPasskeysAsync(context, services))
+            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
+            .WithName("GetTenantPasskeySettings")
+            .WithTags(TenantTag)
+            .WithSummary("The path Tenant's Passkey settings: whether Hosted Login's Passkey offer after email verification is off.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. promptOff is false, so the offer shows, " +
+                "until a Tenant turns it off. It writes nothing and holds no credential data. A malformed, unknown or role-less " +
+                "Tenant is 403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces<TenantPasskeySettingsResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPut("/api/v1/tenants/{tenantId}/settings/passkeys", static (HttpContext context, AdminApiServices services) => TenantSettingsApi.SetPasskeysAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantSettingsManage),
+                new JsonRequestBody(typeof(SetTenantPasskeySettingsRequest)))
+            .WithName("SetTenantPasskeySettings")
+            .WithTags(TenantTag)
+            .WithSummary("Turn Hosted Login's Passkey offer after email verification on or off for the path Tenant.")
+            .WithDescription(
+                "Editors and Owners, and machine principals allowed tenant.settings.manage, in an active Tenant. promptOff is " +
+                "required: true stops Hosted Login offering a Passkey after a sign-up's email is verified, false offers it. A " +
+                "change writes tenancy.tenant.settings_updated on the Tenant's own Log, targeting the Tenant and recording no " +
+                "value; an unchanged save writes nothing and is 200. No other setting changes. The answer is the settings as GET " +
+                "gives them. A body that isn't JSON, is over 1024 bytes, lacks promptOff or has it of the wrong type is 400 " +
+                "tenant_settings_invalid. A Tenant that isn't active is 409 tenant_not_active. A malformed, unknown or role-less " +
+                "Tenant, and a Viewer, is 403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces<TenantPasskeySettingsResponse>(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            // tenant_not_active, and the request checks' tenant_mismatch, which every state-changing Tenant route declares.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/api/v1/tenants/{tenantId}/applications", static (HttpContext context, AdminApiServices services) => ApplicationsApi.ListAsync(context, services))
             .WithMetadata(
                 TenantApiEndpoint.Instance,
@@ -1924,7 +1963,8 @@ internal static class AdminApi
                 "target, with no detail; only once that has committed is any of the document read, so no disclosure goes " +
                 "unlogged. Then it reads the User's current state and streams the document, format gatekeep.user-export.v1, as " +
                 "it reads it: the User's profile and status, its active password's Connection and times and how many earlier " +
-                "passwords are kept, its Roles and effective Permissions as GET /users/{userId}/roles gives them, every Session " +
+                "passwords are kept, its Passkeys (kind, creation and last use times, whether backed up; never a credential ID or " +
+                "public key), its Roles and effective Permissions as GET /users/{userId}/roles gives them, every Session " +
                 "row it has, live and ended, newest first, each with its Token Families (Application, scopes, status, creation " +
                 "time), and every retained Log event whose Actor or target it is, newest first, this export's own included. A Log " +
                 "event's detail (IP address, User-Agent, email) is given only for an event the User itself caused, and only when " +

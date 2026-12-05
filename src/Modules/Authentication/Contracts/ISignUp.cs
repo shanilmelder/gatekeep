@@ -120,16 +120,18 @@ public sealed record SignUpResult(
 
 /// <summary>
 /// "I've verified — continue" (Story 4.7): the transaction's step version and expiry, and the Session once the User's email
-/// is verified. Story 5.4: <see cref="Blocked"/> when an Admin blocked the User meanwhile, with no Session.
+/// is verified. Story 5.4: <see cref="Blocked"/> when an Admin blocked the User meanwhile, with no Session. Story 6.1:
+/// <see cref="PasskeyOffered"/> when the authentication recorded the Passkey offer, which the transaction now stands at.
 /// </summary>
-public sealed record ContinuedSignUp(int StepVersion, DateTimeOffset ExpiresAt, StartedSession? Session, bool Blocked);
+public sealed record ContinuedSignUp(int StepVersion, DateTimeOffset ExpiresAt, StartedSession? Session, bool Blocked, bool PasskeyOffered = false);
 
 /// <summary>
 /// A verification link's use (Story 4.7): whether it verified, and the Session started when it was opened in the browser
 /// that signed up. Story 5.4: <see cref="Blocked"/> when that browser's User is blocked, so no Session started; the email
-/// is verified all the same.
+/// is verified all the same. Story 6.1: <see cref="PasskeyOffered"/> when that Session's authentication recorded the
+/// Passkey offer, which the transaction now stands at.
 /// </summary>
-public sealed record LinkVerification(bool Verified, StartedSession? Session, bool Blocked, int? StepVersion = null);
+public sealed record LinkVerification(bool Verified, StartedSession? Session, bool Blocked, int? StepVersion = null, bool PasskeyOffered = false);
 
 /// <summary>
 /// Sign-up and email verification through Hosted Login (Story 4.7, FR-17, FR-18), each call one command in the caller's

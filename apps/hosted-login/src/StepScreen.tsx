@@ -11,6 +11,7 @@ import {
   LogoutScreen,
   StillSignedInScreen,
   PasswordChangedScreen,
+  PasskeyOfferScreen,
   PasswordScreen,
   ResetPasswordScreen,
   SignupScreen,
@@ -72,6 +73,8 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.loggedOutTitle;
     case 'blocked':
       return messages.blockedTitle;
+    case 'passkey':
+      return messages.passkeyOfferTitle;
   }
 }
 
@@ -116,6 +119,9 @@ export interface StepControls {
   /** Story 4.13: the logout confirmation's "Log out", and its "Stay signed in". */
   onLogOut: () => void;
   onStay: () => void;
+  /** Story 6.1: the Passkey offer's "Create passkey", which opens the browser's sheet, and its "Not now". */
+  onPasskeyCreate: () => void;
+  onPasskeySkip: () => void;
   /** "Stay signed in" with no page to go back to: the confirmation becomes "You're still signed in.". */
   stayed: boolean;
   pending: boolean;
@@ -281,6 +287,16 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
     case 'blocked':
       // Story 5.4: no action; only the Tenant's Admin can unblock the User.
       return <BlockedAccountScreen tenant={{ name: step.data.tenant }} />;
+    case 'passkey':
+      return (
+        <PasskeyOfferScreen
+          tenant={{ name: step.data.tenant }}
+          onCreate={controls.onPasskeyCreate}
+          onNotNow={controls.onPasskeySkip}
+          error={step.data.error === 'passkey_failed' ? messages.passkeyOfferFailed : undefined}
+          pending={controls.pending}
+        />
+      );
     case 'redirect':
       // The page is leaving by a top-level GET: nothing to show meanwhile.
       return null;
@@ -302,7 +318,7 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
   return title;
 }
 
-/** Whether the step shows a failed submit: a field error, or "We haven't seen that yet". */
+/** Whether the step shows a failed submit: a field error, "We haven't seen that yet", or (Story 6.1) a passkey that didn't work. */
 export function isFailed(step: Step): boolean {
   return (
     (step.step === 'login' ||
@@ -311,7 +327,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'verify_email' ||
       step.step === 'forgot_password' ||
       step.step === 'reset_password' ||
-      step.step === 'set_password') &&
+      step.step === 'set_password' ||
+      step.step === 'passkey') &&
     step.data.error !== null
   );
 }

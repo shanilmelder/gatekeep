@@ -4,6 +4,7 @@ using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.RateLimiting;
 using Gatekeep.Kernel.Secrets;
+using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Core;
 using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
@@ -116,6 +117,20 @@ public static class AuthenticationContract
             DirectoryContract.CreateDirectory(audit, time),
             enqueuer,
             gate ?? throw new ArgumentNullException(nameof(gate)));
+
+    /// <summary>
+    /// Hosted Login's Passkey offer after a sign-up's verified email (Story 6.1) over the Kernel audit port. Ceremonies are
+    /// verified by <paramref name="verifier"/>, the host's stateless WebAuthn adapter; the challenge expires by
+    /// <paramref name="time"/>. The security notice is enqueued through <paramref name="enqueuer"/>, and access ends
+    /// through Sessions' own <c>ISessions</c>; the Passkey is stored by Identity.
+    /// </summary>
+    public static IPasskeyOffer CreatePasskeyOffer(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IWebAuthnVerifier verifier) =>
+        new PasskeyOfferService(
+            time,
+            SessionsContract.CreateSessions(audit, time),
+            IdentityContract.CreatePasskeys(audit),
+            enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)),
+            verifier ?? throw new ArgumentNullException(nameof(verifier)));
 
     /// <summary>
     /// An Admin-created User's first password through Hosted Login (Story 5.3) over the Kernel audit port, from the account

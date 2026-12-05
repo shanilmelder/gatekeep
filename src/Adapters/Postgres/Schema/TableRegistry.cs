@@ -323,6 +323,7 @@ public static class TableRegistry
         // Story 5.8: a User's data export, as gk_admin, also reads the Admin mark and the terms the User accepted.
         // Story 5.9: Erase, as gk_admin, reads and sets erase_requested_at with deleted_at; the identity.user.purge Operation,
         // as gk_worker, reads it to also erase a marked User's Log detail. gk_hosted never writes it.
+        // Story 6.1: a User's WebAuthn user handle, which gk_hosted reads through its table SELECT; user_guard_update keeps it.
         new("user", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select],
@@ -394,6 +395,20 @@ public static class TableRegistry
             // Story 5.3: and which User a link names, so the purge keeps a User a live setup link still names.
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "credential_id", "expires_at", "user_id"])],
         }, RowGuard),
+        // Story 6.1: a User's WebAuthn credentials, Passkeys for now. Host.Hosted reads and inserts them and updates only their
+        // counter and last use; a Tenant's deletion and a deleted User's purge, as gk_worker, delete them, reading only the
+        // references their WHEREs name; a User's data export, as gk_admin, reads a Passkey's kind, times and backup state, never
+        // its credential ID or public key.
+        new("webauthn_credential", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
+        {
+            [Hosted] = [Select, Insert],
+            [Worker] = [Delete],
+        }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
+        {
+            [Hosted] = [new ColumnGrant(Update, ["sign_count", "last_used_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
+            [Admin] = [new ColumnGrant(Select, ["tenant_id", "user_id", "kind", "created_at", "last_used_at", "backed_up"])],
+        }, RowGuard),
         // Story 9.3: a Signing Key revocation, as gk_admin, may also end every Session of its Tenant by the
         // one revocation path, reading only the columns its WHERE names and setting only the end. Story 4.3:
         // the expired-state purge, as gk_worker, reads only whether a Session is over. Story 5.2: the User detail, as
@@ -455,6 +470,7 @@ public static class TableRegistry
         // Story 4.2: gk_hosted binds, slides and moves a transaction on (step_version, identifier,
         // authenticated_session_id, completed_at) through its table grants; it still deletes nothing. Story 4.7: a
         // sign-up records its User and pending credential (signup_user_id, signup_credential_id) the same way.
+        // Story 6.1: and a pending Passkey registration's challenge hash and expiry.
         new("signin_transaction", TableClass.Tenant, "Authentication", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Update],

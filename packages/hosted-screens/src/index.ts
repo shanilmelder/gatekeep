@@ -26,3 +26,5 @@ export { LogoutScreen, type LogoutScreenProps } from './LogoutScreen';
 export { StillSignedInScreen, type StillSignedInScreenProps } from './StillSignedInScreen';
 // Story 5.4: an Admin blocked the User.
 export { BlockedAccountScreen, type BlockedAccountScreenProps } from './BlockedAccountScreen';
+// Story 6.1: the Passkey offer after a verified email.
+export { PasskeyOfferScreen, type PasskeyOfferScreenProps } from './PasskeyOfferScreen';

@@ -57,6 +57,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `directory.role.updated` | Directory | Success | A Role's name or description was changed. Names the Role only. A save that changes nothing writes no event. | None |
 | `directory.user.role_assigned` | Directory | Success | A Role was assigned to a User: their next token for an API with RBAC on carries its Permissions. Names the User only. | None |
 | `directory.user.role_removed` | Directory | Success | A Role was removed from a User, or deleted while the User held it: their next token or refresh no longer carries its Permissions. Names the User only. | None |
+| `identity.passkey.created` | Identity | Success | A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data. | Factor events |
 | `identity.password.reset` | Identity | Success | A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target. | Password resets |
 | `identity.user.blocked` | Identity | Success | An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target. | None |
 | `identity.user.created` | Identity | Success | An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email. | None |
@@ -97,7 +98,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `tenancy.tenant.deletion_started` | Tenancy | Success | A Deployment Owner deleted a Tenant after typing its Tenant Subdomain and a fresh WebAuthn assertion: its host stops resolving, its roles end, its deletion Operation starts. Names the Tenant only. | None |
 | `tenancy.tenant.label_changed` | Tenancy | Success | A Tenant Owner changed a Tenant's environment label, other than removing Prod. Names the Tenant only. | None |
 | `tenancy.tenant.prod_label_removed` | Tenancy | Success | A Tenant Owner removed a Tenant's Prod label after a fresh WebAuthn assertion. No setting changed with it. | None |
-| `tenancy.tenant.settings_updated` | Tenancy | Success | A Tenant's terms URL, default audience or Dev-only email verification setting was changed. Records no value. | None |
+| `tenancy.tenant.settings_updated` | Tenancy | Success | A Tenant's terms URL, default audience, Dev-only email verification or Passkey offer setting was changed. Records no value. | None |
 
 ## FR-40 Tenant Log classes
 
@@ -108,7 +109,7 @@ Each class a Tenant's Log must cover, and the codes that prove it. A pending cla
 | Sign-ins and failures | `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
 | Password resets | `identity.password.reset` | Proved |
 | Email changes | None yet | Pending: Story 16.8 |
-| Factor events | None yet | Pending: Story 6.1 |
+| Factor events | `identity.passkey.created` | Proved |
 | Recovery Code events | None yet | Pending: Story 6.8 |
 | Session and token revocation | `sessions.access.revoked` | Proved |
 | Admin changes | None yet | Pending: Story 8.2 |

@@ -33,6 +33,20 @@ public sealed class TenantSettingsResponse
     public required string? DefaultAudience { get; init; }
 }
 
+/// <summary>A Passkey settings save (Story 6.1): the one switch, required.</summary>
+public sealed class SetTenantPasskeySettingsRequest
+{
+    /// <summary>Whether Hosted Login stops offering a Passkey after email verification. Required.</summary>
+    public bool? PromptOff { get; init; }
+}
+
+/// <summary>A Tenant's Passkey settings (Story 6.1).</summary>
+public sealed class TenantPasskeySettingsResponse
+{
+    /// <summary>Whether Hosted Login's Passkey offer after email verification is off: false, the offer shows, by default.</summary>
+    public required bool PromptOff { get; init; }
+}
+
 /// <summary>
 /// A Tenant's settings a sign-up reads (Story 4.6): read with any Tenant Role and saved by Editors and Owners, in the path
 /// Tenant's own scope, with Management deciding the capability again from the same grant. A save writes its state and one
@@ -105,6 +119,89 @@ internal static class TenantSettingsApi
         }
 
         await AnswerAsync(context, result);
+    }
+
+    /// <summary>The largest Passkey settings body: one boolean member, with room to spare. Anything bigger is 400 <c>tenant_settings_invalid</c>.</summary>
+    public const int MaxPasskeyBody = 1024;
+
+    /// <summary>The path Tenant's Passkey settings (Story 6.1).</summary>
+    public static async Task GetPasskeysAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        TenantPasskeySettingsResult result;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            result = await services.TenantSettings.GetPasskeysAsync(
+                scope.CreateCommandContext(), AdminRequestChecks.Principal(context), path.Grant, path.TenantId, cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        await AnswerPasskeysAsync(context, result);
+    }
+
+    /// <summary>Sets the path Tenant's Passkey offer switch (Story 6.1), with its event only when it changes.</summary>
+    public static async Task SetPasskeysAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var principal = AdminRequestChecks.Principal(context);
+        var cancellationToken = context.RequestAborted;
+
+        var body = await AdminApi.ReadJsonAsync<SetTenantPasskeySettingsRequest>(context.Request, MaxPasskeyBody, cancellationToken);
+        if (body?.PromptOff is not { } promptOff)
+        {
+            await RefuseAsync(context, StatusCodes.Status400BadRequest, AdminResponses.TenantSettingsInvalid);
+            return;
+        }
+
+        TenantPasskeySettingsResult result;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            result = await services.TenantSettings.SavePasskeysAsync(
+                scope.CreateCommandContext(), principal, path.Grant, path.TenantId, promptOff, cancellationToken);
+
+            if (result.Status == ConnectionStatus.Done)
+            {
+                // The switch and its event are written: a client gone now mustn't undo them.
+                await scope.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        await AnswerPasskeysAsync(context, result);
+    }
+
+    private static async Task AnswerPasskeysAsync(HttpContext context, TenantPasskeySettingsResult result)
+    {
+        switch (result.Status)
+        {
+            case ConnectionStatus.Done:
+                await AdminResponses.JsonAsync(
+                    context, new TenantPasskeySettingsResponse { PromptOff = result.PromptOff!.Value }, cancellationToken: CancellationToken.None);
+                return;
+
+            case ConnectionStatus.NotActive:
+                await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.TenantNotActive);
+                return;
+
+            default:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+        }
     }
 
     private static async Task AnswerAsync(HttpContext context, TenantSettingsResult result)

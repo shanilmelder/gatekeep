@@ -10,7 +10,7 @@ public static class IdentityContract
 {
     /// <summary>
     /// Identity's Tenant purge (Story 1.29, AD-30): deletes the context Tenant's verification links, password credentials,
-    /// password history and <c>user</c> rows. Tenant deletion calls it after Sessions' and Authentication's purges, whose
+    /// password history, (Story 6.1) WebAuthn credentials and <c>user</c> rows. Tenant deletion calls it after Sessions' and Authentication's purges, whose
     /// rows reference them.
     /// </summary>
     public static ITenantPurge TenantPurge { get; } = new IdentityPurge();
@@ -89,7 +89,7 @@ public static class IdentityContract
 
     /// <summary>
     /// Identity's purge of deleted Users (Story 5.5, AD-30): deletes the context Tenant's <c>one_time_token</c>,
-    /// <c>password_credential</c> and <c>password_history</c> rows of <paramref name="userIds"/>, then those <c>"user"</c>
+    /// <c>password_credential</c>, <c>password_history</c> and (Story 6.1) <c>webauthn_credential</c> rows of <paramref name="userIds"/>, then those <c>"user"</c>
     /// rows, and of those only the ones whose <c>deleted_at</c> is set: a live User is never deleted, nor any row of it. Pass
     /// the Users <see cref="DeletedUsersAsync"/> read, after Sessions' and Authentication's purges of the same ones: their rows
     /// reference Users. An empty list deletes nothing. A second run deletes nothing.
@@ -103,6 +103,12 @@ public static class IdentityContract
     /// <paramref name="audit"/> and every time from <paramref name="time"/>.
     /// </summary>
     public static IIdentity CreateIdentity(IAuditAppender audit, TimeProvider time) => new IdentityService(audit, time);
+
+    /// <summary>
+    /// A User's WebAuthn credentials (Story 6.1): the handle and credentials a Passkey registration needs, and storing a
+    /// verified Passkey with its event, through <paramref name="audit"/>.
+    /// </summary>
+    public static IPasskeys CreatePasskeys(IAuditAppender audit) => new Passkeys(audit);
 
     /// <summary>
     /// Whether <paramref name="token"/> has a verification link's shape (Story 4.7): <c>{tenantPublicId}.{base64url of 32

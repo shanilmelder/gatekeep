@@ -69,7 +69,8 @@ public static class Fr48TriggerRegistry
         ["password change"] = Fr48Trigger.Pending("16-4"),
         ["Factor added"] = Fr48Trigger.Pending("16-5"),
         ["Factor removed"] = Fr48Trigger.Pending("16-5"),
-        ["Passkey added"] = Fr48Trigger.Pending("16-5"),
+        // Story 6.1: a Passkey created from Hosted Login's offer after email verification; the self-service add is Story 16.5's.
+        ["Passkey added"] = Fr48Trigger.Covered("PasskeyCreateTests.A_created_Passkey_ends_every_other_Session_of_the_User_keeps_the_acting_one_and_continues"),
         ["Passkey removed"] = Fr48Trigger.Pending("16-5"),
         ["Recovery Codes regenerated"] = Fr48Trigger.Pending("16-6"),
         ["Recovery Code used"] = Fr48Trigger.Pending("6-8"),

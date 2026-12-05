@@ -220,6 +220,17 @@ export interface Messages {
   /** Blocked account (Story 5.4): heading and body (placeholder {tenant}), with no action. */
   blockedTitle: string;
   blockedBody: string;
+  /**
+   * The Passkey offer after a verified email (Story 6.1): heading, body, its two ticks, the primary action, "Not now", and
+   * the one error a refused or failed registration shows.
+   */
+  passkeyOfferTitle: string;
+  passkeyOfferBody: string;
+  passkeyOfferSynced: string;
+  passkeyOfferPhishing: string;
+  passkeyOfferCreate: string;
+  passkeyOfferNotNow: string;
+  passkeyOfferFailed: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -989,6 +1000,17 @@ export interface Messages {
   databaseSave: string;
   databaseSaved: string;
   databaseSaveFailed: string;
+  /**
+   * Story 6.1: the Passkeys page. Its nav label and title, its description, the one row's label and description, Save, its
+   * toast and a save that failed.
+   */
+  navPasskeys: string;
+  passkeysDescription: string;
+  passkeysPrompt: string;
+  passkeysPromptDescription: string;
+  passkeysSave: string;
+  passkeysSaved: string;
+  passkeysSaveFailed: string;
   /** Story 4.12: the Database page's Applications tab: its label, the list's name, and its empty state. */
   databaseTabApplications: string;
   databaseApplicationsLabel: string;
@@ -1416,6 +1438,13 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   linkSentBody: "If an account exists for that email, we've sent a link.",
   blockedTitle: 'Your account is blocked',
   blockedBody: 'An administrator has suspended access. Contact your {tenant} admin or support for help.',
+  passkeyOfferTitle: 'Create a passkey',
+  passkeyOfferBody: 'Sign in with your fingerprint, face or screen lock. No password to remember or leak.',
+  passkeyOfferSynced: 'Works across your synced devices',
+  passkeyOfferPhishing: "Can't be phished or reused",
+  passkeyOfferCreate: 'Create passkey',
+  passkeyOfferNotNow: 'Not now',
+  passkeyOfferFailed: "That passkey didn't work. Try again or use another method.",
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',
@@ -1954,6 +1983,13 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   databaseSave: 'Save',
   databaseSaved: 'Changes saved',
   databaseSaveFailed: "Couldn't save your changes. Nothing was changed.",
+  navPasskeys: 'Passkeys',
+  passkeysDescription: 'Users can sign in with a passkey: their fingerprint, face or screen lock.',
+  passkeysPrompt: 'Offer a passkey after email verification',
+  passkeysPromptDescription: 'When on, a user who verifies their email at sign-up is offered to create a passkey. They can choose Not now.',
+  passkeysSave: 'Save',
+  passkeysSaved: 'Changes saved',
+  passkeysSaveFailed: "Couldn't save your changes. Nothing was changed.",
   databaseTabApplications: 'Applications',
   databaseApplicationsLabel: 'Applications using this Connection',
   databaseApplicationsEmpty: 'Not used by any application',

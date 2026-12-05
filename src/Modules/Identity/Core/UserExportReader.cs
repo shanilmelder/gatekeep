@@ -8,7 +8,8 @@ namespace Gatekeep.Modules.Identity.Core;
 /// Identity's part of a User's data export (Story 5.8, FR-49), in the caller's Tenant context. It reads only the columns
 /// <c>gk_admin</c> is granted: of <c>"user"</c> its ID, email, verification, creation, Admin mark, block and accepted terms;
 /// of <c>password_credential</c> an active password's Connection and times; and of <c>password_history</c> how many rows
-/// name the User. Never a hash, a link or a code. It writes nothing.
+/// name the User; and (Story 6.1) of <c>webauthn_credential</c> each Passkey's kind, times and backup state. Never a hash, a
+/// link, a code or a credential byte. It writes nothing.
 /// </summary>
 internal static class UserExportReader
 {
@@ -30,6 +31,15 @@ internal static class UserExportReader
         WHERE tenant_id = @tenant_id AND user_id = @id AND status = 'active'
         ORDER BY updated_at DESC
         LIMIT 1
+        """;
+
+    // Story 6.1: a Passkey's kind, times and backup state only, the columns gk_admin is granted for the export.
+    private const string SelectPasskeys =
+        """
+        SELECT kind, created_at, last_used_at, backed_up
+        FROM webauthn_credential
+        WHERE tenant_id = @tenant_id AND user_id = @id
+        ORDER BY created_at
         """;
 
     public static async Task<UserExportRecord?> ReadAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
@@ -79,7 +89,20 @@ internal static class UserExportReader
             }
         }
 
-        return record;
+        var passkeys = new List<UserExportPasskey>();
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = SelectPasskeys;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "id", userId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                passkeys.Add(new UserExportPasskey(reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1), Instant(reader, 2), reader.GetBoolean(3)));
+            }
+        }
+
+        return record with { Passkeys = passkeys };
     }
 
     private static DateTimeOffset? Instant(DbDataReader reader, int ordinal) =>

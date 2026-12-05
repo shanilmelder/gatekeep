@@ -326,6 +326,23 @@ public interface ITenants
     /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s, or the Tenant isn't active.</exception>
     [StateChanging]
     Task<bool> SaveSettingsAsync(CommandContext context, Guid tenantId, TenantSettings settings, Actor actor, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the Tenant turned off Hosted Login's Passkey offer after email verification (Story 6.1): false with no settings
+    /// row yet, and null when there is no such Tenant. It only reads, with no lock, in the Tenant's own context.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<bool?> GetPasskeyPromptOffAsync(CommandContext context, Guid tenantId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets an <c>active</c> Tenant's Passkey offer switch (Story 6.1), under the Tenant row's lock, which the caller holds
+    /// (<see cref="LockSettingsAsync"/>). When <paramref name="promptOff"/> differs from what is stored it writes it and
+    /// <see cref="TenancyEvents.SettingsUpdated"/>, the Actor <paramref name="actor"/> and the target the Tenant; when it
+    /// doesn't it writes nothing. No other setting changes. Whether it wrote.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s, or the Tenant isn't active.</exception>
+    [StateChanging]
+    Task<bool> SavePasskeyPromptOffAsync(CommandContext context, Guid tenantId, bool promptOff, Actor actor, CancellationToken cancellationToken);
 }
 
 /// <summary>
