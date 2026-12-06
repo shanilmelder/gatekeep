@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.Json.Serialization;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Modules.Management.Contracts;
 
@@ -45,6 +46,48 @@ public sealed class TenantPasskeySettingsResponse
 {
     /// <summary>Whether Hosted Login's Passkey offer after email verification is off: false, the offer shows, by default.</summary>
     public required bool PromptOff { get; init; }
+}
+
+/// <summary>The Factors an MFA settings save allows (Story 6.4): both required, and nothing else.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class SetTenantMfaFactorsRequest
+{
+    /// <summary>Whether Users may enrol and use an authenticator app (TOTP). Required.</summary>
+    public required bool Totp { get; init; }
+
+    /// <summary>Whether Users may enrol and use a roaming WebAuthn security key. Required.</summary>
+    public required bool SecurityKey { get; init; }
+}
+
+/// <summary>An MFA settings save (Story 6.4): the policy and the allowed Factors, every member required, and nothing else.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class SetTenantMfaSettingsRequest
+{
+    /// <summary><c>never</c> or <c>always</c>. Required.</summary>
+    public required string Policy { get; init; }
+
+    /// <summary>The allowed Factors. Required.</summary>
+    public required SetTenantMfaFactorsRequest Factors { get; init; }
+}
+
+/// <summary>A Tenant's allowed Factors (Story 6.4).</summary>
+public sealed class TenantMfaFactorsResponse
+{
+    /// <summary>Whether Users may enrol and use an authenticator app (TOTP): true by default.</summary>
+    public required bool Totp { get; init; }
+
+    /// <summary>Whether Users may enrol and use a roaming WebAuthn security key: true by default.</summary>
+    public required bool SecurityKey { get; init; }
+}
+
+/// <summary>A Tenant's MFA settings (Story 6.4).</summary>
+public sealed class TenantMfaSettingsResponse
+{
+    /// <summary><c>never</c>, the default, or <c>always</c>.</summary>
+    public required string Policy { get; init; }
+
+    /// <summary>The allowed Factors.</summary>
+    public required TenantMfaFactorsResponse Factors { get; init; }
 }
 
 /// <summary>
@@ -183,6 +226,125 @@ internal static class TenantSettingsApi
         }
 
         await AnswerPasskeysAsync(context, result);
+    }
+
+    /// <summary>The largest MFA settings body: a policy and two booleans, with room to spare. Anything bigger is 400 <c>tenant_settings_invalid</c>.</summary>
+    public const int MaxMfaBody = 1024;
+
+    /// <summary>The MFA policy's spellings (Story 6.4), as the OpenAPI document enumerates them.</summary>
+    public static readonly string[] MfaPolicies = ["never", "always"];
+
+    /// <summary>The path Tenant's MFA policy and allowed Factors (Story 6.4).</summary>
+    public static async Task GetMfaAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var cancellationToken = context.RequestAborted;
+
+        TenantMfaSettingsResult result;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            result = await services.TenantSettings.GetMfaAsync(
+                scope.CreateCommandContext(), AdminRequestChecks.Principal(context), path.Grant, path.TenantId, cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        await AnswerMfaAsync(context, result);
+    }
+
+    /// <summary>
+    /// Sets the path Tenant's MFA policy and allowed Factors (Story 6.4), with one event only when they change. Lowering
+    /// Always to Never, decided on the locked value, needs a fresh assertion; any other outcome uses up an unused one.
+    /// </summary>
+    public static async Task SetMfaAsync(HttpContext context, AdminApiServices services)
+    {
+        var path = AdminRequestChecks.PathTenantGrant(context);
+        var principal = AdminRequestChecks.Principal(context);
+        var cancellationToken = context.RequestAborted;
+
+        // Malformed is refused before anything is locked or any grant is used. A missing member fails to deserialize; a
+        // JSON null policy or factors deserializes as null, so it is refused here.
+        var body = await AdminApi.ReadJsonAsync<SetTenantMfaSettingsRequest>(context.Request, MaxMfaBody, cancellationToken);
+        if (body is not { Policy: { } policy, Factors: { } factors })
+        {
+            await RefuseAsync(context, StatusCodes.Status400BadRequest, AdminResponses.TenantSettingsInvalid);
+            return;
+        }
+
+        TenantMfaSettingsResult result;
+        try
+        {
+            await using var scope = await TenantScope.BeginAsync(services.Source, AdminRequestChecks.PathTenant(context), cancellationToken);
+            result = await services.TenantSettings.SaveMfaAsync(
+                scope.CreateCommandContext(),
+                principal,
+                path.Grant,
+                path.TenantId,
+                new TenantMfaSaveInput(policy, factors.Totp, factors.SecurityKey),
+                gate => FreshAssertionGate.RequireAsync(context, services, gate),
+                cancellationToken);
+
+            if (result.Status == ConnectionStatus.Done)
+            {
+                // A grant this Session holds for this Tenant's policy was for the settings just replaced, or for a
+                // change that turned out not to need it: used up now, so it can't serve a later lowering.
+                if (!result.GatePassed)
+                {
+                    await FreshAssertionGate.DiscardAsync(context, services, CancellationToken.None);
+                }
+
+                // The settings and their event are written: a client gone now mustn't undo them.
+                await scope.CommitAsync(CancellationToken.None);
+            }
+        }
+        catch (DbException e) when (!context.Response.HasStarted)
+        {
+            AdminRequestChecks.Log(context, e);
+            await AdminResponses.UnavailableAsync(context);
+            return;
+        }
+
+        await AnswerMfaAsync(context, result);
+    }
+
+    private static async Task AnswerMfaAsync(HttpContext context, TenantMfaSettingsResult result)
+    {
+        switch (result.Status)
+        {
+            case ConnectionStatus.Done:
+                var settings = result.Settings!;
+                await AdminResponses.JsonAsync(
+                    context,
+                    new TenantMfaSettingsResponse
+                    {
+                        Policy = settings.Policy,
+                        Factors = new TenantMfaFactorsResponse { Totp = settings.TotpAllowed, SecurityKey = settings.SecurityKeyAllowed },
+                    },
+                    cancellationToken: CancellationToken.None);
+                return;
+
+            case ConnectionStatus.FreshAssertionRequired:
+                // The gate has already answered 403 fresh_assertion_required.
+                return;
+
+            case ConnectionStatus.Invalid:
+                await RefuseAsync(context, StatusCodes.Status400BadRequest, AdminResponses.TenantSettingsInvalid);
+                return;
+
+            case ConnectionStatus.NotActive:
+                await RefuseAsync(context, StatusCodes.Status409Conflict, AdminResponses.TenantNotActive);
+                return;
+
+            default:
+                await RefuseAsync(context, StatusCodes.Status403Forbidden, AdminResponses.AccessDenied);
+                return;
+        }
     }
 
     private static async Task AnswerPasskeysAsync(HttpContext context, TenantPasskeySettingsResult result)

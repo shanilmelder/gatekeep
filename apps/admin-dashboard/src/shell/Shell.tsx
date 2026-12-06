@@ -31,6 +31,7 @@ import { CredentialsPage, type ShellRequest } from './CredentialsPage';
 import { CreateTenantPage } from './CreateTenantPage';
 import { DatabasePage } from './DatabasePage';
 import { PasskeysSettingsPage } from './PasskeysSettingsPage';
+import { MfaPolicyPage } from './MfaPolicyPage';
 import { EmailProviderPage } from './EmailProviderPage';
 import { fillNodes } from './DeleteTenantModal';
 import { isLost, lostName, refusedInPageTenant } from './lostTenant';
@@ -181,10 +182,10 @@ interface Mismatch {
 /**
  * A Tenant path's page (Story 1.28): the Tenant's landing, its settings, its Logs (Story 7.4), its
  * Signing keys (Story 9.1), its Users (Story 5.1) and one User (Story 5.2), its Applications and one Application (Story 3.1), its APIs and one API (Story 3.6), or its
- * Email provider (Story 4.4), its Database Connection (Story 4.6), its Passkeys (Story 6.1), its Roles and one Role (Story 5.6), or its
- * RBAC page (Story 5.7).
+ * Email provider (Story 4.4), its Database Connection (Story 4.6), its Passkeys (Story 6.1), its Multi-factor auth (Story 6.4), its
+ * Roles and one Role (Story 5.6), or its RBAC page (Story 5.7).
  */
-const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/roles(\/[^/]+)?|\/rbac|\/signing-keys|\/email-provider|\/database|\/passkeys|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
+const TENANT_ROUTE = /^\/tenants\/[^/]+(\/settings|\/logs|\/users(\/[^/]+)?|\/roles(\/[^/]+)?|\/rbac|\/signing-keys|\/email-provider|\/database|\/passkeys|\/mfa|\/applications(\/[^/]+)?|\/apis(\/[^/]+)?)?$/;
 
 /** The Deployment Log page's scope. LogsPage keys its reads on the scope's plain values, so any equal scope would do. */
 const DEPLOYMENT_SCOPE = { kind: 'deployment' } as const;
@@ -597,6 +598,17 @@ function ShellFrame({ adminId }: { adminId: string }) {
     else if (answered.path.endsWith('/database')) page = <DatabasePage key={tenantId} request={shellRequest} tenantId={tenantId} />;
     // Passkeys (Story 6.1): any Tenant Role reads it; Editors and Owners turn the offer after email verification off or on.
     else if (/^\/tenants\/[^/]+\/passkeys$/.test(answered.path)) page = <PasskeysSettingsPage key={tenantId} request={shellRequest} tenantId={tenantId} />;
+    // Multi-factor auth (Story 6.4): any Tenant Role reads it; only a Tenant Owner saves, and lowering Always to Never confirms first.
+    else if (/^\/tenants\/[^/]+\/mfa$/.test(answered.path))
+      page = (
+        <MfaPolicyPage
+          key={tenantId}
+          request={shellRequest}
+          fresh={fresh}
+          tenantId={tenantId}
+          tenant={held.tenants.find((listed) => listed.id === tenantId) ?? null}
+        />
+      );
     // Applications (Story 3.1): any Tenant Role reads them, as the path Tenant's read has answered.
     else if (answered.path.endsWith('/applications'))
       page = <ApplicationsPage key={tenantId} request={shellRequest} tenantId={tenantId} />;

@@ -127,7 +127,7 @@ development_status:
   6-1-create-a-passkey: done
   6-2-show-recovery-codes-at-first-enrolment: done
   6-3-sign-in-with-a-passkey: done
-  6-4-set-mfa-policy: backlog
+  6-4-set-mfa-policy: done
   6-5-enrol-an-authenticator-app: backlog
   6-6-enrol-a-security-key: backlog
   6-7-pass-an-mfa-challenge: backlog

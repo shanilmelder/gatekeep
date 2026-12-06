@@ -67,13 +67,15 @@ public class CapabilityRuleTests
     /// (Story 1.26): registration begin, whose need depends on the Session being full. A route
     /// declaring a <c>When…</c> capability joins this list with the story that maps it: Story 1.28's
     /// label change, whose handler decides <c>WhenProdTenant</c> on the locked label, and Story 3.2's
-    /// Application settings save, whose handler decides it on the locked label and callbacks.
+    /// Application settings save, whose handler decides it on the locked label and callbacks, and Story 6.4's MFA policy
+    /// save, whose handler decides <c>WhenLoweringPolicy</c> on the locked policy.
     /// </summary>
     private static readonly string[] HandlerEnforced =
     [
         "post /api/v1/deployment/credentials/registration",
         "put /api/v1/tenants/{tenantId}/applications/{applicationId}/settings",
         "put /api/v1/tenants/{tenantId}/label",
+        "put /api/v1/tenants/{tenantId}/settings/mfa",
     ];
 
     /// <summary>The reviewed sessionless routes: the bootstrap claim and sign-in's begin and complete.</summary>
@@ -197,6 +199,20 @@ public class CapabilityRuleTests
         Assert.Equal("handler", Fresh(operations[Settings])!.EnforcedBy);
         Assert.Equal("applicationId", Fresh(operations[Settings])!.Target);
         Assert.Equal("tenant.application_callbacks.manage", Fresh(operations[Settings])!.Action);
+        // Story 6.4: the MFA policy save's handler decides WhenLoweringPolicy on the locked policy, bound to the path Tenant alone.
+        const string Mfa = "put /api/v1/tenants/{tenantId}/settings/mfa";
+        Assert.Equal("handler", Fresh(operations[Mfa])!.EnforcedBy);
+        Assert.Null(Fresh(operations[Mfa])!.Target);
+        Assert.Equal("tenant.mfa_policy.manage", Fresh(operations[Mfa])!.Action);
+        var mfaAccess = operations[Mfa].GetProperty("x-gatekeep-access");
+        Assert.Equal("tenant.mfa_policy.manage", mfaAccess.GetProperty("capability").GetString());
+        Assert.False(mfaAccess.GetProperty("machineAllowed").GetBoolean());
+        Assert.Equal("whenLoweringPolicy", mfaAccess.GetProperty("freshAssertion").GetString());
+        Assert.Equal(
+            [Mfa],
+            operations
+                .Where(o => o.Value.GetProperty("x-gatekeep-access").TryGetProperty("capability", out var c) && c.GetString() == "tenant.mfa_policy.manage")
+                .Select(o => o.Key));
         Assert.Equal(HandlerEnforced.Order(), operations.Where(o => Fresh(o.Value)?.EnforcedBy == "handler").Select(o => o.Key).Order());
 
         // Story 1.29: the first production Always routes, a deletion's start and retry, are
@@ -417,6 +433,9 @@ public class CapabilityRuleTests
         // Story 6.1: the Passkeys page's switch, read with any Tenant Role and set with the settings capability.
         ("get /api/v1/tenants/{tenantId}/settings/passkeys", "tenant.configuration.read", true),
         ("put /api/v1/tenants/{tenantId}/settings/passkeys", "tenant.settings.manage", true),
+        // Story 6.4: the Multi-factor auth page's read, any Tenant Role. Its save is tenant.mfa_policy.manage, pinned with the
+        // fresh-assertion rule.
+        ("get /api/v1/tenants/{tenantId}/settings/mfa", "tenant.configuration.read", true),
 
         // Story 4.12: an Application's Connections, toggled by Editors with the Connection toggle, and a Connection's Applications.
         ("get /api/v1/tenants/{tenantId}/applications/{applicationId}/connections", "tenant.configuration.read", true),

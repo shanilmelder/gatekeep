@@ -796,6 +796,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{tenantId}/settings/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The path Tenant's MFA policy, never or always, and which Factors Users may use.
+         * @description Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. policy is never until a Tenant Owner sets always; factors.totp (an authenticator app) and factors.securityKey (a roaming WebAuthn security key) are true until a Tenant Owner disallows one. It writes nothing. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        get: operations["GetTenantMfaSettings"];
+        /**
+         * Set the path Tenant's MFA policy and allowed Factors.
+         * @description Tenant Owner only, in an active Tenant; never a machine principal. policy (never or always), factors.totp and factors.securityKey are all required, and nothing else is accepted. Lowering the policy from always to never, decided on the value the Tenant's locked row holds, needs a fresh assertion for tenant.mfa_policy.manage in this Tenant, begun on POST /api/v1/tenants/{tenantId}/assertions, which is then used up whatever follows; raising it, changing only the Factors and an unchanged save need none, and use up an unused grant this Session holds for it. A change writes tenancy.tenant.mfa_policy_lowered for always to never, whatever the Factors do, or tenancy.tenant.mfa_policy_updated for any other change, on the Tenant's own Log, targeting the Tenant and recording no value; an unchanged save writes nothing and is 200. No other setting changes. The answer is the settings as GET gives them. A body that isn't JSON, is over 1024 bytes, misses a member, has an unknown one or one of the wrong type, or names another policy, is 400 tenant_settings_invalid. A Tenant that isn't active is 409 tenant_not_active. A malformed, unknown or role-less Tenant, an Editor, a Viewer and a machine principal is 403 access_denied, audited as every Tenant capability refusal is.
+         */
+        put: operations["SetTenantMfaSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{tenantId}/applications": {
         parameters: {
             query?: never;
@@ -1986,6 +2010,14 @@ export interface components {
             /** @enum {string} */
             label: "dev" | "staging" | "prod";
         };
+        SetTenantMfaSettingsRequest: {
+            /** @enum {string} */
+            policy: "never" | "always";
+            factors: {
+                totp: boolean;
+                securityKey: boolean;
+            };
+        };
         SetTenantPasskeySettingsRequest: {
             promptOff?: null | boolean;
         };
@@ -2077,6 +2109,15 @@ export interface components {
         TenantLogsResponse: {
             events: components["schemas"]["TenantLogEventResponse"][];
             nextCursor: null | string;
+        };
+        TenantMfaFactorsResponse: {
+            totp: boolean;
+            securityKey: boolean;
+        };
+        TenantMfaSettingsResponse: {
+            /** @enum {string} */
+            policy: "never" | "always";
+            factors: components["schemas"]["TenantMfaFactorsResponse"];
         };
         TenantPasskeySettingsResponse: {
             promptOff: boolean;
@@ -4921,6 +4962,123 @@ export interface operations {
                 content?: never;
             };
             /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description tenant_mismatch, with the problem body, when X-Gatekeep-Tenant is missing, sent twice or isn't {tenantId}, and nothing ran; or another conflict the operation's description names. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetTenantMfaSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantMfaSettingsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_denied, with the problem body, when the capability is refused. No body when an earlier check refuses first: a Session restricted to setup, or on a state-changing call a wrong Origin or CSRF token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SetTenantMfaSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Tenant the page shows, its ten_ ID: it must equal {tenantId}, or 409 tenant_mismatch. It never selects a Tenant. */
+                "X-Gatekeep-Tenant": string;
+            };
+            path: {
+                /** @description The Tenant's public ID: ten_ and the UUID's 16 bytes in lowercase RFC 4648 base32 with no padding, whose last character carries two zero bits. Only this canonical spelling, after URL decoding, names a Tenant, and the empty UUID's never does; anything else is refused like a Tenant the Admin holds no role in. */
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTenantMfaSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantMfaSettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description fresh_assertion_required, with the problem body, when no fresh assertion for this action and target is bound to the Session; access_denied when the capability is refused. No body when an earlier check refuses first: a restricted Session, or a wrong Origin or CSRF token. */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -1010,6 +1010,52 @@ internal static class AdminApi
             .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
             .Produces(StatusCodes.Status503ServiceUnavailable);
 
+        // Story 6.4: the Multi-factor auth page's policy and allowed Factors. Enforced at sign-in from Stories 6.5, 6.7 and 6.12.
+        app.MapGet("/api/v1/tenants/{tenantId}/settings/mfa", static (HttpContext context, AdminApiServices services) => TenantSettingsApi.GetMfaAsync(context, services))
+            .WithMetadata(TenantApiEndpoint.Instance, new RequiresCapability(AdminCapabilities.TenantConfigurationRead))
+            .WithName("GetTenantMfaSettings")
+            .WithTags(TenantTag)
+            .WithSummary("The path Tenant's MFA policy, never or always, and which Factors Users may use.")
+            .WithDescription(
+                "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. policy is never until a Tenant Owner " +
+                "sets always; factors.totp (an authenticator app) and factors.securityKey (a roaming WebAuthn security key) are " +
+                "true until a Tenant Owner disallows one. It writes nothing. A malformed, unknown or role-less Tenant is 403 " +
+                "access_denied, audited as every Tenant capability refusal is.")
+            .Produces<TenantMfaSettingsResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
+        app.MapPut("/api/v1/tenants/{tenantId}/settings/mfa", static (HttpContext context, AdminApiServices services) => TenantSettingsApi.SetMfaAsync(context, services))
+            .WithMetadata(
+                TenantApiEndpoint.Instance,
+                new RequiresCapability(AdminCapabilities.TenantMfaPolicyManage),
+                EvaluatesFreshAssertion.Instance,
+                new JsonRequestBody(typeof(SetTenantMfaSettingsRequest)))
+            .WithName("SetTenantMfaSettings")
+            .WithTags(TenantTag)
+            .WithSummary("Set the path Tenant's MFA policy and allowed Factors.")
+            .WithDescription(
+                "Tenant Owner only, in an active Tenant; never a machine principal. policy (never or always), factors.totp and " +
+                "factors.securityKey are all required, and nothing else is accepted. Lowering the policy from always to never, " +
+                "decided on the value the Tenant's locked row holds, needs a fresh assertion for tenant.mfa_policy.manage in this " +
+                "Tenant, begun on POST /api/v1/tenants/{tenantId}/assertions, which is then used up whatever follows; raising it, " +
+                "changing only the Factors and an unchanged save need none, and use up an unused grant this Session holds for " +
+                "it. A change writes tenancy.tenant.mfa_policy_lowered for always to never, whatever the Factors do, or " +
+                "tenancy.tenant.mfa_policy_updated for any other change, on the Tenant's own Log, targeting the Tenant and " +
+                "recording no value; an unchanged save writes nothing and is 200. No other setting changes. The answer is the " +
+                "settings as GET gives them. A body that isn't JSON, is over 1024 bytes, misses a member, has an unknown one or " +
+                "one of the wrong type, or names another policy, is 400 tenant_settings_invalid. A Tenant that isn't active is " +
+                "409 tenant_not_active. A malformed, unknown or role-less Tenant, an Editor, a Viewer and a machine principal is " +
+                "403 access_denied, audited as every Tenant capability refusal is.")
+            .Produces<TenantMfaSettingsResponse>(StatusCodes.Status200OK)
+            .Produces<ApiProblem>(StatusCodes.Status400BadRequest, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces<ApiProblem>(StatusCodes.Status403Forbidden, AdminResponses.ProblemContentType)
+            // tenant_not_active, and the request checks' tenant_mismatch, which every state-changing Tenant route declares.
+            .Produces<ApiProblem>(StatusCodes.Status409Conflict, AdminResponses.ProblemContentType)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
+
         app.MapGet("/api/v1/tenants/{tenantId}/applications", static (HttpContext context, AdminApiServices services) => ApplicationsApi.ListAsync(context, services))
             .WithMetadata(
                 TenantApiEndpoint.Instance,

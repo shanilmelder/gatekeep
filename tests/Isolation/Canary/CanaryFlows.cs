@@ -532,6 +532,13 @@ internal static class CanaryFlows
             "Story 6.1 build review",
             new DateOnly(2026, 12, 5)),
         new(
+            new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/settings/mfa"),
+            "The read has no body and returns the MFA policy, never or always, and two Factor switches; the save takes those, writes "
+            + "them and one ID-only event only when they change. No credential, seed, code or assertion is held or returned, and "
+            + "refusals are logged by fixed code only.",
+            "Story 6.4 build review",
+            new DateOnly(2026, 12, 6)),
+        new(
             new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/applications"),
             "The list reads the path Tenant's Applications' IDs, names, types and creation times; the create takes a name and a "
             + "type only, writes the row and an ID-only event, and creates no client secret. Neither returns or logs a credential: "

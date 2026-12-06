@@ -2,9 +2,10 @@
 title: 'Story 6.4: Set MFA policy'
 type: 'feature'
 created: '2026-12-06'
-status: 'ready-for-dev'
+baseline_revision: '5e947b39e4d1605b531e1e0a7045b7800d180239'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-1-create-a-passkey.md'
@@ -141,6 +142,34 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-06 — Review pass
+- verdicts: 24 findings — high 0, medium 4, low 15, false 3, maybe-false 0 (2 verification-gap gaps taken as filed)
+- findings:
+  - `[medium]` `[patch]` BH1: `SaveMfaAsync` caught every InvalidOperationException as 409 tenant_not_active, hiding faults — catch removed; the inactive case is already decided under the lock.
+  - `[low]` `[reject]` BH2: lowering decided twice (management and Tenants) — both read under the same held lock, so they can't disagree; not worth reshaping.
+  - `[low]` `[patch]` BH3: `TenantMfaSettings.Defaults` unused — deleted.
+  - `[medium]` `[patch]` BH4: the OpenAPI request schema made every member optional and nullable while the server requires them — request types made `required` non-nullable as `SetTenantLabelRequest`; doc and client regenerated; a JSON null is 400.
+  - `[low]` `[reject]` BH5: Always with both Factors off has no warning — the spec decides both off is valid (a user-verified Passkey satisfies Always); enforcement is 6.5/6.7.
+  - `[low]` `[reject]` BH6: Save with no change sends a PUT and toasts — the Passkeys page behaves the same; the server writes nothing.
+  - `[medium]` `[patch]` BH7: the plain-save fresh_assertion_required fallback is untested and opens the modal even after a failed reread — guarded and tested (grouped with VG1, EC1, EC2).
+  - `[low]` `[patch]` BH8: the page's refusal branches are untested — tests added (as VG2).
+  - `[low]` `[patch]` BH9: no over-1024-byte body case (also no grant-after-failed-write or other-Session grant cases) — oversize and null-factors cases added; the gate's Session binding is the shared FreshAssertionGate's, tested with the label change.
+  - `[low]` `[reject]` BH10: refusals don't discard an unused grant — the same as the label change's template (`TenantLabelApi.cs:106`).
+  - `[low]` `[patch]` BH11: T-22's opening sentence is stale and its Tests column lacks the new tests — rewritten; six test names added.
+  - `[false]` `[reject]` BH12: `mfa_policy_updated` holds no detail — the spec's events hold no detail by design.
+  - `[low]` `[patch]` BH13: the modal body split a message on NUL — now `fillNodes`.
+  - `[false]` `[reject]` BH14: the migration timestamp is ahead of today — deliberate, to avoid the timestamp clashes parallel sessions have hit.
+  - `[low]` `[reject]` BH15: `refresh()` has no AbortSignal — a late setState after unmount is harmless in React 18.
+  - `[low]` `[reject]` IA R1a: no column-level grant added — the spec's precedent added none; table-level grants already cover gk_admin, and the columns hold nothing secret for gk_hosted/gk_worker to read.
+  - `[low]` `[reject]` IA R1d: the machine refusal is tested at the module, not over HTTP — nothing builds a machine principal against Host.Admin yet.
+  - `[low]` `[reject]` IA R1e: the `deleted` state isn't tested — `deleting` and `creating` take the same non-active branch.
+  - `[low]` `[patch]` IA: the lowered event's detail isn't checked — the test asserts no audit_detail row.
+  - `[false]` `[reject]` IA: the browser spec fakes the Admin API — the established pattern for every Admin page spec; the server rules are in MfaPolicyApiTests.
+  - `[medium]` `[patch]` VG1: plain save answered fresh_assertion_required — the "Always set elsewhere" browser test added.
+  - `[low]` `[patch]` VG2: refusal branches — three browser tests added (409 not active, 403 on save, 403 on read).
+  - `[low]` `[patch]` EC1: a second Save while the reread is pending sends a duplicate PUT — the save stays in flight until the reread resolves.
+  - `[medium]` `[patch]` EC2: a failed reread still opened the modal over stale settings — the modal opens only when the reread succeeds and still lowers; otherwise saveFailed.
+
 ## Design Notes
 
 - **"Lowering" is Always to Never only.** A Factor change keeps or tightens the bar: disallowing a Factor makes its Users enrol a replacement (FR-25), and allowing one adds no path around the second factor. A user-verified Passkey satisfies Always even with no Factor allowed, so both Factors off is valid.
@@ -150,3 +179,26 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker (`dotnet build Gatekeep.slnx` including test projects, then `pnpm -r build`). Regenerate the audit catalogue, OpenAPI doc and client schema with their generators.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Tenant Owners set the MFA policy (Never or Always) and the allowed Factors (TOTP, security key) through `GET`/`PUT /api/v1/tenants/{tenantId}/settings/mfa` and the new Admin page "Multi-factor auth" (Security group). Always to Never needs a fresh Admin WebAuthn assertion, run from a ConfirmModal. Each effective change writes `tenancy.tenant.mfa_policy_lowered` or `tenancy.tenant.mfa_policy_updated`. Enforcement at sign-in is left to 6.5, 6.7 and 6.12.
+
+**Files changed:**
+- `src/Adapters/Postgres/Migrations/Migration20261216000000AddMfaPolicy.cs`: three `tenant_settings` columns.
+- `src/Modules/Tenancy/**`: the policy type, settings record, read and save, the two events.
+- `src/Modules/Management/**`: the management command with the fresh-assertion predicate on the locked value.
+- `src/Gatekeep.Host.Admin/**`: routes, handlers, OpenAPI, the regenerated log catalogue.
+- `apps/admin-dashboard/**` (`MfaPolicyPage`, `mfa.ts`, nav, Shell), `packages/ui/src/messages.tsx`, `packages/api-client/**`.
+- Tests: `MfaPolicyApiTests.cs`, `admin-mfa.spec.ts`, `mfa.test.mjs`, plus the pins (CapabilityRuleTests, RouteRegistry, CanaryFlows, MigrateCommandTests 60, playwright config).
+- `docs/api/openapi-v1.json`, `docs/audit-events.md`, `docs/threat-model.md`.
+
+**Review findings:** 24 findings. 13 patched (as 9 fixes), none deferred, 11 rejected; each reason is in the triage log.
+
+**Follow-up review:** recommended (`true`). Patched at entry verdict: 4 medium (BH1, BH4, BH7 group, EC2), 0 high. Unverified risk: the page's plain-save fallback (reread, then the lowering modal) was reworked after review and is checked only against the mocked Admin API.
+
+**Verification:** no local test run (CI only). `dotnet build Gatekeep.slnx` in Docker: 0 warnings, 0 errors; `pnpm -r build` passed; OpenAPI, client schema and audit catalogue regenerated.
+
+**Residual risks:** the machine-principal refusal is tested at the module only; no Security Alert on save (Story 11.1); table-level grants let gk_hosted and gk_worker read the new columns (nothing secret).
