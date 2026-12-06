@@ -311,7 +311,7 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         var tenant = await InsertAsync(host, "dev");
         await SetStoredAsync(host, tenant, "never");
         var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
-        await PostgresFixture.ExecuteAsync(host.Superuser, $"UPDATE tenant SET status = 'deleting' WHERE id = '{tenant}'");
+        await PostgresFixture.ExecuteAsync(host.Superuser, $"SET session_replication_role = replica; UPDATE tenant SET status = 'deleting' WHERE id = '{tenant}'; SET session_replication_role = DEFAULT");
 
         using var response = await PutAsync(host, cookie, csrf, tenant, Always);
 
