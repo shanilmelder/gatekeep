@@ -215,3 +215,5 @@ Status: done
 **Verification:** no local test run (CI is the only test run). The full .NET solution including test projects built in Docker with 0 warnings and 0 errors; `pnpm -r build` passed; Hosted Login bundle 106.2 kB of 150 kB.
 
 **Residual risks:** browser autofill is simulated in tests; Safari's user-activation fallback (a click before the first prefetch lands) is untested; `last_used_at` advances for a Blocked User's verified assertion (spec order).
+
+**CI (PR #97):** the first run failed on three things, fixed in 04993b9: the "OR" label in `tx3` failed axe colour contrast (now `tx2`); the autofill browser test read `window.__gets` after the redirect had navigated away (the sign-in answer is now held until it is read); the cross-Tenant test counted all of B's audit events, which B's own flow start writes (it now counts only Passkey sign-in events at B). One host-start flake (`ApplicationTokensApiTests.No_Session_is_401`, connection refused). The second run passed every job.
