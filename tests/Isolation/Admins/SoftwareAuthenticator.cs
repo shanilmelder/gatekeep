@@ -124,6 +124,9 @@ internal sealed class SoftwareAuthenticator : IDisposable
     /// <summary>The BS flag every response carries unless a tweak says otherwise.</summary>
     public bool BackedUp { get; set; }
 
+    /// <summary>The ES256 public key as a COSE key, as a registration stores it: for a test that stores the credential itself.</summary>
+    public byte[] CosePublicKey => CoseKey(-7);
+
     /// <summary>
     /// The JSON body a page posts to complete a registration: the response to
     /// <paramref name="options"/> (a begin response), made at <paramref name="origin"/>. The

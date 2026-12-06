@@ -454,6 +454,10 @@ internal static partial class LoginEndpoints
         endpoints.MapPost(ProtocolContract.PasskeyPath, (RequestDelegate)PasskeyCreateAsync);
         endpoints.MapPost(ProtocolContract.PasskeySkipPath, (RequestDelegate)PasskeySkipAsync);
 
+        // Story 6.3: Passkey sign-in at Login.
+        endpoints.MapPost(ProtocolContract.PasskeySignInOptionsPath, (RequestDelegate)PasskeySignInOptionsAsync);
+        endpoints.MapPost(ProtocolContract.PasskeySignInPath, (RequestDelegate)PasskeySignInAsync);
+
         // Story 6.2: "Save your recovery codes" after a first enrolment.
         endpoints.MapPost(ProtocolContract.RecoveryCodesPath, (RequestDelegate)RecoveryCodesRevealAsync);
         endpoints.MapPost(ProtocolContract.RecoveryCodesConfirmPath, (RequestDelegate)RecoveryCodesConfirmAsync);

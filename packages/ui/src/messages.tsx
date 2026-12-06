@@ -116,6 +116,12 @@ export interface Messages {
   loginEmailLabel: string;
   /** Login's field error for an email that isn't a valid address (code email_invalid). */
   emailInvalid: string;
+  /**
+   * Story 6.3: the divider between Login's email form and its other ways in, and the secondary "Sign in with a passkey". A
+   * refused Passkey sign-in shows `passkeyOfferFailed` in a Banner on the card.
+   */
+  loginOr: string;
+  loginPasskey: string;
   /** The sign-in expiry warning's heading, two minutes before the sign-in transaction expires (Story 4.2, UX-DR33). */
   expiryWarningTitle: string;
   /** The expiry warning's body: what Keep going does. Keep it naming `keepGoing`. */
@@ -1386,6 +1392,8 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   loginSubtitle: 'Log in to {tenant} to continue',
   loginEmailLabel: 'Email address',
   emailInvalid: 'Enter a valid email address.',
+  loginOr: 'OR',
+  loginPasskey: 'Sign in with a passkey',
   expiryWarningTitle: 'Your session is about to expire.',
   expiryWarningBody: 'Choose Keep going to stay on this page and carry on signing in.',
   keepGoing: 'Keep going',

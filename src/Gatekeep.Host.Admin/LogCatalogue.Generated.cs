@@ -30,6 +30,8 @@ internal static partial class LogCatalogue
         new("admin.signin.failed", AuditOutcome.Failure, "A sign-in whose signature verified over an Admin's WebAuthn credential was refused. Holds no credential ID, challenge or user handle."),
         new("admin.signin.succeeded", AuditOutcome.Success, "An Admin signed in with a WebAuthn credential and a full Admin Session started. Holds no credential ID, challenge, user handle or Session ID."),
         new("audit.retention.checkpoint", AuditOutcome.Success, "Retention deleted a chain's sealed prefix past the Log period. Names the last deleted row's epoch, seq and hash."),
+        new("authentication.passkey_signin.failed", AuditOutcome.Failure, "A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User."),
+        new("authentication.passkey_signin.succeeded", AuditOutcome.Success, "A User signed in with a Passkey at Hosted Login, and a Session started. The User is Actor and target."),
         new("authentication.signin.failed", AuditOutcome.Failure, "A password sign-in at Hosted Login failed. Anonymous; the target is the User when the account exists."),
         new("authentication.signin.succeeded", AuditOutcome.Success, "A User signed in with their password at Hosted Login, and a Session started. The User is Actor and target."),
         new("authentication.signin_transaction.completed", AuditOutcome.Success, "An authenticated sign-in transaction completed its authorization request, and can't be used again. The caller is anonymous."),

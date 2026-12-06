@@ -415,6 +415,20 @@ public static class SecurityLimits
     public static readonly TimeSpan SignInWindow = TimeSpan.FromMinutes(15);
 
     /// <summary>
+    /// Failed Passkey sign-ins one Tenant's Hosted Login counts in <see cref="SignInWindow"/> before it answers 429: 1,200,
+    /// from every source together (Story 6.3, FR-28). Only failures are counted, after verification, so a valid Passkey is
+    /// never checked against this limit nor blocked by it.
+    /// </summary>
+    public const int PasskeySignInTenantFailures = 1200;
+
+    /// <summary>
+    /// Failed Passkey sign-ins one source (an IPv4 address, or an IPv6 /64) may make at one Tenant's Hosted Login in
+    /// <see cref="SignInWindow"/> before it answers 429: 30 (Story 6.3, FR-28), counted like the Tenant's, only after a
+    /// failure, and never by account.
+    /// </summary>
+    public const int PasskeySignInSourceFailures = 30;
+
+    /// <summary>
     /// How long an email verification link works: 24 hours (Story 4.7), as the PRD's credential enrolment link (§5.2,
     /// A-18). It works once, and only its SHA-256 is stored.
     /// </summary>

@@ -25,12 +25,25 @@ export interface GenericErrorData {
   traceId: string;
 }
 
-/** Login's props (Story 4.2): the email to fill in, if kept, a field error's code, and whether "Sign up" shows (Story 4.7). */
+/**
+ * Login's props (Story 4.2): the email to fill in, if kept, an error's code, and whether "Sign up" shows (Story 4.7). From
+ * Story 6.3, the error may be `passkey_failed`, shown in a Banner rather than on the email field, and Passkey sign-in's
+ * request options come in the answer to their own request, else null.
+ */
 export interface LoginData {
   tenant: string;
   email: string | null;
   error: string | null;
   signupEnabled: boolean;
+  passkeyOptions: PasskeyRequestOptions | null;
+}
+
+/** Story 6.3: Passkey sign-in's request options, as the server sends them with the challenge as base64url. None is listed. */
+export interface PasskeyRequestOptions {
+  challenge: string;
+  rpId: string;
+  timeout: number;
+  userVerification: string;
 }
 
 /** The password policy the strength meter checks (Story 4.7). */
@@ -279,8 +292,11 @@ export function isHttpsUrl(value: string): boolean {
   }
 }
 
-/** The Login field error codes the server sends, each shown as its catalogue text. */
-export const LOGIN_ERRORS: readonly string[] = Object.freeze(['email_invalid']);
+/**
+ * The Login error codes the server sends, each shown as its catalogue text: the email field's, and (Story 6.3) a refused
+ * Passkey sign-in's, which shows in a Banner.
+ */
+export const LOGIN_ERRORS: readonly string[] = Object.freeze(['email_invalid', 'passkey_failed']);
 
 /** Signup's error codes (Story 4.7): the email field's, the password's, whose rules the step names, or (Story 4.8) the terms'. */
 export const SIGNUP_ERRORS: readonly string[] = Object.freeze(['email_invalid', 'password_rule', 'terms_required']);
@@ -395,6 +411,18 @@ const readPasskeyOptions = (value: unknown): PasskeyCreationOptions | undefined 
   };
 };
 
+/** Story 6.3: Passkey sign-in's request options, or undefined when any part doesn't fit. A listed credential doesn't. */
+const readPasskeyRequestOptions = (value: unknown): PasskeyRequestOptions | undefined => {
+  if (!isRecord(value)) return undefined;
+  const rpId = text(value.rpId);
+  const userVerification = text(value.userVerification);
+  const timeout = typeof value.timeout === 'number' && Number.isInteger(value.timeout) && value.timeout > 0 ? value.timeout : undefined;
+  const none = value.allowCredentials === undefined || (Array.isArray(value.allowCredentials) && value.allowCredentials.length === 0);
+  return rpId === undefined || userVerification === undefined || timeout === undefined || !isBase64Url(value.challenge) || !none
+    ? undefined
+    : { challenge: value.challenge, rpId, timeout, userVerification };
+};
+
 /** Each step's props reader: undefined when the data, or the step's meta, doesn't fit the screen. */
 const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepMeta) => Extract<Step, { step: name }>['data'] | undefined } = {
   generic_error: (data) => {
@@ -410,9 +438,11 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     // An unknown field error code is an unreadable step, never shown as some other error.
     const known = error === null || (error !== undefined && LOGIN_ERRORS.includes(error));
     const signupEnabled = data.signupEnabled === true;
-    return tenant === undefined || email === undefined || error === undefined || !known || meta.csrfToken === null || meta.expiresInSeconds === null
+    // Story 6.3: missing or null is Login alone; options that don't fit are an unreadable step.
+    const passkeyOptions = data.passkeyOptions === undefined || data.passkeyOptions === null ? null : readPasskeyRequestOptions(data.passkeyOptions);
+    return tenant === undefined || email === undefined || error === undefined || !known || passkeyOptions === undefined || meta.csrfToken === null || meta.expiresInSeconds === null
       ? undefined
-      : { tenant, email, error, signupEnabled };
+      : { tenant, email, error, signupEnabled, passkeyOptions };
   },
   redirect: (data) => {
     const tenant = text(data.tenant);

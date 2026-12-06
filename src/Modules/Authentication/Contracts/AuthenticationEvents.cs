@@ -65,4 +65,26 @@ public static class AuthenticationEvents
         "A password sign-in at Hosted Login failed. Anonymous; the target is the User when the account exists.",
         AuditOutcome.Failure,
         TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a User signs in with a Passkey at Hosted Login and a Session starts (Story 6.3, FR-21), in the same
+    /// command. Actor and target are the User; it holds no credential ID, key or other credential byte.
+    /// </summary>
+    public static readonly AuditEventDefinition PasskeySignInSucceeded = new(
+        new AuditTypeCode("authentication.passkey_signin.succeeded"),
+        "A User signed in with a Passkey at Hosted Login, and a Session started. The User is Actor and target.",
+        AuditOutcome.Success,
+        TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a Passkey sign-in at Hosted Login is refused after the credential's own signature verified (Story 6.3):
+    /// a regressed counter, a lost counter compare-and-set, or another refusal the adapter marks as after the signature.
+    /// Anonymous; the target is the credential's User. An unknown credential, a bad signature, a missing user verification and
+    /// every other refusal before the signature write nothing.
+    /// </summary>
+    public static readonly AuditEventDefinition PasskeySignInFailed = new(
+        new AuditTypeCode("authentication.passkey_signin.failed"),
+        "A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User.",
+        AuditOutcome.Failure,
+        TenantLogClass.SignIn);
 }

@@ -51,6 +51,7 @@ internal static class ProtocolServer
         services.TryAddSingleton(SignUpLimits.Default);
         services.TryAddSingleton(SignInLimits.Default);
         services.TryAddSingleton(PasswordResetLimits.Default);
+        services.TryAddSingleton(PasskeySignInLimits.Default);
 
         // Story 4.9: the one hashing gate this instance holds, shared by sign-up and sign-in.
         services.TryAddSingleton(provider => AuthenticationContract.CreatePasswordHashGate(
@@ -109,7 +110,13 @@ internal static class ProtocolServer
             AuthenticationContract.CreateRecoveryCodeOffer(
                 provider.GetRequiredService<IAuditAppender>(),
                 provider.GetRequiredService<TimeProvider>(),
-                provider.GetService<IKeyCustody>())));
+                provider.GetService<IKeyCustody>()),
+            // Story 6.3: Passkey sign-in at Login, verified by the same adapter, and the limits its failures count under.
+            AuthenticationContract.CreatePasskeySignIn(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IWebAuthnVerifier>()),
+            provider.GetRequiredService<PasskeySignInLimits>()));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

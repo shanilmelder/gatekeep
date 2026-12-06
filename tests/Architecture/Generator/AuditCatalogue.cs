@@ -49,7 +49,8 @@ internal static class AuditCatalogue
     public static readonly IReadOnlyList<LogClass> TenantLogClasses =
     [
         // Story 4.9: a password sign-in writes authentication.signin.succeeded, and a failed one authentication.signin.failed
-        // (SignInTests, EventClassTests).
+        // (SignInTests, EventClassTests); Story 6.3: a Passkey sign-in authentication.passkey_signin.succeeded, and one refused
+        // after the credential's own signature authentication.passkey_signin.failed (PasskeySignInTests, EventClassTests).
         new("SignIn", "Sign-ins and failures", null),
         // Story 4.11: a completed reset writes identity.password.reset (PasswordResetTests, EventClassTests).
         new("PasswordReset", "Password resets", null),

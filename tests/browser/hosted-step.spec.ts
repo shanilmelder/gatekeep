@@ -159,6 +159,7 @@ const login = {
   loginSubtitle: `Log in to ${TENANT} to continue`,
   loginEmailLabel: 'Email address',
   continue: 'Continue',
+  passkey: 'Sign in with a passkey',
   emailInvalid: 'Enter a valid email address.',
   expiryWarningTitle: 'Your session is about to expire.',
   keepGoing: 'Keep going',
@@ -189,9 +190,12 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(`Login in ${scheme}`, () => {
     test.use({ colorScheme: scheme });
 
-    test('Login: the monogram, heading, subtitle, email field and Continue, focus on the email, no deferred control, and axe passes', async ({ page }) => {
+    test('Login: the monogram, heading, subtitle, email field, Continue and "Sign in with a passkey", focus on the email, no deferred control, and axe passes', async ({ page }) => {
       const seen = requests(page);
+      // Story 6.3: Passkey sign-in's options are fetched as Login shows.
+      const prefetched = page.waitForResponse((response) => new URL(response.url()).pathname === '/login/api/passkey-signin/options');
       const response = await openLogin(page);
+      await prefetched;
 
       expect(response.status()).toBe(200);
       await expect(heading(page)).toHaveText(login.loginTitle);
@@ -201,11 +205,15 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(email(page)).toHaveAttribute('type', 'email');
       await expect(email(page)).toHaveAttribute('autocomplete', 'username webauthn');
       await expect(email(page)).toHaveValue('');
-      await expect(card(page).getByRole('button')).toHaveText([login.continue]);
+      await expect(card(page).getByRole('button')).toHaveText([login.continue, login.passkey]);
+      await expect(card(page).getByRole('separator')).toHaveAccessibleName('OR');
       await expect(page.locator('a')).toHaveCount(0);
       await expect(page).toHaveTitle(`${login.loginTitle} – ${TENANT}`);
       await expect(warning(page)).toHaveCount(0);
-      expect(seen.filter((request) => request.resourceType() === 'fetch' || request.resourceType() === 'xhr')).toEqual([]);
+      // The one request: Passkey sign-in's options, at Login's version, with no email.
+      const fetched = seen.filter((request) => request.resourceType() === 'fetch' || request.resourceType() === 'xhr');
+      expect(fetched.map((request) => new URL(request.url()).pathname)).toEqual(['/login/api/passkey-signin/options']);
+      expect(fetched[0]!.postDataJSON()).toEqual({ stepVersion: 1 });
 
       await page.setViewportSize({ width: 320, height: 640 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);

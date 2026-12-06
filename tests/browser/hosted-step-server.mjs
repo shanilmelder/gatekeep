@@ -97,6 +97,15 @@
 // recovery_codes_reveal_failing is the same step whose reveal answers 503 Generic error (temporarily_unavailable), as a key
 // custody failure does, and recovery_codes_reveal_malformed one whose reveal answers a codes array that isn't a set.
 //
+// Story 6.3: Passkey sign-in at Login. login_passkey_refusing is Login from a transaction whose sign-in the server refuses
+// whatever is sent (as for an unknown credential). The stubbed requests answer as Host.Hosted does:
+// - POST /login/api/passkey-signin/options: Login carrying request options for RP localhost, with PASSKEY_SIGNIN_CHALLENGE,
+//   user verification required and no credential listed, alike for every caller.
+// - POST /login/api/passkey-signin: an assertion whose client data is a webauthn.get for PASSKEY_SIGNIN_CHALLENGE at this
+//   server's origin, with authenticator data, a signature and a user handle, gets a redirect step to
+//   /login/?fixture=generic_error; anything else, and anything from login_passkey_refusing, Login with passkey_failed.
+// - POST /login/api/transaction/extend from login_passkey_refusing: that Login with a fresh life.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -183,12 +192,12 @@ export const CSRF = 'fixture-csrf-token';
 /** A sign-in transaction's sliding life, as SecurityLimits.SignInTransactionLifetime: 30 minutes. */
 const LIFE = 1800;
 
-const login = (email = null, error = null, expiresInSeconds = LIFE, signupEnabled = false) => ({
+const login = (email = null, error = null, expiresInSeconds = LIFE, signupEnabled = false, csrfToken = CSRF, passkeyOptions = null) => ({
   step: 'login',
   stepVersion: 1,
   expiresInSeconds,
-  data: { tenant: 'Northwind', email, error, signupEnabled },
-  csrfToken: CSRF,
+  data: { tenant: 'Northwind', email, error, signupEnabled, passkeyOptions },
+  csrfToken,
 });
 
 /**
@@ -388,6 +397,35 @@ function createdHere(credential, origin) {
   }
 }
 
+/** Story 6.3: the CSRF token of Login whose Passkey sign-in is always refused. */
+export const LOGIN_PASSKEY_REFUSE_CSRF = 'fixture-csrf-login-passkey-refuse';
+
+/** Story 6.3: the challenge the stubbed sign-in options carry, as base64url: 32 bytes. */
+export const PASSKEY_SIGNIN_CHALLENGE = Buffer.alloc(32, 9).toString('base64url');
+
+/** Story 6.3: the request options Host.Hosted's sign-in options request answers with, for an RP the browser accepts here. */
+const passkeySignInOptions = {
+  challenge: PASSKEY_SIGNIN_CHALLENGE,
+  rpId: 'localhost',
+  timeout: 300000,
+  userVerification: 'required',
+  allowCredentials: [],
+};
+
+/** Story 6.3: whether a posted credential is an assertion for the stubbed sign-in challenge at `origin`. */
+function assertedHere(credential, origin) {
+  if (typeof credential !== 'object' || credential === null || credential.type !== 'public-key') return false;
+  const response = credential.response;
+  if (typeof response !== 'object' || response === null) return false;
+  if (![response.authenticatorData, response.signature, response.userHandle].every((value) => typeof value === 'string' && value !== '')) return false;
+  try {
+    const client = JSON.parse(Buffer.from(String(response.clientDataJSON), 'base64url').toString('utf8'));
+    return client.type === 'webauthn.get' && client.challenge === PASSKEY_SIGNIN_CHALLENGE && client.origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 /** Story 6.2: "Save your recovery codes"' CSRF token, and those of the steps whose reveal fails or answers a malformed set. */
 export const RECOVERY_CSRF = 'fixture-csrf-recovery-codes';
 export const RECOVERY_FAIL_CSRF = 'fixture-csrf-recovery-codes-fail';
@@ -421,6 +459,7 @@ const fixtures = {
   login: JSON.stringify(login()),
   login_kept: JSON.stringify(login('kept@example.com')),
   login_signup: JSON.stringify(login(null, null, LIFE, true)),
+  login_passkey_refusing: JSON.stringify(login(null, null, LIFE, false, LOGIN_PASSKEY_REFUSE_CSRF)),
   signup: JSON.stringify(signup('new.user@example.com')),
   signup_excellent: JSON.stringify(signup('new.user@example.com', 'excellent')),
   signup_terms: JSON.stringify(signup('terms@example.com', 'good', null, [], TERMS_URL)),
@@ -507,6 +546,7 @@ function answer(pathname, body, csrf, origin) {
     if (csrf === PASSWORD_CSRF) return password();
     if (csrf === FORGOT_CSRF) return forgotPassword();
     if (csrf === RESET_SENT_CSRF) return resetLinkSent;
+    if (csrf === LOGIN_PASSKEY_REFUSE_CSRF) return login(null, null, LIFE, false, csrf);
     return login();
   }
   const email = typeof body.email === 'string' ? body.email.trim() : '';
@@ -555,6 +595,12 @@ function answer(pathname, body, csrf, origin) {
         : passkey('passkey_failed', null, csrf);
     case '/login/api/passkey/skip':
       return { step: 'redirect', stepVersion: 5, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null };
+    case '/login/api/passkey-signin/options':
+      return login(null, null, LIFE, false, csrf, passkeySignInOptions);
+    case '/login/api/passkey-signin':
+      return csrf !== LOGIN_PASSKEY_REFUSE_CSRF && assertedHere(body.credential, origin)
+        ? { step: 'redirect', stepVersion: 2, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
+        : login(null, 'passkey_failed', LIFE, false, csrf);
     case '/login/api/recovery-codes':
       return csrf === RECOVERY_MALFORMED_CSRF ? { codes: ['0A1B-2C3D', 'not a code'] } : { codes: [...RECOVERY_CODES] };
     case '/login/api/recovery-codes/confirm':
@@ -581,7 +627,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three and Story 6.2's two. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two and Story 6.3's two. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -605,6 +651,8 @@ const API_PATHS = new Set([
   '/login/api/passkey/skip',
   '/login/api/recovery-codes',
   '/login/api/recovery-codes/confirm',
+  '/login/api/passkey-signin/options',
+  '/login/api/passkey-signin',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -613,7 +661,7 @@ const OK_FIXTURES = new Set([
   'email_verified_app', 'email_verified_close', 'link_expired', 'link_sent', 'password', 'password_long',
   'forgot_password', 'reset_link_sent', 'reset_password', 'reset_link_expired', 'password_changed_login', 'password_changed_close',
   'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked', 'passkey',
-  'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed',
+  'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed', 'login_passkey_refusing',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -644,7 +692,7 @@ const server = createServer((request, response) => {
               ? [LOGOUT_CSRF]
               : url.pathname === '/login/api/setup/complete'
                 ? [SETUP_CSRF]
-                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF];
+                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {
