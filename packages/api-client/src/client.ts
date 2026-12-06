@@ -164,6 +164,10 @@ export type SetTenantSettingsRequest = components['schemas']['SetTenantSettingsR
 export type TenantPasskeySettingsResponse = components['schemas']['TenantPasskeySettingsResponse'];
 /** The Passkey offer switch's save (Story 6.1). */
 export type SetTenantPasskeySettingsRequest = components['schemas']['SetTenantPasskeySettingsRequest'];
+/** A Tenant's MFA policy and allowed Factors (Story 6.4). */
+export type TenantMfaSettingsResponse = components['schemas']['TenantMfaSettingsResponse'];
+/** An MFA settings save (Story 6.4): the policy and both Factor switches, every member required. */
+export type SetTenantMfaSettingsRequest = components['schemas']['SetTenantMfaSettingsRequest'];
 
 /** A path the committed OpenAPI document has, so a removed endpoint fails to compile. */
 export type ApiPath = keyof paths;
@@ -917,6 +921,16 @@ export function createApiClient(options: ApiClientOptions = {}) {
     /** Turns the Passkey offer off or on (Story 6.1): Editors and Owners. A missing or non-boolean value is 400 tenant_settings_invalid. */
     setTenantPasskeySettings: (tenantId: string, body: SetTenantPasskeySettingsRequest) =>
       request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/settings/passkeys` as '/api/v1/tenants/{tenantId}/settings/passkeys', 'put', body),
+    /** The Tenant's MFA policy, never or always, and its allowed Factors (Story 6.4): any Tenant Role. */
+    getTenantMfaSettings: (tenantId: string) =>
+      request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/settings/mfa` as '/api/v1/tenants/{tenantId}/settings/mfa', 'get'),
+    /**
+     * Sets the Tenant's MFA policy and allowed Factors (Story 6.4): Tenant Owners only. Lowering always to never is 403
+     * fresh_assertion_required until a fresh assertion for tenant.mfa_policy.manage in this Tenant; a malformed body is 400
+     * tenant_settings_invalid.
+     */
+    setTenantMfaSettings: (tenantId: string, body: SetTenantMfaSettingsRequest) =>
+      request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/settings/mfa` as '/api/v1/tenants/{tenantId}/settings/mfa', 'put', body),
     /** Begins a fresh assertion for a Tenant action, bound to the Tenant `tenantId` names. The Deployment complete finishes it. */
     beginTenantFreshAssertion: (tenantId: string, binding: FreshAssertionBeginRequest) =>
       request(`/api/v1/tenants/${encodeURIComponent(tenantId)}/assertions` as '/api/v1/tenants/{tenantId}/assertions', 'post', binding),

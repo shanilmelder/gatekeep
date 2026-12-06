@@ -140,6 +140,10 @@ internal static class AdminOpenApi
                     Enumerate(schema, "label", TenantsApi.Labels);
                     Bound(schema, "id", TenantIdPattern, maxLength: null);
                 }
+                else if (type == typeof(SetTenantMfaSettingsRequest) || type == typeof(TenantMfaSettingsResponse))
+                {
+                    Enumerate(schema, "policy", TenantSettingsApi.MfaPolicies);
+                }
                 else if (type == typeof(SetTenantLabelRequest))
                 {
                     Enumerate(schema, "label", TenantsApi.Labels);

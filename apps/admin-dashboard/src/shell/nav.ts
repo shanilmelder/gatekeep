@@ -16,13 +16,15 @@
 // Database, which any Tenant Role sees, its password policy read-only but for a Tenant Owner; Story 5.1 User management →
 // Users, for tenant.users.read, which any Tenant Role holds; Story 6.1 Authentication → Passkeys, which any Tenant Role sees,
 // read-only but for Editors and Owners; Story 5.6 User management → Roles, which any Tenant Role sees,
-// read-only but for Editors and Owners; Story 5.7 User management → RBAC, the read-only matrix, which any Tenant Role sees.
+// read-only but for Editors and Owners; Story 5.7 User management → RBAC, the read-only matrix, which any Tenant Role sees;
+// Story 6.4 Security → Multi-factor auth, after Signing keys, which any Tenant Role sees, read-only but for a Tenant Owner.
 
 import type { AdminNavGroupId, AdminNavItem, Messages } from '@gatekeep/ui/admin';
 import { apisPath } from './apis';
 import { applicationsPath } from './applications';
 import { databasePath } from './database';
 import { emailProviderPath } from './emailProvider';
+import { mfaPath } from './mfa';
 import { passkeysPath } from './passkeys';
 import type { Capability } from './capabilities';
 import { DEPLOYMENT_LOGS_PATH } from './logs';
@@ -107,6 +109,12 @@ export const NAV: readonly NavEntry[] = [
     group: 'security',
     label: 'navSigningKeys',
     href: (tenantId) => `/tenants/${encodeURIComponent(tenantId)}/signing-keys`,
+    requires: 'tenant.configuration.read',
+  },
+  {
+    group: 'security',
+    label: 'navMfa',
+    href: mfaPath,
     requires: 'tenant.configuration.read',
   },
   {

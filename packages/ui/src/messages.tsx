@@ -1028,6 +1028,28 @@ export interface Messages {
   passkeysSave: string;
   passkeysSaved: string;
   passkeysSaveFailed: string;
+  /**
+   * Story 6.4: the Multi-factor auth page. Its nav label, its heading, the Require MFA control and its two options, the
+   * Factors card and its two rows with their descriptions, Save, its toast and a save that failed, and the modal that
+   * lowering Always to Never opens first: its title, body and confirm. Placeholder in the body: {name}.
+   */
+  navMfa: string;
+  mfaTitle: string;
+  mfaRequire: string;
+  mfaRequireDescription: string;
+  mfaPolicyNever: string;
+  mfaPolicyAlways: string;
+  mfaFactors: string;
+  mfaTotp: string;
+  mfaTotpDescription: string;
+  mfaSecurityKey: string;
+  mfaSecurityKeyDescription: string;
+  mfaSave: string;
+  mfaSaved: string;
+  mfaSaveFailed: string;
+  mfaLowerTitle: string;
+  mfaLowerBody: string;
+  mfaLowerConfirm: string;
   /** Story 4.12: the Database page's Applications tab: its label, the list's name, and its empty state. */
   databaseTabApplications: string;
   databaseApplicationsLabel: string;
@@ -2020,6 +2042,23 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   passkeysSave: 'Save',
   passkeysSaved: 'Changes saved',
   passkeysSaveFailed: "Couldn't save your changes. Nothing was changed.",
+  navMfa: 'Multi-factor auth',
+  mfaTitle: 'Multi-factor authentication',
+  mfaRequire: 'Require MFA',
+  mfaRequireDescription: 'Applies to every application.',
+  mfaPolicyNever: 'Never',
+  mfaPolicyAlways: 'Always',
+  mfaFactors: 'Factors',
+  mfaTotp: 'Authenticator app (TOTP)',
+  mfaTotpDescription: 'Any RFC 6238 app',
+  mfaSecurityKey: 'Security keys (WebAuthn)',
+  mfaSecurityKeyDescription: 'Roaming FIDO2 keys',
+  mfaSave: 'Save',
+  mfaSaved: 'Changes saved',
+  mfaSaveFailed: "Couldn't save your changes. Nothing was changed.",
+  mfaLowerTitle: 'Stop requiring MFA?',
+  mfaLowerBody: '{name} will no longer require a second factor at sign-in. This change is recorded in the Log.',
+  mfaLowerConfirm: 'Stop requiring MFA',
   databaseTabApplications: 'Applications',
   databaseApplicationsLabel: 'Applications using this Connection',
   databaseApplicationsEmpty: 'Not used by any application',

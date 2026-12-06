@@ -324,6 +324,92 @@ internal sealed class TenantSettingsManagement(IAuditAppender appender) : ITenan
         return new TenantPasskeySettingsResult(ConnectionStatus.Done, promptOff, changed);
     }
 
+    public async Task<TenantMfaSettingsResult> GetMfaAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantConfigurationRead, principal, grant, tenantId))
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+        }
+
+        return await _tenants.GetMfaSettingsAsync(tenantContext, tenantId, cancellationToken) is { } settings
+            ? new TenantMfaSettingsResult(ConnectionStatus.Done, Managed(settings), Changed: false)
+            : new TenantMfaSettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+    }
+
+    public async Task<TenantMfaSettingsResult> SaveMfaAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        TenantMfaSaveInput input,
+        Func<CancellationToken, Task<bool>> requireFreshAssertion,
+        CancellationToken cancellationToken)
+    {
+        Scope.RequireOwnContext(tenantContext, tenantId);
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(requireFreshAssertion);
+
+        // 1. Authorization runs in the module too (AD-5): Owners only, and never a machine principal.
+        if (!AdminCapabilities.Allows(AdminCapabilities.TenantMfaPolicyManage, principal, grant, tenantId))
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+        }
+
+        // 2. One of the two stored spellings, or nothing is locked.
+        if (!MfaPolicyValues.TryParse(input.Policy, out var policy))
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.Invalid, null, Changed: false);
+        }
+
+        var requested = new TenantMfaSettings(policy, input.TotpAllowed, input.SecurityKeyAllowed);
+
+        // 3. The Tenant row's lock, held to the end of the caller's transaction: the predicate below is decided on the
+        // policy this write replaces, never on one read earlier.
+        if (await _tenants.LockSettingsAsync(tenantContext, tenantId, cancellationToken) is not { } state)
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+        }
+
+        if (state.Status != TenantStatus.Active)
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.NotActive, null, Changed: false);
+        }
+
+        if (await _tenants.GetMfaSettingsAsync(tenantContext, tenantId, cancellationToken) is not { } stored)
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
+        }
+
+        // 4. Nothing to change: no write, no event, and no grant used here.
+        if (stored == requested)
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.Done, Managed(stored), Changed: false);
+        }
+
+        // 5. WhenLoweringPolicy (FR-25, FR-46): only Always to Never needs a fresh assertion. The gate uses up the grant
+        // in its own committed transaction, so a failure after this still uses it.
+        var lowers = TenantMfaSettings.Lowers(stored, requested);
+        if (lowers && !await requireFreshAssertion(cancellationToken))
+        {
+            return new TenantMfaSettingsResult(ConnectionStatus.FreshAssertionRequired, null, Changed: false);
+        }
+
+        // 6. The settings and their event. Once a grant is used up nothing may stop the write a client going away. The
+        // Tenant was active under the lock this transaction holds, so any InvalidOperationException here is a fault.
+        var changed = await _tenants.SaveMfaSettingsAsync(
+            tenantContext, tenantId, requested, Scope.ActorOf(principal), lowers ? CancellationToken.None : cancellationToken);
+
+        return new TenantMfaSettingsResult(ConnectionStatus.Done, Managed(requested), changed, GatePassed: lowers);
+    }
+
+    private static ManagedMfaSettings Managed(TenantMfaSettings settings) =>
+        new(MfaPolicyValues.Stored(settings.Policy), settings.TotpAllowed, settings.SecurityKeyAllowed);
+
     private static IEnumerable<ConnectionFieldError> OrderedByField(List<ConnectionFieldError> errors) =>
         errors.OrderBy(e => Array.IndexOf([.. TenantSettingsFields.All], e.Field));
 

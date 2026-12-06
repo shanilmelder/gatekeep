@@ -89,6 +89,8 @@ export {
   type TenantSettingsResponse,
   type SetTenantPasskeySettingsRequest,
   type TenantPasskeySettingsResponse,
+  type SetTenantMfaSettingsRequest,
+  type TenantMfaSettingsResponse,
   type FreshAssertionBeginRequest,
   type OperationResponse,
   type SetTenantLabelRequest,
