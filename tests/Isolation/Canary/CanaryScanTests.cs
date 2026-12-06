@@ -99,7 +99,9 @@ public sealed class CanaryScanTests(PostgresFixture postgres)
     [Fact]
     public void Scanner_reads_every_audit_table_in_the_registry()
     {
-        var registered = TableRegistry.Tables.Select(t => t.Name).Where(n => n.Contains("audit", StringComparison.Ordinal));
+        // Story 7.2's audit_shipment holds only a chain name and a position, never event content.
+        var registered = TableRegistry.Tables.Select(t => t.Name)
+            .Where(n => n.Contains("audit", StringComparison.Ordinal) && n != "audit_shipment");
 
         Assert.Equal(registered.Order(), CanaryScanner.AuditTables.Order());
     }

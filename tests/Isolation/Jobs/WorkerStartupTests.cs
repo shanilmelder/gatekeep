@@ -24,6 +24,8 @@ public sealed class WorkerStartupTests(PostgresFixture postgres) : IDisposable
 
     private const string SealLoopStarted = "Audit seal loop started.";
 
+    private const string ShipLoopStarted = "Audit ship loop started.";
+
     private readonly string _directory = Directory.CreateTempSubdirectory("gatekeep-worker-").FullName;
     private readonly FakeOpenBaoSocket _openBao = new();
 
@@ -204,6 +206,43 @@ public sealed class WorkerStartupTests(PostgresFixture postgres) : IDisposable
         ChainCheck.AssertLinked(rows);
         Assert.Equal(1, row.Envelope.Epoch);
         Assert.Equal(1, row.Envelope.Seq);
+    }
+
+    [Fact]
+    public async Task Configured_worker_starts_the_audit_ship_loop_and_keeps_running()
+    {
+        // Story 7.2: a sealed event gives the ship loop something to send. The harness bucket is
+        // objects.invalid, so each pass fails, is logged and is tried again: the host keeps running.
+        var database = await postgres.NewMigratedDatabaseAsync();
+        await PostgresFixture.ExecuteAsync(postgres.SuperuserConnection(database), TestTenants.InsertSql(TenantId));
+        await using (var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Admin, database)))
+        await using (var scope = await TenantScope.BeginAsync(source, TenantId, Cancellation))
+        {
+            await AuditContract.CreateAppender().AppendAsync(
+                scope.CreateCommandContext(),
+                new AuditEvent(new AuditTypeCode("tenancy.settings.updated"), Actor.System, AuditTargetKind.Tenant, TenantId),
+                detail: null,
+                Cancellation);
+            await scope.CommitAsync(Cancellation);
+        }
+
+        using var process = HostProcess.Start("Worker", Configured(database));
+
+        var deadline = DateTimeOffset.UtcNow + Timeout;
+        while (!process.Output.Contains(ShipLoopStarted, StringComparison.Ordinal)
+            && !process.HasExited
+            && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Cancellation);
+        }
+
+        Assert.False(process.HasExited, "Host.Worker stopped instead of running.");
+        Assert.Contains(ShipLoopStarted, process.Output);
+
+        // Past two 5-second passes, each of which tries the bucket.
+        await Task.Delay(TimeSpan.FromSeconds(12), Cancellation);
+        Assert.False(process.HasExited, "Host.Worker stopped after the ship loop started.");
+        Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(postgres.SuperuserConnection(database), "SELECT count(*) FROM audit_shipment"));
     }
 
     [Fact]
