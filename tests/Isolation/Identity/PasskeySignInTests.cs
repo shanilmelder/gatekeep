@@ -559,7 +559,6 @@ public sealed class PasskeySignInTests(PostgresFixture postgres, OpenBaoFixture 
         await using var host = await flow.StartHostAsync();
         var credentialA = await CredentialRowAsync(flow, user);
         var eventsA = await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'");
-        var eventsB = await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenantB}'");
 
         foreach (var rpId in new[] { HostB, HostA })
         {
@@ -575,7 +574,8 @@ public sealed class PasskeySignInTests(PostgresFixture postgres, OpenBaoFixture 
 
         Assert.Equal(credentialA, await CredentialRowAsync(flow, user));
         Assert.Equal(eventsA, await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'"));
-        Assert.Equal(eventsB, await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenantB}'"));
+        // B's own flows write their transaction events; only a Passkey sign-in event at B would be a change.
+        Assert.Equal(0L, await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenantB}' AND type_code LIKE 'authentication.passkey_signin.%'"));
         Assert.Equal(0L, await flow.CountAsync("SELECT count(*) FROM user_session"));
         Assert.Equal(0L, await flow.CountAsync($"SELECT count(*) FROM webauthn_credential WHERE tenant_id = '{tenantB}'"));
         Assert.Equal(0L, await flow.CountAsync("SELECT count(*) FROM signin_transaction WHERE passkey_challenge_sha256 IS NOT NULL OR cardinality(completed_steps) <> 0"));

@@ -204,11 +204,19 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect.poll(async () => (await gets(page)).map((get) => get.mediation)).toEqual(['conditional']);
       expect((await gets(page))[0]!.aborted).toBe(false);
 
+      // The sign-in's answer is held until the recorded requests are read, so its redirect can't navigate away first.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route('**/login/api/passkey-signin', async (route) => {
+        await held;
+        await route.continue();
+      });
       const signedIn = page.waitForRequest(isApi(SIGN_IN));
       await passkeyButton(page).click();
       expectAssertion((await signedIn).postDataJSON());
 
       const [conditional, modal] = await gets(page);
+      release();
       expect(conditional).toEqual({ mediation: 'conditional', aborted: true });
       expect(modal!.mediation).toBeNull();
       // One challenge for autofill and the button: no second options request before the sheet.

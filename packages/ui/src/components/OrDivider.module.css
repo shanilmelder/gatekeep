@@ -1,5 +1,5 @@
 /*
- * The "OR" divider between two ways in on a Hosted card (Story 6.3): a bd rule on each side of the word, in tx3 small
+ * The "OR" divider between two ways in on a Hosted card (Story 6.3): a bd rule on each side of the word, in tx2 small
  * type. Every value is a token, so a Tenant theme restyles it.
  */
 
@@ -9,7 +9,7 @@
   margin-block: var(--gk-space-16);
   gap: var(--gk-space-12);
   align-items: center;
-  color: var(--gk-color-tx3);
+  color: var(--gk-color-tx2);
   font: var(--gk-font-small);
 }
 
