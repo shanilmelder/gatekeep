@@ -8,7 +8,8 @@ namespace Gatekeep.Modules.Identity.Core;
 
 /// <summary>
 /// A User's WebAuthn credentials over <c>webauthn_credential</c> (Story 6.1), in the caller's Tenant context. It reads a
-/// live User's handle, email and credential IDs, and inserts a verified Passkey with its event, never anything secret.
+/// live User's handle, email and credential IDs, and inserts a verified Passkey with its event, never anything secret. From
+/// Story 6.3 it locks a Passkey and its User for a sign-in's assertion, and advances its counter, audit-exempt.
 /// </summary>
 internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
 {
@@ -44,6 +45,36 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         VALUES
           (@tenant_id, @id, @user_id, @kind, @credential, @public_key, @sign_count, @aaguid, @transports, @backup_eligible, @backed_up)
         ON CONFLICT (tenant_id, credential_id) DO NOTHING
+        """;
+
+    // Story 6.3: a sign-in's lookup, then the locks in the order a User's removal would take them: the User's row first.
+    private const string FindOwner =
+        """
+        SELECT user_id FROM webauthn_credential
+        WHERE tenant_id = @tenant_id AND credential_id = @credential AND kind = @kind
+        """;
+
+    // FOR UPDATE needs gk_hosted's UPDATE on some column of "user", which it holds (email_verified_at and the terms columns).
+    private const string LockUser =
+        """
+        SELECT webauthn_handle FROM "user"
+        WHERE tenant_id = @tenant_id AND id = @id AND deleted_at IS NULL
+        FOR UPDATE
+        """;
+
+    private const string LockCredential =
+        """
+        SELECT id, public_key, sign_count, backup_eligible FROM webauthn_credential
+        WHERE tenant_id = @tenant_id AND credential_id = @credential AND user_id = @id AND kind = @kind
+        FOR UPDATE
+        """;
+
+    // A compare-and-set on the counter that was verified; the row lock makes a miss defence in depth only.
+    private const string AdvanceCounter =
+        """
+        UPDATE webauthn_credential
+        SET sign_count = @new, last_used_at = clock_timestamp()
+        WHERE tenant_id = @tenant_id AND id = @id AND sign_count = @stored
         """;
 
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
@@ -138,6 +169,86 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
             detail: null,
             cancellationToken);
         return PasskeyAddStatus.Added;
+    }
+
+    public async Task<PasskeySignInCredential?> LockForSignInAsync(CommandContext context, byte[] credentialId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        if (credentialId is not { Length: >= 1 and <= MaxCredentialIdBytes })
+        {
+            return null;
+        }
+
+        Guid userId;
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = FindOwner;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "credential", credentialId);
+            // Only a Passkey signs in on its own: a security key (Story 6.6) is a second factor, never a first.
+            Add(command, "kind", PasskeyKind);
+            if (await command.ExecuteScalarAsync(cancellationToken) is not Guid found)
+            {
+                return null;
+            }
+
+            userId = found;
+        }
+
+        byte[] handle;
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = LockUser;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "id", userId);
+            if (await command.ExecuteScalarAsync(cancellationToken) is not byte[] found)
+            {
+                // A deleted User is unknown everywhere.
+                return null;
+            }
+
+            handle = found;
+        }
+
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = LockCredential;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "credential", credentialId);
+            Add(command, "id", userId);
+            Add(command, "kind", PasskeyKind);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                // Removed while this waited for the User's lock: the same as an unknown one.
+                return null;
+            }
+
+            return new PasskeySignInCredential(
+                reader.GetGuid(0),
+                userId,
+                reader.GetFieldValue<byte[]>(1),
+                checked((uint)reader.GetInt64(2)),
+                reader.GetBoolean(3),
+                handle);
+        }
+    }
+
+    public async Task<bool> AdvanceSignCountAsync(
+        CommandContext context, Guid credentialRow, uint storedSignCount, uint signCount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+
+        // Operational, as AD-24 has it: no event. Only the counter and the time of use change.
+        await using var command = context.CreateCommand();
+        command.CommandText = AdvanceCounter;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", credentialRow);
+        Add(command, "stored", (long)storedSignCount);
+        Add(command, "new", (long)signCount);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     private static Guid TenantOf(CommandContext context) =>

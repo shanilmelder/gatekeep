@@ -1,12 +1,13 @@
 // Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3): Continue, Keep going, sign-up's, the Password step's, reset's,
-// Log out and Set password, from Story 6.1 the Passkey offer's, and from Story 6.2 the Recovery Codes' reveal and Continue. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
+// Log out and Set password, from Story 6.1 the Passkey offer's, from Story 6.2 the Recovery Codes' reveal and Continue, and
+// from Story 6.3 Passkey sign-in's options and assertion at Login. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
 // with a step, which the client renders as it renders the page's own; only the Recovery Codes' reveal may answer with the codes
 // instead, which the client keeps in memory only. The browser sends the Origin and the HttpOnly
 // transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
 // password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's.
 
 import { invalidStep, parseStep, type Step } from './step';
-import type { PasskeyCredential } from './webauthn';
+import type { PasskeyAssertion, PasskeyCredential } from './webauthn';
 
 /** Login's identifier step. */
 export const IDENTIFIER_PATH = '/login/api/identifier';
@@ -64,6 +65,10 @@ export const PASSKEY_OPTIONS_PATH = '/login/api/passkey/options';
 export const PASSKEY_PATH = '/login/api/passkey';
 export const PASSKEY_SKIP_PATH = '/login/api/passkey/skip';
 
+/** Story 6.3: Passkey sign-in's request options at Login, and its assertion. */
+export const PASSKEY_SIGNIN_OPTIONS_PATH = '/login/api/passkey-signin/options';
+export const PASSKEY_SIGNIN_PATH = '/login/api/passkey-signin';
+
 /** Story 6.2: the Recovery Codes' reveal, and "Save your recovery codes"' Continue. */
 export const RECOVERY_CODES_PATH = '/login/api/recovery-codes';
 export const RECOVERY_CODES_CONFIRM_PATH = '/login/api/recovery-codes/confirm';
@@ -99,6 +104,8 @@ type ApiPath =
   | typeof PASSKEY_OPTIONS_PATH
   | typeof PASSKEY_PATH
   | typeof PASSKEY_SKIP_PATH
+  | typeof PASSKEY_SIGNIN_OPTIONS_PATH
+  | typeof PASSKEY_SIGNIN_PATH
   | typeof RECOVERY_CODES_PATH
   | typeof RECOVERY_CODES_CONFIRM_PATH;
 
@@ -228,6 +235,19 @@ export function postPasskey(stepVersion: number, credential: PasskeyCredential, 
 /** Story 6.1: the Passkey offer's "Not now". */
 export function postPasskeySkip(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
   return post(PASSKEY_SKIP_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/**
+ * Story 6.3: Passkey sign-in's request options, at Login's version. The answer is Login carrying them, alike for every
+ * caller, or the current step.
+ */
+export function postPasskeySignInOptions(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(PASSKEY_SIGNIN_OPTIONS_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.3: the assertion the browser returned, as JSON with its binary values as base64url, for the server to verify. */
+export function postPasskeySignIn(stepVersion: number, credential: PasskeyAssertion, csrfToken: string, tenant: string): Promise<Step> {
+  return post(PASSKEY_SIGNIN_PATH, { stepVersion, credential }, csrfToken, tenant);
 }
 
 /** Story 6.2: the Recovery Codes, in order, or the step the server answered with in their place. */

@@ -111,6 +111,8 @@ const HOSTED = [
   'TickList',
   // Story 6.2: a User's Recovery Codes.
   'RecoveryCodeList',
+  // Story 6.3: Login's divider before "Sign in with a passkey".
+  'OrDivider',
 ];
 // The admin entry's own exports, exactly: anything else it gains fails the check.
 const ADMIN_ONLY = [

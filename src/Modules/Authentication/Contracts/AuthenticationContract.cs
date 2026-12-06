@@ -138,6 +138,22 @@ public static class AuthenticationContract
             custody);
 
     /// <summary>
+    /// Passkey sign-in at Hosted Login's Login step (Story 6.3) over the Kernel audit port. Assertions are verified by
+    /// <paramref name="verifier"/>, the host's stateless WebAuthn adapter; the challenge and the transaction expire by
+    /// <paramref name="time"/>. The Passkey and its User are read and locked by Identity, and the Session is started through
+    /// Sessions' own <c>ISessions</c>.
+    /// </summary>
+    public static IPasskeySignIn CreatePasskeySignIn(IAuditAppender audit, TimeProvider time, IWebAuthnVerifier verifier) =>
+        new PasskeySignInService(
+            audit,
+            time,
+            SessionsContract.CreateSessions(audit, time),
+            IdentityContract.CreateIdentity(audit, time),
+            IdentityContract.CreatePasskeys(audit),
+            DirectoryContract.CreateDirectory(audit, time),
+            verifier ?? throw new ArgumentNullException(nameof(verifier)));
+
+    /// <summary>
     /// "Save your recovery codes" after a first enrolment (Story 6.2) over the Kernel audit port: the pending set decrypted
     /// through <paramref name="custody"/>, the host's, at the moment it is shown, and the User's confirmation, which Identity
     /// records with its event. <paramref name="time"/> slides the transaction's life.

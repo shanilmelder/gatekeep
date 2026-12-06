@@ -41,7 +41,7 @@ public static class ArtifactRegistry
         ["refresh token"] = ArtifactCoverage.Covered("RefreshTokenTests.Tenant_As_refresh_token_presented_at_Tenant_B_is_invalid_grant_and_refused_before_any_lookup"),
         ["verification link"] = ArtifactCoverage.Covered("EmailVerificationTests.Tenant_As_verification_link_presented_at_Tenant_B_is_link_expired_and_refused_before_any_lookup"),
         ["reset link"] = ArtifactCoverage.Covered("PasswordResetTests.Tenant_As_reset_link_presented_at_Tenant_B_is_link_expired_and_refused_before_any_lookup"),
-        ["Passkey"] = ArtifactCoverage.Pending("6-3"),
+        ["Passkey"] = ArtifactCoverage.Covered("PasskeySignInTests.Tenant_As_passkey_presented_at_Tenant_B_is_refused"),
         ["Recovery Code"] = ArtifactCoverage.Pending("6-8"),
         ["invite"] = ArtifactCoverage.Pending("8-3"),
         ["email code"] = ArtifactCoverage.Pending("14-6"),

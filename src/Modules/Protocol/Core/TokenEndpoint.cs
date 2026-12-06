@@ -50,8 +50,16 @@ internal sealed class TokenEndpointServices(
     bool credentialStepOffered = false,
     IAccountSetup? accountSetup = null,
     IPasskeyOffer? passkeyOffer = null,
-    IRecoveryCodeOffer? recoveryCodeOffer = null)
+    IRecoveryCodeOffer? recoveryCodeOffer = null,
+    IPasskeySignIn? passkeySignIn = null,
+    PasskeySignInLimits? passkeySignInLimits = null)
 {
+    /// <summary>Passkey sign-in at Login (Story 6.3).</summary>
+    public IPasskeySignIn PasskeySignIn { get; } = passkeySignIn ?? throw new ArgumentNullException(nameof(passkeySignIn));
+
+    /// <summary>The limits Hosted Login's failed Passkey sign-ins count under (Story 6.3).</summary>
+    public PasskeySignInLimits PasskeySignInLimits { get; } = passkeySignInLimits ?? PasskeySignInLimits.Default;
+
     /// <summary>Hosted Login's Passkey offer after a sign-up's verified email (Story 6.1).</summary>
     public IPasskeyOffer PasskeyOffer { get; } = passkeyOffer ?? throw new ArgumentNullException(nameof(passkeyOffer));
 

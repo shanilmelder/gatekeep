@@ -2,9 +2,10 @@
 title: 'Story 6.3: Sign in with a Passkey'
 type: 'feature'
 created: '2026-12-06'
-status: 'ready-for-dev'
+baseline_revision: '602ff7fdff92b840f4d4fd988fd1bf1799877728'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-1-create-a-passkey.md'
@@ -140,6 +141,44 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-06 — Review pass
+- verdicts: 34 findings — high 0, medium 4, low 18, false 7, maybe-false 0 (5 verification-gap gaps taken as filed)
+- findings:
+  - `[low]` `[reject]` IA R1: options are prefetched on every Login display, not only where conditional mediation is available — the spec's button reuses prefetched options, so prefetching for the button is the intended reading; no user harm.
+  - `[medium]` `[patch]` IA R2: a cancelled sheet re-showed Login and refetched options, against the matrix row "no request" — cancel now keeps the held options and sends nothing; the browser test asserts only the first OPTIONS.
+  - `[low]` `[patch]` IA R3: the PasskeySignInFailed doc comment claimed a missing UV writes the event — reworded (grouped with BH1, VG4).
+  - `[low]` `[reject]` IA R4: the counter advances before the Blocked/Unavailable answer — the spec lists the advance before the hold; only `last_used_at` is affected.
+  - `[medium]` `[patch]` IA: the Unavailable (Connection off) path had no test — added (grouped with VG1).
+  - `[low]` `[reject]` IA: the Blocked test doesn't assert `sign_count` — the behaviour follows the spec's order; not worth a pin.
+  - `[low]` `[patch]` IA: "valid while over limit" was tested only against the source limit — the Tenant-limit test now also signs in a valid assertion.
+  - `[low]` `[reject]` IA: browser tests run against the step-server stub with simulated conditional mediation — the established pattern for every Hosted Login browser spec.
+  - `[false]` `[reject]` IA: the 150 kB budget isn't verified — the bundle builds at 106.2 kB, and the budget check runs in CI.
+  - `[low]` `[patch]` BH1: PasskeySignInFailed doc comment wrong about UV — reworded.
+  - `[low]` `[reject]` BH2: an unauthenticated request locks the User row before verification — the spec forbids limiting before verification; locks last one short command, the same as the Admin assertion template.
+  - `[low]` `[reject]` BH3: the options endpoint isn't limited — the spec's Never list excludes limiting it.
+  - `[low]` `[reject]` BH4: an unknown credential answers faster than a known one — credential IDs are random and unguessable; NFR-20 as written covers status, body and step.
+  - `[medium]` `[patch]` BH5: the autofill request keeps its challenge past its 5-minute life — Login now renews the options before PASSKEY_OPTIONS_LIFE_MS and restarts autofill (grouped with EC2).
+  - `[low]` `[reject]` BH6: `last_used_at` set for a Blocked User — follows the spec's order (as IA R4).
+  - `[low]` `[reject]` BH7: a Blocked User's verified assertion writes no audit row — not asked for by the spec; the Blocked answer itself is unchanged from the password path.
+  - `[false]` `[reject]` BH8: BS flag never updated — the spec's Never list excludes updating `backed_up`.
+  - `[low]` `[reject]` BH9: the success event doesn't name the Passkey — the spec defines no detail; an addition for a later story.
+  - `[medium]` `[patch]` BH10: Unavailable branch untested — added (as VG1).
+  - `[low]` `[patch]` BH11: Session rotation untested — added (as VG2).
+  - `[false]` `[reject]` BH12: the counter compare-and-set doesn't enforce an increase — the row is locked FOR UPDATE and the adapter refuses a regression before the update.
+  - `[false]` `[reject]` BH13: the sign-in reuses `passkeyOfferFailed`, and the Login challenge lingers — the spec says to reuse `passkeyOfferFailed`; a lingering challenge is usable only at Login, and the offer replaces it with its own.
+  - `[medium]` `[patch]` VG1: no Connection-off test — added `With_the_database_Connection_off_a_valid_assertion_is_Generic_error_and_starts_no_Session`.
+  - `[low]` `[patch]` VG2: no Session-rotation test — added `Signing_in_again_with_the_live_Session_of_the_same_User_rotates_it`.
+  - `[low]` `[patch]` VG3: no button test with stale or missing options — added the two browser tests (clock past four minutes; held-back first response).
+  - `[low]` `[patch]` VG4: event doc comment wrong — reworded (as BH1).
+  - `[medium]` `[patch]` EC1: the lookup matched any credential kind, so a Story 6.6 `security_key` row could sign in without a password — both queries require `kind = 'passkey'`; added `A_security_key_is_refused_like_an_unknown_credential`.
+  - `[medium]` `[patch]` EC2: autofill outlives its challenge — fixed by the renewal timer (as BH5).
+  - `[low]` `[reject]` EC3: options under 4 minutes old plus a long-open sheet can expire — needs over a minute in the sheet after a near-stale prefetch; the renewal timer narrows it further.
+  - `[low]` `[reject]` EC4: the fallback fetch loses Safari's user activation — with the renewal timer, the fallback runs only before the first prefetch lands.
+  - `[low]` `[reject]` EC5: the effect's options request and the button's fallback request can race — needs a click in the first instant of Login; a shared promise adds complexity for a rare case.
+  - `[low]` `[reject]` EC6: a non-abort rejection of the conditional get drops autofill until the step changes — rare browser case; the button still works.
+  - `[false]` `[reject]` EC7: the expiry countdown restarts from stale `expiresInSeconds` — cancel now re-shows the held options with the time they were fetched.
+  - `[false]` `[reject]` EC8: a malformed post leaves the challenge live — a challenge can only be used by an assertion the credential's holder signs, and a malformed body never reaches verification.
+
 ## Design Notes
 
 - **amr `["pop","user","mfa"]`.**
@@ -153,3 +192,26 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker (`dotnet build` including the test projects, and `pnpm -r build`). Regenerate the audit catalogue with the Architecture Generator.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Hosted Login signs a User in with a discoverable Passkey, from autofill (conditional mediation) or a "Sign in with a passkey" button. Two endpoints (`/login/api/passkey-signin/options`, `/login/api/passkey-signin`) verify the assertion against the stored Tenant RP, lock the credential and its User, advance the counter, and start a Session with amr `["pop","user","mfa"]`, with no further step. Refusals answer `passkey_failed` identically, are counted after verification against `signin.passkey.source` (30/15 min) and `signin.passkey.tenant` (1200/15 min), and are audited only after a verified signature. The cross-Tenant Passkey artifact is now Covered.
+
+**Files changed:**
+- `src/Modules/Identity/**`: locked credential lookup (passkey kind only) and counter compare-and-set.
+- `src/Modules/Authentication/**`: `IPasskeySignIn`/`PasskeySignInService`, the passkey sign-in events, and the limit policies.
+- `src/Modules/Protocol/**`: `HostedPasskeySignIn` endpoints, the paths, `PasskeySignInLimits` and wiring, and the `passkey_failed` step data.
+- `src/Gatekeep.Kernel/Limits/SecurityLimits.cs`: the failure limits.
+- `apps/hosted-login/**`, `packages/hosted-screens/src/LoginScreen.tsx`, `packages/ui/**` (new `OrDivider`, messages): the button, divider, autofill, renewal timer, Banner error.
+- Tests: `PasskeySignInTests.cs` (server matrix, cross-Tenant, NFR-20, limits, Connection off, rotation, security key), `hosted-passkey-signin.spec.ts`, plus pins (RouteRegistry, ArtifactRegistry, CrossTenantRouteTests, SignInTransactionTests, hosted-step spec/server, screens-props-only, fixture HOSTED list, TenantKeyedTypes, AuditCatalogue).
+- `docs/threat-model.md`, `docs/audit-events.md`.
+
+**Review findings:** 34 findings. 13 patches (as 8 fixes): passkey kind filter, event doc comment, autofill renewal, no request on cancel, 4 new tests (Connection off, rotation, Tenant limit valid, stale/missing options in the browser), plus a security-key test. Deferred: none. Rejected: 21, each with its reason in the triage log.
+
+**Follow-up review:** recommended (`true`). Patched at entry verdict: 4 medium (EC1 kind filter, BH5/EC2 autofill renewal, IA R2 cancel, VG1 Connection-off test), 0 high. Unverified risk: the renewal timer and keep-on-cancel logic in `apps/hosted-login/src/App.tsx` were added after review and are exercised only against the step-server stub with simulated conditional mediation.
+
+**Verification:** no local test run (CI is the only test run). The full .NET solution including test projects built in Docker with 0 warnings and 0 errors; `pnpm -r build` passed; Hosted Login bundle 106.2 kB of 150 kB.
+
+**Residual risks:** browser autofill is simulated in tests; Safari's user-activation fallback (a click before the first prefetch lands) is untested; `last_used_at` advances for a Blocked User's verified assertion (spec order).

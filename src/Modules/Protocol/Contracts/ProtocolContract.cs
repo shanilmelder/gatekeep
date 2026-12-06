@@ -153,6 +153,19 @@ public static class ProtocolContract
     /// </summary>
     public const string RecoveryCodesConfirmPath = "/login/api/recovery-codes/confirm";
 
+    /// <summary>
+    /// Passkey sign-in's request options at Login (Story 6.3): <c>{stepVersion}</c>, answered with Login carrying fresh request
+    /// options, alike for every caller: the Tenant's RP ID, no credential listed and user verification required. Its challenge
+    /// replaces any earlier one. It isn't rate limited.
+    /// </summary>
+    public const string PasskeySignInOptionsPath = "/login/api/passkey-signin/options";
+
+    /// <summary>
+    /// Passkey sign-in at Login (Story 6.3): <c>{stepVersion, credential}</c>, the browser's assertion response, answered with
+    /// the redirect, or Login again with <c>passkey_failed</c>, alike for an unknown credential and a known one that failed.
+    /// </summary>
+    public const string PasskeySignInPath = "/login/api/passkey-signin";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -383,6 +396,28 @@ public sealed record SignInLimits(
         "signin.attempt.source", Gatekeep.Kernel.Limits.SecurityLimits.SignInSourceAttempts, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
 
     public static SignInLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits Hosted Login's failed Passkey sign-ins count under (Story 6.3, FR-28): per source, then per Tenant, the source
+/// first, each counted only after an assertion failed, in its own committed scope. A valid assertion is never counted or
+/// checked, so a failed-attempt limit never blocks a valid Passkey; a failure arriving past either limit answers 429. Neither
+/// is keyed by an account or a credential. The options request isn't counted. The defaults are <see cref="Default"/>, from
+/// <c>SecurityLimits</c>; a host registers its own only to test them.
+/// </summary>
+public sealed record PasskeySignInLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Source)
+{
+    /// <summary>Failed Passkey sign-ins per Tenant: <c>signin.passkey.tenant</c>, 1,200 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "signin.passkey.tenant", Gatekeep.Kernel.Limits.SecurityLimits.PasskeySignInTenantFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    /// <summary>Failed Passkey sign-ins per source: <c>signin.passkey.source</c>, 30 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy SourcePolicy = new(
+        "signin.passkey.source", Gatekeep.Kernel.Limits.SecurityLimits.PasskeySignInSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    public static PasskeySignInLimits Default { get; } = new(TenantPolicy, SourcePolicy);
 }
 
 /// <summary>

@@ -10,6 +10,13 @@ namespace Gatekeep.Modules.Identity.Contracts;
 /// </summary>
 public sealed record PasskeyAccount(Guid UserId, byte[] Handle, string? Email, IReadOnlyList<WebAuthnCredentialDescriptor> Credentials);
 
+/// <summary>
+/// A stored Passkey as a sign-in's assertion needs it (Story 6.3), its row and its live User's locked: the row's ID, the User's
+/// ID, the COSE public key, the last signature counter, the BE flag it was registered with, and the User's opaque WebAuthn
+/// user handle, which the assertion's must equal. Only public material.
+/// </summary>
+public sealed record PasskeySignInCredential(Guid CredentialRow, Guid UserId, byte[] PublicKey, uint SignCount, bool BackupEligible, byte[] UserHandle);
+
 /// <summary>How storing a verified Passkey ended (Story 6.1).</summary>
 public enum PasskeyAddStatus
 {
@@ -47,4 +54,25 @@ public interface IPasskeys
     /// <exception cref="ArgumentException">The credential's ID or public key is empty or longer than the table allows. Nothing is written.</exception>
     [StateChanging]
     Task<PasskeyAddStatus> AddAsync(CommandContext context, Guid userId, WebAuthnRegisteredCredential credential, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The Passkey whose credential ID is <paramref name="credentialId"/> in the context's Tenant, for a sign-in (Story 6.3):
+    /// found by <c>(tenant_id, credential_id)</c> under row-level security, then its live User's row and its own locked
+    /// <c>FOR UPDATE</c>, in that order, until the caller's transaction ends, so assertions with one credential run one at a
+    /// time. Null, locking nothing it returns, for an ID that is empty or over 1,023 bytes, one no credential of the Tenant has
+    /// (another Tenant's included), or one whose User is deleted. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<PasskeySignInCredential?> LockForSignInAsync(CommandContext context, byte[] credentialId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Advances a verified assertion's Passkey (Story 6.3): its signature counter to <paramref name="signCount"/> by
+    /// compare-and-set on <paramref name="storedSignCount"/>, the value the assertion was verified against, and its
+    /// <c>last_used_at</c> to now. An operational write, exempt from audit; the BS flag isn't updated. Whether the row matched:
+    /// false when the counter moved meanwhile, writing nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<bool> AdvanceSignCountAsync(
+        CommandContext context, Guid credentialRow, uint storedSignCount, uint signCount, CancellationToken cancellationToken);
 }

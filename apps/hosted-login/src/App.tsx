@@ -7,6 +7,8 @@ import {
   postNewLink,
   postPasskey,
   postPasskeyOptions,
+  postPasskeySignIn,
+  postPasskeySignInOptions,
   postPasskeySkip,
   postPassword,
   postPasswordBack,
@@ -28,7 +30,14 @@ import { LOGIN_PATH, forgetQuery, go, goBack, leaveForApplication, queryToken } 
 import { downloadRecoveryCodes, onPageLifecycle } from './recoveryCodes';
 import { invalidStep, type Step } from './step';
 import { StepScreen, isFailed } from './StepScreen';
-import { createWithSheet, isCancelled, type PasskeyCredential } from './webauthn';
+import {
+  conditionalMediationAvailable,
+  createWithSheet,
+  getWithSheet,
+  isCancelled,
+  type PasskeyAssertion,
+  type PasskeyCredential,
+} from './webauthn';
 
 /** The steps that stand on a live sign-in transaction, whose life is counted and can be extended. */
 const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
@@ -48,13 +57,19 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
  */
 const PASSKEY_OPTIONS_LIFE_MS = 4 * 60 * 1000;
 
+/** Story 6.3: Login, the step Passkey sign-in starts from. */
+type LoginStep = Extract<Step, { step: 'login' }>;
+
+/** Story 6.3: whether this browser has WebAuthn at all; without it Login shows no "Sign in with a passkey". */
+const PASSKEYS_SUPPORTED = typeof PublicKeyCredential !== 'undefined';
+
 /** The email a step carries, as its field starts. */
 function emailOf(step: Step): string {
   return step.step === 'login' || step.step === 'signup' || step.step === 'password' || step.step === 'forgot_password' ? (step.data.email ?? '') : '';
 }
 
 /**
- * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11, 4.13, 5.3 and 6.1). It shows the step the server sent and follows the next one each
+ * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11, 4.13, 5.3, 6.1, 6.2 and 6.3). It shows the step the server sent and follows the next one each
  * request answers with, holding no flow logic: Continue posts the email, the Password step's Log in posts the password and
  * its Edit goes back to Login, Sign up opens Signup carrying it, Create account
  * posts the email and password, the verification step's actions ask the server again, "Forgot password?" leads to
@@ -66,7 +81,10 @@ function emailOf(step: Step): string {
  * "Create passkey" asks for options, opens the browser's sheet and posts the credential it creates; a cancelled sheet
  * returns to the card with no error and nothing sent. Story 6.2: "Save your recovery codes" asks for the codes as it shows,
  * keeps them only in this component's state and drops them on pagehide; Continue with the saved box unticked shows the
- * message and sends nothing.
+ * message and sends nothing. Story 6.3: Login fetches Passkey sign-in's options as it shows and, where the browser offers
+ * passkeys in autofill, starts a conditional request on the email field; "Sign in with a passkey" aborts it and opens the
+ * browser's sheet with the same options. A cancelled sheet returns to the card with no error and sends nothing; a refused
+ * sign-in shows its message in a Banner. Every finish, and every step change, ends the pending request and fetches anew.
  */
 export function App({ initial }: { initial: Step }) {
   const messages = useMessages();
@@ -96,6 +114,13 @@ export function App({ initial }: { initial: Step }) {
   // Story 6.1: the Passkey offer's creation options, fetched as soon as the card shows, so "Create passkey" opens the
   // browser's sheet at once, within the click's user activation (Safari ends it at the first await of a request).
   const prefetched = useRef<{ shown: number; at: number; offer: Step } | null>(null);
+  // Story 6.3: Login's Passkey sign-in options, fetched as it shows, for autofill and the button alike (one challenge), the
+  // pending request's abort (autofill's or the sheet's), and whether a sign-in is under way.
+  const signinOptions = useRef<{ shown: number; at: number; login: LoginStep } | null>(null);
+  const passkeyAbort = useRef<AbortController | null>(null);
+  // When the options a card shown again after an unsent sheet carries were fetched, so they are refreshed in time.
+  const keptOptionsAt = useRef<number | null>(null);
+  const [passkeyPending, setPasskeyPending] = useState(false);
   // Story 6.2: the Recovery Codes, in memory only, and whether the saved box is ticked.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [codesSaved, setCodesSaved] = useState(false);
@@ -133,6 +158,78 @@ export function App({ initial }: { initial: Step }) {
     return () => {
       current = false;
     };
+  }, [step]);
+
+  // Story 6.3: Login's Passkey sign-in options, fetched as it shows and again after every finish, since a finish consumes the
+  // challenge; a card shown again after a sheet that sent nothing carries the options it had, unconsumed. While Login stays
+  // on screen they are refreshed before they go stale, so autofill and the button always hold a live challenge. Where the
+  // browser offers passkeys in autofill, a conditional request starts with them on the email field; a passkey picked there
+  // signs in as the button does. A step change aborts it, and an answer for a card since replaced is dropped.
+  useEffect(() => {
+    signinOptions.current = null;
+    const kept = keptOptionsAt.current;
+    keptOptionsAt.current = null;
+    if (!PASSKEYS_SUPPORTED || step.step !== 'login' || step.csrfToken === null) return;
+    const shownLogin = step;
+    const forShown = shownCount.current;
+    let current = true;
+    let refresh: ReturnType<typeof setTimeout> | undefined;
+    const live = () => current && shownCount.current === forShown;
+
+    const arm = (login: LoginStep, at: number) => {
+      const ready = { shown: forShown, at, login };
+      signinOptions.current = ready;
+      refresh = setTimeout(renew, Math.max(0, at + PASSKEY_OPTIONS_LIFE_MS - Date.now()));
+      void listen(ready);
+    };
+
+    // A sign-in under way keeps its options; it ends in a new card, which brings its own.
+    const renew = () => {
+      if (!live() || inFlight.current) return;
+      passkeyAbort.current?.abort();
+      passkeyAbort.current = null;
+      signinOptions.current = null;
+      fetchOptions();
+    };
+
+    const fetchOptions = () => {
+      void postPasskeySignInOptions(shownLogin.stepVersion, shownLogin.csrfToken!, shownLogin.data.tenant).then((login) => {
+        if (!live() || login.step !== 'login' || login.data.passkeyOptions === null || login.csrfToken === null) return;
+        arm(login, Date.now());
+      });
+    };
+
+    const listen = async (ready: { shown: number; at: number; login: LoginStep }) => {
+      if (!(await conditionalMediationAvailable()) || !live() || signinOptions.current !== ready || inFlight.current) return;
+      const controller = new AbortController();
+      passkeyAbort.current = controller;
+      let credential: PasskeyAssertion | null;
+      try {
+        credential = await getWithSheet(ready.login.data.passkeyOptions!, controller.signal, true);
+      } catch {
+        // Aborted (by the button, a refresh, a step change or a new card) or dismissed: nothing to show and nothing sent.
+        return;
+      }
+      if (credential === null || controller.signal.aborted || !live() || inFlight.current) return;
+      if (passkeyAbort.current === controller) passkeyAbort.current = null;
+      clearTimeout(refresh);
+      signinOptions.current = null;
+      inFlight.current = true;
+      setPending(true);
+      setPasskeyPending(true);
+      void signInWith(ready.login, ready.at, forShown, Promise.resolve(credential));
+    };
+
+    if (step.data.passkeyOptions !== null && kept !== null) arm(step, kept);
+    else fetchOptions();
+    return () => {
+      current = false;
+      clearTimeout(refresh);
+      passkeyAbort.current?.abort();
+      passkeyAbort.current = null;
+      signinOptions.current = null;
+    };
+    // signInWith is this render's; the answer is checked against the step count.
   }, [step]);
 
   // Story 6.2: the codes for "Save your recovery codes", asked for whenever the step is on screen without them: once per step
@@ -184,6 +281,9 @@ export function App({ initial }: { initial: Step }) {
   /** A step the server answered with: shown, its life counted afresh, and focus moved to it. */
   function show(next: Step) {
     shownCount.current += 1;
+    // Story 6.3: a pending Passkey request, autofill's or the sheet's, never outlives the card it began on.
+    passkeyAbort.current?.abort();
+    passkeyAbort.current = null;
     setStep(next);
     setFailed(isFailed(next));
     setWarning(false);
@@ -397,6 +497,77 @@ export function App({ initial }: { initial: Step }) {
     finish(await postPasskey(offered.stepVersion, credential, offered.csrfToken, offered.data.tenant));
   }
 
+  /** Story 6.3: ends a Passkey sign-in begun on the card shown at `sentOn`, showing its answer unless a newer step replaced it. */
+  function endPasskey(sentOn: number, next: Step) {
+    setPending(false);
+    setPasskeyPending(false);
+    inFlight.current = false;
+    if (shownCount.current === sentOn) show(next);
+  }
+
+  /**
+   * Story 6.3: Login again after a sheet that sent nothing, with `error` or none. Nothing consumed its challenge, so it keeps
+   * the options fetched at `at`, and no new request is made. The typed email stays.
+   */
+  function loginCard(login: LoginStep, at: number, error: string | null): Step {
+    keptOptionsAt.current = at;
+    return { ...login, data: { ...login.data, email: null, error } };
+  }
+
+  /**
+   * Story 6.3: a Passkey sign-in's end: the assertion the browser gives is posted, and the answer shown. A sheet the User or
+   * the browser cancelled returns to the card with no error and sends nothing; any other failure of the sheet shows the error,
+   * also sending nothing.
+   */
+  async function signInWith(login: LoginStep, at: number, sentOn: number, assertion: Promise<PasskeyAssertion | null>) {
+    let credential: PasskeyAssertion | null;
+    try {
+      credential = await assertion;
+    } catch (error) {
+      endPasskey(sentOn, loginCard(login, at, isCancelled(error) ? null : 'passkey_failed'));
+      return;
+    }
+    if (credential === null || login.csrfToken === null) {
+      endPasskey(sentOn, loginCard(login, at, 'passkey_failed'));
+      return;
+    }
+    endPasskey(sentOn, await postPasskeySignIn(login.stepVersion, credential, login.csrfToken, login.data.tenant));
+  }
+
+  /**
+   * Story 6.3: "Sign in with a passkey". The pending autofill request is aborted, and the browser's sheet opens at once with
+   * the options fetched as Login showed, or, with none ready yet, after an options request. Sheet and sign-in are one action:
+   * the button stays pending, and no other request starts, until it ends.
+   */
+  function onPasskeySignIn() {
+    if (step.step !== 'login' || step.csrfToken === null || inFlight.current) return;
+    inFlight.current = true;
+    const sentOn = shownCount.current;
+    setPending(true);
+    setPasskeyPending(true);
+    passkeyAbort.current?.abort();
+    passkeyAbort.current = null;
+
+    const open = (login: LoginStep, at: number) => {
+      const controller = new AbortController();
+      passkeyAbort.current = controller;
+      // No await before navigator.credentials.get: it must run within the click's user activation (Safari).
+      void signInWith(login, at, sentOn, getWithSheet(login.data.passkeyOptions!, controller.signal));
+    };
+
+    const ready = signinOptions.current;
+    signinOptions.current = null;
+    if (ready !== null && ready.shown === sentOn && Date.now() - ready.at < PASSKEY_OPTIONS_LIFE_MS) {
+      open(ready.login, ready.at);
+      return;
+    }
+    void postPasskeySignInOptions(step.stepVersion, step.csrfToken, step.data.tenant).then((login) => {
+      if (login.step !== 'login' || login.data.passkeyOptions === null || login.csrfToken === null) endPasskey(sentOn, login);
+      else if (shownCount.current !== sentOn) endPasskey(sentOn, login);
+      else open(login, Date.now());
+    });
+  }
+
   /** Story 6.1: the Passkey offer's "Not now". */
   function onPasskeySkip() {
     if (step.step !== 'passkey' || step.csrfToken === null) return;
@@ -479,6 +650,8 @@ export function App({ initial }: { initial: Step }) {
     onLogOut,
     onStay,
     onPasskeyCreate: () => void onPasskeyCreate(),
+    onPasskeySignIn: PASSKEYS_SUPPORTED ? onPasskeySignIn : undefined,
+    passkeyPending,
     onPasskeySkip,
     recoveryCodes,
     codesSaved,

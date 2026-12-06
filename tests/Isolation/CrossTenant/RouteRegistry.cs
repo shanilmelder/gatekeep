@@ -223,6 +223,10 @@ public static class RouteRegistry
         new("POST", "/login/api/recovery-codes", CaseKind.HostResolved),
         new("POST", "/login/api/recovery-codes/confirm", CaseKind.HostResolved),
 
+        // Story 6.3: Passkey sign-in's options and assertion at Login, each on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/passkey-signin/options", CaseKind.HostResolved),
+        new("POST", "/login/api/passkey-signin", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

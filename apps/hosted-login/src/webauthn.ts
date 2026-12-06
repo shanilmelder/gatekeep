@@ -1,8 +1,10 @@
 // The browser's own WebAuthn API and nothing else (Story 6.1): the Passkey offer's options become the
 // PublicKeyCredentialCreationOptions navigator.credentials.create takes, and the credential it returns becomes the JSON
-// the server verifies. Binary values cross as base64url with no padding. Hosted Login carries no WebAuthn library.
+// the server verifies; and for Passkey sign-in at Login (Story 6.3) the request options and the assertion get returns,
+// from autofill (conditional mediation) or the "Sign in with a passkey" sheet. Binary values cross as base64url with no
+// padding. Hosted Login carries no WebAuthn library.
 
-import type { PasskeyCreationOptions } from './step';
+import type { PasskeyCreationOptions, PasskeyRequestOptions } from './step';
 
 /** The created credential, as Hosted Login's create request sends it. */
 export interface PasskeyCredential {
@@ -10,6 +12,14 @@ export interface PasskeyCredential {
   rawId: string;
   type: 'public-key';
   response: { clientDataJSON: string; attestationObject: string; transports: string[] };
+}
+
+/** Story 6.3: the assertion the browser returned, as Hosted Login's sign-in request sends it. */
+export interface PasskeyAssertion {
+  id: string;
+  rawId: string;
+  type: 'public-key';
+  response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle: string | null };
 }
 
 function fromBase64Url(value: string): ArrayBuffer {
@@ -69,6 +79,56 @@ export async function createWithSheet(options: PasskeyCreationOptions): Promise<
       clientDataJSON: toBase64Url(response.clientDataJSON),
       attestationObject: toBase64Url(response.attestationObject),
       transports: typeof response.getTransports === 'function' ? response.getTransports() : [],
+    },
+  };
+}
+
+/** Story 6.3: the server's request options, as navigator.credentials.get takes them. No credential is listed. */
+function requestOptions(options: PasskeyRequestOptions): PublicKeyCredentialRequestOptions {
+  return {
+    challenge: fromBase64Url(options.challenge),
+    rpId: options.rpId,
+    timeout: options.timeout,
+    userVerification: options.userVerification as UserVerificationRequirement,
+    allowCredentials: [],
+  };
+}
+
+/**
+ * Story 6.3: whether this browser offers passkeys in autofill (conditional mediation), so Login can start a conditional
+ * request as it shows. False wherever WebAuthn, or the check itself, is missing.
+ */
+export async function conditionalMediationAvailable(): Promise<boolean> {
+  if (typeof PublicKeyCredential === 'undefined' || typeof PublicKeyCredential.isConditionalMediationAvailable !== 'function') return false;
+  try {
+    return await PublicKeyCredential.isConditionalMediationAvailable();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Story 6.3: a passkey assertion for the options: from autofill when `conditional`, else the browser's modal sheet. The
+ * assertion it returned as the sign-in request takes it, or null for none. It throws as the browser does, a DOMException when
+ * cancelled, refused or aborted through `signal`. Called with no await before it, so the sheet keeps the click's activation.
+ */
+export async function getWithSheet(options: PasskeyRequestOptions, signal: AbortSignal, conditional = false): Promise<PasskeyAssertion | null> {
+  const credential = await navigator.credentials.get({
+    publicKey: requestOptions(options),
+    signal,
+    ...(conditional ? { mediation: 'conditional' as CredentialMediationRequirement } : {}),
+  });
+  if (!(credential instanceof PublicKeyCredential)) return null;
+  const response = credential.response as AuthenticatorAssertionResponse;
+  return {
+    id: credential.id,
+    rawId: toBase64Url(credential.rawId),
+    type: 'public-key',
+    response: {
+      clientDataJSON: toBase64Url(response.clientDataJSON),
+      authenticatorData: toBase64Url(response.authenticatorData),
+      signature: toBase64Url(response.signature),
+      userHandle: response.userHandle ? toBase64Url(response.userHandle) : null,
     },
   };
 }
