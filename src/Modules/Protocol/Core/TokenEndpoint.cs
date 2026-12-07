@@ -52,8 +52,16 @@ internal sealed class TokenEndpointServices(
     IPasskeyOffer? passkeyOffer = null,
     IRecoveryCodeOffer? recoveryCodeOffer = null,
     IPasskeySignIn? passkeySignIn = null,
-    PasskeySignInLimits? passkeySignInLimits = null)
+    PasskeySignInLimits? passkeySignInLimits = null,
+    IEnrolment? enrolment = null,
+    EmailCodeLimits? emailCodeLimits = null)
 {
+    /// <summary>A first-Factor enrolment's email code and method choice (Story 6.5a).</summary>
+    public IEnrolment Enrolment { get; } = enrolment ?? throw new ArgumentNullException(nameof(enrolment));
+
+    /// <summary>The limits Hosted Login's wrong enrolment email codes and "Send a new code" count under (Story 6.5a).</summary>
+    public EmailCodeLimits EmailCodeLimits { get; } = emailCodeLimits ?? EmailCodeLimits.Default;
+
     /// <summary>Passkey sign-in at Login (Story 6.3).</summary>
     public IPasskeySignIn PasskeySignIn { get; } = passkeySignIn ?? throw new ArgumentNullException(nameof(passkeySignIn));
 

@@ -29,7 +29,8 @@ internal sealed class SignInService(
     IDirectory directory,
     ITenants tenants,
     IJobEnqueuer enqueuer,
-    IPasswordHashGate gate) : ISignIn
+    IPasswordHashGate gate,
+    EnrolmentGate enrolment) : ISignIn
 {
     /// <summary>A password sign-in's one authentication method (RFC 8176).</summary>
     private static readonly IReadOnlyList<string> PasswordAmr = ["pwd"];
@@ -51,6 +52,17 @@ internal sealed class SignInService(
         """
         UPDATE signin_transaction
         SET completed_steps = array_append(completed_steps, @step), authenticated_session_id = @session_id,
+            step_version = step_version + 1, expires_at = @expires_at
+        WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND completed_steps = ARRAY[@identifier]::text[]
+        RETURNING step_version
+        """;
+
+    // Story 6.5a: a User the Tenant's MFA policy sends to enrolment records no authentication and no Session: the transaction
+    // holds the User, and stands at "Confirm it's your email".
+    private const string RecordEnrolling =
+        """
+        UPDATE signin_transaction
+        SET completed_steps = array_append(completed_steps, @step), enrolling_user_id = @user_id,
             step_version = step_version + 1, expires_at = @expires_at
         WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND completed_steps = ARRAY[@identifier]::text[]
         RETURNING step_version
@@ -83,6 +95,7 @@ internal sealed class SignInService(
     private readonly ITenants _tenants = tenants ?? throw new ArgumentNullException(nameof(tenants));
     private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
     private readonly IPasswordHashGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+    private readonly EnrolmentGate _enrolment = enrolment ?? throw new ArgumentNullException(nameof(enrolment));
 
     public async Task<SignInResult> SignInAsync(
         CommandContext context,
@@ -185,6 +198,26 @@ internal sealed class SignInService(
                 return new SignInResult(SignInStatus.Blocked, transaction.StepVersion, transaction.ExpiresAt);
             case SessionHold.Missing:
                 return new SignInResult(SignInStatus.Incorrect, transaction.StepVersion, transaction.ExpiresAt);
+        }
+
+        // Story 6.5a (FR-25): under Always, a User with no Passkey or Factor gets no Session. The transaction holds the User, an
+        // email code goes out, and enrolment follows; the User's row stays held to the end of the command, as for a Session.
+        if (await _enrolment.RequiresAsync(context, tenantId, userId, cancellationToken))
+        {
+            var enrollingVersion = await StepAsync(
+                context,
+                RecordEnrolling,
+                "The sign-in transaction can't hold its enrolment.",
+                cancellationToken,
+                ("tenant_id", tenantId),
+                ("id", transaction.Id),
+                ("step", SignInSteps.EnrolmentCodeSent),
+                ("identifier", SignInSteps.Identifier),
+                ("user_id", userId),
+                ("expires_at", expiresAt));
+            await _enrolment.RecordRequiredAsync(context, userId, cancellationToken);
+            await _enrolment.SendCodeAsync(context, userId, transaction.Id, cancellationToken);
+            return new SignInResult(SignInStatus.EnrolmentRequired, enrollingVersion, expiresAt);
         }
 
         var session = await _sessions.StartOrRotateAsync(

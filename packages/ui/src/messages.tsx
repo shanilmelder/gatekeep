@@ -248,6 +248,30 @@ export interface Messages {
   recoveryCodesDownload: string;
   recoveryCodesSaved: string;
   recoveryCodesUnsaved: string;
+  /** Story 6.5a: `code-input`'s visible label. */
+  verificationCodeLabel: string;
+  /**
+   * The enrolment email check before a first Factor (Story 6.5a): heading, body (placeholder {email}, or none), "Send a new
+   * code", the one announcement after a send, and its errors: a wrong code with the attempts left (placeholder {count}, and
+   * its form for one), an expired code and too many attempts.
+   */
+  enrolmentCodeTitle: string;
+  enrolmentCodeBody: string;
+  enrolmentCodeBodyNoAddress: string;
+  enrolmentCodeResend: string;
+  enrolmentCodeSent: string;
+  enrolmentCodeIncorrect: string;
+  enrolmentCodeIncorrectOne: string;
+  enrolmentCodeExpired: string;
+  enrolmentCodeExhausted: string;
+  /**
+   * The Factor choice under an Always MFA policy (Story 6.5a): heading, body (placeholder {tenant}), and each method row's
+   * title and subtitle.
+   */
+  enrolmentChoiceTitle: string;
+  enrolmentChoiceBody: string;
+  methodPasskeyTitle: string;
+  methodPasskeySubtitle: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1497,6 +1521,20 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   recoveryCodesDownload: 'Download .txt',
   recoveryCodesSaved: "I've saved these codes somewhere safe",
   recoveryCodesUnsaved: "Confirm you've saved your codes.",
+  verificationCodeLabel: 'Verification code',
+  enrolmentCodeTitle: "Confirm it's your email",
+  enrolmentCodeBody: 'We sent a 6-digit code to {email}.',
+  enrolmentCodeBodyNoAddress: 'We sent a 6-digit code to your email address.',
+  enrolmentCodeResend: 'Send a new code',
+  enrolmentCodeSent: 'New code sent',
+  enrolmentCodeIncorrect: 'That code is incorrect. {count} attempts left.',
+  enrolmentCodeIncorrectOne: 'That code is incorrect. 1 attempt left.',
+  enrolmentCodeExpired: 'This code has expired. Request a new one.',
+  enrolmentCodeExhausted: 'Too many attempts. Try again later, or use another method.',
+  enrolmentChoiceTitle: 'Secure your account',
+  enrolmentChoiceBody: '{tenant} requires a second step at sign-in.',
+  methodPasskeyTitle: 'Passkey',
+  methodPasskeySubtitle: 'Recommended · phishing-resistant',
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

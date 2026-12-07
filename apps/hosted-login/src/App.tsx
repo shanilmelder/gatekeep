@@ -1,6 +1,9 @@
 import { AlertDialog, useMessages } from '@gatekeep/ui/hosted';
 import { useEffect, useRef, useState } from 'react';
 import {
+  postEnrolmentChoose,
+  postEnrolmentCode,
+  postEnrolmentCodeResend,
   postExtend,
   postIdentifier,
   postLogout,
@@ -28,7 +31,7 @@ import {
 import { useExpiry } from './expiry';
 import { LOGIN_PATH, forgetQuery, go, goBack, leaveForApplication, queryToken } from './navigate';
 import { downloadRecoveryCodes, onPageLifecycle } from './recoveryCodes';
-import { invalidStep, type Step } from './step';
+import { invalidStep, type EnrolmentMethod, type Step } from './step';
 import { StepScreen, isFailed } from './StepScreen';
 import {
   conditionalMediationAvailable,
@@ -49,6 +52,8 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
   'link_sent',
   'passkey',
   'recovery_codes',
+  'enrolment_code',
+  'enrolment_choice',
 ]);
 
 /**
@@ -69,7 +74,7 @@ function emailOf(step: Step): string {
 }
 
 /**
- * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11, 4.13, 5.3, 6.1, 6.2 and 6.3). It shows the step the server sent and follows the next one each
+ * Hosted Login's page (Stories 4.1, 4.2, 4.7, 4.9, 4.11, 4.13, 5.3, 6.1, 6.2, 6.3 and 6.5a). It shows the step the server sent and follows the next one each
  * request answers with, holding no flow logic: Continue posts the email, the Password step's Log in posts the password and
  * its Edit goes back to Login, Sign up opens Signup carrying it, Create account
  * posts the email and password, the verification step's actions ask the server again, "Forgot password?" leads to
@@ -85,6 +90,8 @@ function emailOf(step: Step): string {
  * passkeys in autofill, starts a conditional request on the email field; "Sign in with a passkey" aborts it and opens the
  * browser's sheet with the same options. A cancelled sheet returns to the card with no error and sends nothing; a refused
  * sign-in shows its message in a Banner. Every finish, and every step change, ends the pending request and fetches anew.
+ * Story 6.5a: the enrolment email check posts the code typed (never on its own: only Continue or Enter sends it) and asks
+ * for a new code; the Factor choice posts the row chosen; a required Passkey offer has no "Not now".
  */
 export function App({ initial }: { initial: Step }) {
   const messages = useMessages();
@@ -124,6 +131,8 @@ export function App({ initial }: { initial: Step }) {
   // Story 6.2: the Recovery Codes, in memory only, and whether the saved box is ticked.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [codesSaved, setCodesSaved] = useState(false);
+  // Story 6.5a: the enrolment email check's code, as typed, its whitespace stripped.
+  const [code, setCode] = useState('');
   // Each page show restored from the back-forward cache, and whether the page is hidden now; and the step shown and page show
   // the codes were last asked for, so each is asked for once.
   const [pageShows, setPageShows] = useState(0);
@@ -297,6 +306,8 @@ export function App({ initial }: { initial: Step }) {
       const carried = next.data.email;
       setEmail((typed) => carried ?? typed);
     }
+    // Story 6.5a: every answer to a code, right or wrong, empties the field, since each try is spent.
+    setCode('');
     // Story 6.2: the codes stay only while their step does, and the saved box starts unticked.
     if (next.step !== 'recovery_codes') {
       setRecoveryCodes(null);
@@ -480,7 +491,9 @@ export function App({ initial }: { initial: Step }) {
       return;
     }
 
-    const card = (error: string | null): Step => ({ ...offered, data: { ...offered.data, options: null, error } });
+    // Story 6.5a: a Passkey the card required stays required, so "Not now" never appears after a cancel.
+    const required = offered.data.required || step.data.required;
+    const card = (error: string | null): Step => ({ ...offered, data: { ...offered.data, options: null, error, required } });
     let credential: PasskeyCredential | null;
     try {
       credential = await createWithSheet(offered.data.options);
@@ -568,9 +581,9 @@ export function App({ initial }: { initial: Step }) {
     });
   }
 
-  /** Story 6.1: the Passkey offer's "Not now". */
+  /** Story 6.1: the Passkey offer's "Not now"; from Story 6.5a never for a required Passkey, which has none. */
   function onPasskeySkip() {
-    if (step.step !== 'passkey' || step.csrfToken === null) return;
+    if (step.step !== 'passkey' || step.csrfToken === null || step.data.required) return;
     const { stepVersion, csrfToken } = step;
     void send(() => postPasskeySkip(stepVersion, csrfToken, step.data.tenant));
   }
@@ -602,6 +615,29 @@ export function App({ initial }: { initial: Step }) {
       return;
     }
     void send(() => postRecoveryCodesConfirm(stepVersion, true, csrfToken, step.data.tenant));
+  }
+
+  /** Story 6.5a: the enrolment email check's Continue. An empty field sends nothing: each try spends a limited attempt. */
+  function onCodeContinue() {
+    if (step.step !== 'enrolment_code' || step.csrfToken === null || code === '') return;
+    const { stepVersion, csrfToken } = step;
+    const typed = code;
+    void send(() => postEnrolmentCode(stepVersion, typed, csrfToken, step.data.tenant));
+  }
+
+  /** Story 6.5a: "Send a new code"; its countdown starts again only when the answer says a code was sent. */
+  async function onCodeResend() {
+    if (step.step !== 'enrolment_code' || step.csrfToken === null) return;
+    const { stepVersion, csrfToken } = step;
+    const next = await send(() => postEnrolmentCodeResend(stepVersion, csrfToken, step.data.tenant), setResending);
+    if (next?.step === 'enrolment_code' && next.data.resent) setSends((n) => n + 1);
+  }
+
+  /** Story 6.5a: a Factor choice's row. */
+  function onChooseMethod(method: EnrolmentMethod) {
+    if (step.step !== 'enrolment_choice' || step.csrfToken === null) return;
+    const { stepVersion, csrfToken } = step;
+    void send(() => postEnrolmentChoose(stepVersion, method, csrfToken, step.data.tenant));
   }
 
   async function onKeepGoing() {
@@ -658,6 +694,11 @@ export function App({ initial }: { initial: Step }) {
     onCodesSavedChange,
     onCodesDownload,
     onCodesContinue,
+    code,
+    onCodeChange: setCode,
+    onCodeContinue,
+    onCodeResend: () => void onCodeResend(),
+    onChooseMethod,
     stayed,
     pending,
     resending,

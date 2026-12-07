@@ -14,7 +14,8 @@ namespace Gatekeep.Modules.Protocol.Core;
 /// verified and stored, and "Not now" resolves the offer. From Story 6.2, a created Passkey that issued the User's first
 /// Recovery Codes answers "Save your recovery codes", and a key custody failure while issuing them answers 503 with nothing kept. Each request passes the exact-host <c>Origin</c> and the
 /// transaction's CSRF token first, and a request for another step, or a stale step version, gets the current step with
-/// nothing written. The Relying Party is the resolved Tenant's, never a request header's.
+/// nothing written. The Relying Party is the resolved Tenant's, never a request header's. From Story 6.5a, an enrolment's
+/// offer is required: it has no "Not now", and the created Passkey starts the Session, whose cookie its answer sets.
 /// </summary>
 internal static partial class LoginEndpoints
 {
@@ -65,7 +66,8 @@ internal static partial class LoginEndpoints
                 transaction.StepVersion,
                 SignInStepResponses.ExpiresIn(transaction.ExpiresAt, login.Services.Time.GetUtcNow()),
                 SignInCsrf.Derive(binding),
-                options: OptionsData(options)));
+                options: OptionsData(options),
+                required: transaction.PasskeyRequired));
     }
 
     /// <summary>
@@ -113,6 +115,21 @@ internal static partial class LoginEndpoints
             return;
         }
 
+        // Story 6.5a: an enrolment whose User was blocked or deleted, or whose Connection was disabled, keeps nothing, the
+        // challenge's clearing included, and answers what a sign-in would.
+        if (result.Status == PasskeyOfferStatus.Blocked)
+        {
+            await login.AnswerAsync(StatusCodes.Status200OK, StepResponse.Blocked(login.Tenant.Name));
+            return;
+        }
+
+        if (result.Status == PasskeyOfferStatus.Unavailable)
+        {
+            await login.AnswerAsync(
+                StatusCodes.Status200OK, StepResponse.GenericError(login.Tenant.Name, SignInStepResponses.TemporarilyUnavailable, login.TraceId));
+            return;
+        }
+
         await scope.CommitAsync(login.Cancellation);
 
         var now = login.Services.Time.GetUtcNow();
@@ -121,8 +138,19 @@ internal static partial class LoginEndpoints
             await login.AnswerAsync(
                 StatusCodes.Status200OK,
                 StepResponse.Passkey(
-                    login.Tenant.Name, result.StepVersion, SignInStepResponses.ExpiresIn(result.ExpiresAt, now), SignInCsrf.Derive(binding), PasskeyErrors.Failed));
+                    login.Tenant.Name,
+                    result.StepVersion,
+                    SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
+                    SignInCsrf.Derive(binding),
+                    PasskeyErrors.Failed,
+                    required: transaction.PasskeyRequired));
             return;
+        }
+
+        // Story 6.5a: an enrolment's Passkey started the Session it held back; its cookie is set with this answer.
+        if (result.Session is { } session)
+        {
+            SignInCookies.SetSession(http, session.Token, session.AbsoluteExpiresAt, now);
         }
 
         // Story 6.2: a first Passkey's Recovery Codes are shown before the redirect. The step holds none of them.
@@ -157,7 +185,8 @@ internal static partial class LoginEndpoints
             return;
         }
 
-        if (stepVersion != transaction.StepVersion || !transaction.PasskeyOfferPending)
+        // Story 6.5a: an enrolment's offer is required, so it has no "Not now".
+        if (stepVersion != transaction.StepVersion || !transaction.PasskeyOfferPending || transaction.PasskeyRequired)
         {
             await login.AnswerCurrentAsync(context, transaction, binding);
             return;

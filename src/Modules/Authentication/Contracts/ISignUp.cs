@@ -108,6 +108,13 @@ public enum SignUpStatus
 
     /// <summary>A Dev Tenant with verification off: the User has an active credential and a Session, with no link or email.</summary>
     Authenticated,
+
+    /// <summary>
+    /// As <see cref="Authenticated"/>, but the Tenant's MFA policy (Always) sends the User to enrol a first Factor (Story 6.5a): no
+    /// Session; with no verified email, the transaction holds the User at <see cref="SignInSteps.EnrolmentCodeSent"/> and an
+    /// email code went out.
+    /// </summary>
+    EnrolmentRequired,
 }
 
 /// <summary>A sign-up's result (Story 4.7): its status, any failed rules, the transaction's new step version and expiry, and the Session when authenticated.</summary>
@@ -121,17 +128,22 @@ public sealed record SignUpResult(
 /// <summary>
 /// "I've verified — continue" (Story 4.7): the transaction's step version and expiry, and the Session once the User's email
 /// is verified. Story 5.4: <see cref="Blocked"/> when an Admin blocked the User meanwhile, with no Session. Story 6.1:
-/// <see cref="PasskeyOffered"/> when the authentication recorded the Passkey offer, which the transaction now stands at.
+/// <see cref="PasskeyOffered"/> when the authentication recorded the Passkey offer, which the transaction now stands at. Story
+/// 6.5a: <see cref="EnrolmentRequired"/> when the Tenant's MFA policy sent the User to enrol a first Factor instead, with no
+/// Session; the transaction stands at <see cref="SignInSteps.EnrolmentChoice"/>.
 /// </summary>
-public sealed record ContinuedSignUp(int StepVersion, DateTimeOffset ExpiresAt, StartedSession? Session, bool Blocked, bool PasskeyOffered = false);
+public sealed record ContinuedSignUp(
+    int StepVersion, DateTimeOffset ExpiresAt, StartedSession? Session, bool Blocked, bool PasskeyOffered = false, bool EnrolmentRequired = false);
 
 /// <summary>
 /// A verification link's use (Story 4.7): whether it verified, and the Session started when it was opened in the browser
 /// that signed up. Story 5.4: <see cref="Blocked"/> when that browser's User is blocked, so no Session started; the email
 /// is verified all the same. Story 6.1: <see cref="PasskeyOffered"/> when that Session's authentication recorded the
-/// Passkey offer, which the transaction now stands at.
+/// Passkey offer, which the transaction now stands at. Story 6.5a: <see cref="EnrolmentRequired"/> when that browser's User
+/// must enrol a first Factor instead, with no Session.
 /// </summary>
-public sealed record LinkVerification(bool Verified, StartedSession? Session, bool Blocked, int? StepVersion = null, bool PasskeyOffered = false);
+public sealed record LinkVerification(
+    bool Verified, StartedSession? Session, bool Blocked, int? StepVersion = null, bool PasskeyOffered = false, bool EnrolmentRequired = false);
 
 /// <summary>
 /// Sign-up and email verification through Hosted Login (Story 4.7, FR-17, FR-18), each call one command in the caller's

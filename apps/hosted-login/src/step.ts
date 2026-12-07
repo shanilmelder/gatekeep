@@ -172,12 +172,35 @@ export interface PasskeyCreationOptions {
 
 /**
  * The Passkey offer's props (Story 6.1): an error's code, or null, and the creation options when the step answers "Create
- * passkey"'s options request, or null when it only shows the card.
+ * passkey"'s options request, or null when it only shows the card. From Story 6.5a, whether the Passkey is required as a
+ * first Factor, which leaves out "Not now".
  */
 export interface PasskeyData {
   tenant: string;
   error: string | null;
   options: PasskeyCreationOptions | null;
+  required: boolean;
+}
+
+/**
+ * The enrolment email check's props (Story 6.5a): the address the code went to, or null, an error's code, or null, the
+ * attempts left after a wrong code, or null, and whether a new code was just sent.
+ */
+export interface EnrolmentCodeData {
+  tenant: string;
+  email: string | null;
+  error: string | null;
+  attemptsLeft: number | null;
+  resent: boolean;
+}
+
+/** A method a User can enrol as their first Factor here (Story 6.5a): the Passkey only, until 6.5b and 6.6. */
+export type EnrolmentMethod = 'passkey';
+
+/** The Factor choice's props (Story 6.5a): the methods to list, in the server's order. */
+export interface EnrolmentChoiceData {
+  tenant: string;
+  methods: EnrolmentMethod[];
 }
 
 /**
@@ -223,6 +246,8 @@ export type Step = StepMeta &
     | { step: 'blocked'; data: BlockedData }
     | { step: 'passkey'; data: PasskeyData }
     | { step: 'recovery_codes'; data: RecoveryCodesData }
+    | { step: 'enrolment_code'; data: EnrolmentCodeData }
+    | { step: 'enrolment_choice'; data: EnrolmentChoiceData }
   );
 
 type StepName = Step['step'];
@@ -318,6 +343,12 @@ export const PASSKEY_ERRORS: readonly string[] = Object.freeze(['passkey_failed'
 
 /** "Save your recovery codes"' error codes (Story 6.2): Continue without the saved box ticked. */
 export const RECOVERY_CODES_ERRORS: readonly string[] = Object.freeze(['recovery_codes_unsaved']);
+
+/** The enrolment email check's error codes (Story 6.5a): a wrong code, with the attempts left, an expired one, or too many. */
+export const ENROLMENT_CODE_ERRORS: readonly string[] = Object.freeze(['code_incorrect', 'code_expired', 'code_attempts_exhausted']);
+
+/** The Factor choice's methods this client has a row for (Story 6.5a); any other the server lists is left out. */
+export const ENROLMENT_METHODS: readonly EnrolmentMethod[] = Object.freeze(['passkey']);
 
 /** Email verification required's error codes (Story 4.7). */
 export const VERIFY_EMAIL_ERRORS: readonly string[] = Object.freeze(['not_verified_yet']);
@@ -537,7 +568,32 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     const error = knownCode(data.error, PASSKEY_ERRORS);
     // A missing or null options is the card alone; options that don't fit are an unreadable step.
     const options = data.options === undefined || data.options === null ? null : readPasskeyOptions(data.options);
-    return tenant === undefined || error === undefined || options === undefined || !live(meta) ? undefined : { tenant, error, options };
+    // Story 6.5a: only a required Passkey says so; anything else is the offer, with "Not now".
+    const required = data.required === true;
+    return tenant === undefined || error === undefined || options === undefined || !live(meta) ? undefined : { tenant, error, options, required };
+  },
+  // Story 6.5a: the enrolment email check, on the live transaction. A wrong code names the attempts left, a whole number
+  // above zero; any other step's count is dropped.
+  enrolment_code: (data, meta) => {
+    const tenant = text(data.tenant);
+    const email = data.email === undefined ? null : optionalText(data.email);
+    const error = knownCode(data.error, ENROLMENT_CODE_ERRORS);
+    const left = data.attemptsLeft;
+    const attemptsLeft = typeof left === 'number' && Number.isInteger(left) && left > 0 ? left : null;
+    const resent = data.resent === true;
+    if (tenant === undefined || email === undefined || error === undefined || !live(meta)) return undefined;
+    if (error === 'code_incorrect' && attemptsLeft === null) return undefined;
+    return { tenant, email, error, attemptsLeft: error === 'code_incorrect' ? attemptsLeft : null, resent };
+  },
+  // Story 6.5a: the Factor choice, on the live transaction: the methods this client has a row for, in order, once each. A
+  // list with none of them leaves nothing to choose, so it is unreadable.
+  enrolment_choice: (data, meta) => {
+    const tenant = text(data.tenant);
+    if (tenant === undefined || !Array.isArray(data.methods) || !data.methods.every((method) => typeof method === 'string') || !live(meta)) return undefined;
+    const listed = data.methods as string[];
+    const known: readonly string[] = ENROLMENT_METHODS;
+    const methods = listed.filter((method, index): method is EnrolmentMethod => known.includes(method) && listed.indexOf(method) === index);
+    return methods.length === 0 ? undefined : { tenant, methods };
   },
   // Story 6.2: a step with no code in it, on the live transaction.
   recovery_codes: (data, meta) => {

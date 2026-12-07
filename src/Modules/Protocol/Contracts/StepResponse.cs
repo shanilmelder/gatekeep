@@ -182,11 +182,43 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
     /// <summary>
     /// The Passkey offer (Story 6.1): "Create a passkey" after a sign-up's verified email, at <paramref name="stepVersion"/>
     /// with the transaction's CSRF token. <paramref name="options"/> are the creation options when this answers a request
-    /// for them, else null, and <paramref name="error"/> <see cref="PasskeyErrors.Failed"/> after a refused registration.
+    /// for them, else null, and <paramref name="error"/> <see cref="PasskeyErrors.Failed"/> after a refused registration. With
+    /// <paramref name="required"/> (Story 6.5a) it is an enrolment's, with no "Not now".
     /// </summary>
     public static StepResponse Passkey(
-        string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null, PasskeyCreationOptionsData? options = null) =>
-        new(StepNames.Passkey, stepVersion, expiresInSeconds, new PasskeyData(tenant, error, options), csrfToken);
+        string tenant,
+        int stepVersion,
+        int expiresInSeconds,
+        string csrfToken,
+        string? error = null,
+        PasskeyCreationOptionsData? options = null,
+        bool required = false) =>
+        new(StepNames.Passkey, stepVersion, expiresInSeconds, new PasskeyData(tenant, error, options, required), csrfToken);
+
+    /// <summary>
+    /// "Confirm it's your email" (Story 6.5a): the code check before a first-Factor enrolment at sign-in, at
+    /// <paramref name="stepVersion"/> with the transaction's CSRF token. <paramref name="email"/> is the address the code went
+    /// to, <paramref name="resent"/> whether this answers "Send a new code", and <paramref name="error"/> one of
+    /// <see cref="EnrolmentCodeErrors"/>, with <paramref name="attemptsLeft"/> for <see cref="EnrolmentCodeErrors.Incorrect"/>.
+    /// It never holds the code.
+    /// </summary>
+    public static StepResponse EnrolmentCode(
+        string tenant,
+        int stepVersion,
+        int expiresInSeconds,
+        string csrfToken,
+        string? email,
+        string? error = null,
+        int? attemptsLeft = null,
+        bool resent = false) =>
+        new(StepNames.EnrolmentCode, stepVersion, expiresInSeconds, new EnrolmentCodeData(tenant, email, error, attemptsLeft, resent), csrfToken);
+
+    /// <summary>
+    /// "Secure your account" (Story 6.5a): the methods the User can enrol, at <paramref name="stepVersion"/> with the
+    /// transaction's CSRF token. Shown even with one method, so later Factors only add rows.
+    /// </summary>
+    public static StepResponse EnrolmentChoice(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, IReadOnlyList<string> methods) =>
+        new(StepNames.EnrolmentChoice, stepVersion, expiresInSeconds, new EnrolmentChoiceData(tenant, methods), csrfToken);
 
     /// <summary>
     /// "Save your recovery codes" (Story 6.2): after a first enrolment issued the User's Recovery Codes, at
@@ -263,6 +295,12 @@ public static class StepNames
 
     /// <summary>"Save your recovery codes", after a first enrolment (Story 6.2).</summary>
     public const string RecoveryCodes = "recovery_codes";
+
+    /// <summary>"Confirm it's your email", the email code before a first-Factor enrolment at sign-in (Story 6.5a).</summary>
+    public const string EnrolmentCode = "enrolment_code";
+
+    /// <summary>"Secure your account", the method choice of a first-Factor enrolment (Story 6.5a).</summary>
+    public const string EnrolmentChoice = "enrolment_choice";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -341,6 +379,19 @@ public static class PasskeyErrors
 {
     /// <summary>"That passkey didn't work. Try again or use another method.", alike for every refusal.</summary>
     public const string Failed = "passkey_failed";
+}
+
+/// <summary>The codes "Confirm it's your email"'s errors are sent as (Story 6.5a).</summary>
+public static class EnrolmentCodeErrors
+{
+    /// <summary>"That code is incorrect. {n} attempts left.", with the step's <c>attemptsLeft</c>.</summary>
+    public const string Incorrect = "code_incorrect";
+
+    /// <summary>"This code has expired. Request a new one."</summary>
+    public const string Expired = "code_expired";
+
+    /// <summary>"Too many attempts. Try again later, or use another method."</summary>
+    public const string AttemptsExhausted = "code_attempts_exhausted";
 }
 
 /// <summary>The code "Save your recovery codes"'s error is sent as (Story 6.2).</summary>
@@ -425,9 +476,19 @@ public sealed record BlockedData(string Tenant);
 
 /// <summary>
 /// The Passkey offer's props (Story 6.1): the Tenant's display name, an error's code, or null, and the creation options when
-/// the step answers a request for them, else null.
+/// the step answers a request for them, else null. From Story 6.5a, <see cref="Required"/> when it is an enrolment's, with no
+/// "Not now".
 /// </summary>
-public sealed record PasskeyData(string Tenant, string? Error, PasskeyCreationOptionsData? Options = null);
+public sealed record PasskeyData(string Tenant, string? Error, PasskeyCreationOptionsData? Options = null, bool Required = false);
+
+/// <summary>
+/// "Confirm it's your email"'s props (Story 6.5a): the address the code went to, an error's code, the attempts left after a
+/// wrong code, or null, and whether the code was just sent again. Never the code.
+/// </summary>
+public sealed record EnrolmentCodeData(string Tenant, string? Email, string? Error, int? AttemptsLeft, bool Resent);
+
+/// <summary>"Secure your account"'s props (Story 6.5a): the methods the User can enrol, such as <c>passkey</c>.</summary>
+public sealed record EnrolmentChoiceData(string Tenant, IReadOnlyList<string> Methods);
 
 /// <summary>
 /// The creation options for <c>navigator.credentials.create</c> (Story 6.1), in WebAuthn's JSON form: every binary value

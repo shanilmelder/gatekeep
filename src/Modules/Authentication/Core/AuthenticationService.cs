@@ -31,7 +31,7 @@ internal sealed class AuthenticationService(IAuditAppender audit, TimeProvider t
         """
         SELECT id, application_id, parameters::text, completed_steps, step_version, identifier,
                authenticated_session_id, expires_at, completed_at, signup_user_id, signup_credential_id,
-               passkey_challenge_sha256, passkey_challenge_expires_at, recovery_codes_ciphertext
+               passkey_challenge_sha256, passkey_challenge_expires_at, recovery_codes_ciphertext, enrolling_user_id
         FROM signin_transaction
         WHERE tenant_id = @tenant_id AND binding_hash = @binding_hash
         FOR UPDATE
@@ -135,7 +135,8 @@ internal sealed class AuthenticationService(IAuditAppender audit, TimeProvider t
             reader.IsDBNull(10) ? null : reader.GetGuid(10),
             reader.IsDBNull(11) ? null : reader.GetFieldValue<byte[]>(11),
             reader.IsDBNull(12) ? null : reader.GetFieldValue<DateTimeOffset>(12),
-            reader.IsDBNull(13) ? null : new KeyCiphertext(reader.GetString(13)));
+            reader.IsDBNull(13) ? null : new KeyCiphertext(reader.GetString(13)),
+            reader.IsDBNull(14) ? null : reader.GetGuid(14));
     }
 
     public async Task<StartedSignIn> RestartAsync(CommandContext context, SignInTransaction expired, CancellationToken cancellationToken)

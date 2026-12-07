@@ -190,6 +190,8 @@ public sealed class TenantKeyedTypeTests
         "Gatekeep.Modules.Protocol.Contracts.PasswordResetLimits",
         // Story 6.3: and refused Passkey sign-ins.
         "Gatekeep.Modules.Protocol.Contracts.PasskeySignInLimits",
+        // Story 6.5a: and wrong enrolment email codes and their resends.
+        "Gatekeep.Modules.Protocol.Contracts.EmailCodeLimits",
         "Gatekeep.Modules.Notifications.Contracts.NotificationsContract",
     ];
 

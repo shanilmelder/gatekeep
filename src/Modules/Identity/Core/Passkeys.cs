@@ -77,7 +77,22 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         WHERE tenant_id = @tenant_id AND id = @id AND sign_count = @stored
         """;
 
+    // Story 6.5a: any WebAuthn credential counts, a Passkey or (Story 6.6) a security key. From Story 6.5b a TOTP factor will too.
+    private const string SelectHoldsMethod =
+        "SELECT EXISTS (SELECT 1 FROM webauthn_credential WHERE tenant_id = @tenant_id AND user_id = @id)";
+
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
+
+    public async Task<bool> HoldsPasskeyOrFactorAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectHoldsMethod;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
 
     public async Task<PasskeyAccount?> FindAccountAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
     {

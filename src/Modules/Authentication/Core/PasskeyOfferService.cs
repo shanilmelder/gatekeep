@@ -7,6 +7,7 @@ using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.Secrets;
 using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
+using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
 using Gatekeep.Modules.Notifications.Contracts;
 using Gatekeep.Modules.Sessions.Contracts;
@@ -17,18 +18,29 @@ namespace Gatekeep.Modules.Authentication.Core;
 /// Hosted Login's Passkey offer (Story 6.1). The challenge lives on the sign-in transaction, as its SHA-256 with its expiry;
 /// the User is the one the transaction's live Session is for, so the offer reaches only the account that just verified.
 /// From Story 6.2, a created Passkey issues the User's first Recovery Codes when they hold no confirmed ones: HMACs in
-/// Identity's table, and the pending set as ciphertext on the transaction, until the User confirms they saved it.
+/// Identity's table, and the pending set as ciphertext on the transaction, until the User confirms they saved it. From Story
+/// 6.5a, an enrolment's required offer has no Session yet: its User is the one the transaction holds, and the created Passkey
+/// starts the Session.
 /// </summary>
 internal sealed class PasskeyOfferService(
+    IAuditAppender audit,
     TimeProvider time,
     ISessions sessions,
     IPasskeys passkeys,
     IJobEnqueuer enqueuer,
     IWebAuthnVerifier verifier,
     IRecoveryCodes recoveryCodes,
-    IKeyCustody? custody) : IPasskeyOffer
+    IKeyCustody? custody,
+    IIdentity identity,
+    IDirectory directory) : IPasskeyOffer
 {
     private const int ChallengeBytes = 32;
+
+    /// <summary>
+    /// An enrolment's Session (Story 6.5a, RFC 8176): the User proved their password, then a newly enrolled, user-verified
+    /// Passkey in the same transaction.
+    /// </summary>
+    private static readonly IReadOnlyList<string> EnrolledAmr = ["pwd", "mfa"];
 
     // Only a live transaction at the offer: authenticated, offered and not yet resolved.
     private const string AtOffer =
@@ -53,18 +65,22 @@ internal sealed class PasskeyOfferService(
         RETURNING step_version
         """;
 
-    // Story 6.2: with the resolution, the Recovery Codes' marker and pending set when the Passkey issued them.
+    // Story 6.2: with the resolution, the Recovery Codes' marker and pending set when the Passkey issued them. Story 6.5a: and an
+    // enrolment's new Session, in place of the User it held.
     private const string Resolve =
         $"""
         UPDATE signin_transaction
         SET completed_steps = completed_steps || @appended,
             recovery_codes_ciphertext = CAST(@codes_ciphertext AS text),
+            authenticated_session_id = COALESCE(CAST(@session_id AS uuid), authenticated_session_id),
+            enrolling_user_id = CASE WHEN CAST(@session_id AS uuid) IS NULL THEN enrolling_user_id END,
             passkey_challenge_sha256 = NULL, passkey_challenge_expires_at = NULL,
             step_version = step_version + 1, expires_at = @expires_at
         WHERE {AtOffer}
         RETURNING step_version
         """;
 
+    private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
     private readonly TimeProvider _time = time ?? throw new ArgumentNullException(nameof(time));
     private readonly ISessions _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
     private readonly IPasskeys _passkeys = passkeys ?? throw new ArgumentNullException(nameof(passkeys));
@@ -72,6 +88,8 @@ internal sealed class PasskeyOfferService(
     private readonly IWebAuthnVerifier _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
     private readonly IRecoveryCodes _recoveryCodes = recoveryCodes ?? throw new ArgumentNullException(nameof(recoveryCodes));
     private readonly IKeyCustody? _custody = custody;
+    private readonly IIdentity _identity = identity ?? throw new ArgumentNullException(nameof(identity));
+    private readonly IDirectory _directory = directory ?? throw new ArgumentNullException(nameof(directory));
 
     public async Task<WebAuthnCreationOptions?> BeginAsync(
         CommandContext context, SignInTransaction transaction, WebAuthnRelyingParty relyingParty, CancellationToken cancellationToken)
@@ -123,7 +141,8 @@ internal sealed class PasskeyOfferService(
 
         if (await AccountAsync(context, transaction, cancellationToken) is not { } account)
         {
-            return refused;
+            // Story 6.5a: an enrolment's User deleted meanwhile is no account to sign in: Blocked account, nothing kept.
+            return transaction.EnrollingUserId is null ? refused : refused with { Status = PasskeyOfferStatus.Blocked };
         }
 
         var result = await _verifier.FinishRegistrationAsync(
@@ -136,16 +155,52 @@ internal sealed class PasskeyOfferService(
             return refused;
         }
 
+        // Story 6.5a: an enrolment's Session needs the User still allowed one, held to the end of the command as a sign-in holds
+        // it (Blocked account otherwise), and the database Connection still enabled for the Application (unavailable otherwise).
+        // The caller keeps nothing for either. The Session records the User's own Connection, as a password sign-in does.
+        Guid? enrolmentConnection = null;
+        if (transaction.EnrollingUserId is not null)
+        {
+            if (await _identity.HoldForSessionAsync(context, account.UserId, cancellationToken) != SessionHold.Allowed)
+            {
+                return refused with { Status = PasskeyOfferStatus.Blocked };
+            }
+
+            if (await _directory.FindDatabaseConnectionForApplicationAsync(context, transaction.ApplicationId, cancellationToken)
+                is not { Enabled: true } connection)
+            {
+                return refused with { Status = PasskeyOfferStatus.Unavailable };
+            }
+
+            var own = account.Email is { } email ? await _identity.FindSignInAccountAsync(context, email, cancellationToken) : null;
+            enrolmentConnection = own is { ConnectionId: { } ownConnection } && own.UserId == account.UserId ? ownConnection : connection.Id;
+        }
+
         if (await _passkeys.AddAsync(context, account.UserId, credential, cancellationToken) != PasskeyAddStatus.Added)
         {
             return refused;
+        }
+
+        // Story 6.5a: the enrolled Passkey starts the Session the enrolment held back.
+        StartedSession? started = null;
+        if (enrolmentConnection is { } connectionId)
+        {
+            started = await _sessions.StartOrRotateAsync(
+                context, new NewSession(account.UserId, EnrolledAmr, _time.GetUtcNow(), connectionId), presented: null, cancellationToken);
+
+            // The sign-in completes with the Session: the Tenant's sign-in log records it as a password sign-in's would.
+            await _audit.AppendAsync(
+                context,
+                new AuditEvent(AuthenticationEvents.SignInSucceeded.Code, Actor.User(account.UserId), AuditTargetKind.User, account.UserId),
+                detail: null,
+                cancellationToken);
         }
 
         // A new credential ends every other Session and Token Family of the User, never the one creating it.
         await _sessions.RevokeAccessAsync(
             context,
             new RevocationScope.User(account.UserId),
-            exceptSessionId: transaction.AuthenticatedSessionId,
+            exceptSessionId: started?.SessionId ?? transaction.AuthenticatedSessionId,
             RevocationReason.CredentialChange,
             Actor.User(account.UserId),
             cancellationToken);
@@ -165,23 +220,41 @@ internal sealed class PasskeyOfferService(
             codes = await RecoveryCodeSets.EncryptAsync(_custody, tenantId, issued, cancellationToken);
         }
 
-        var moved = await ResolveAsync(context, tenantId, transaction.Id, codes, cancellationToken);
-        return new PasskeyOfferResult(PasskeyOfferStatus.Created, moved.StepVersion, moved.ExpiresAt, RecoveryCodesOffered: codes is not null);
+        var moved = await ResolveAsync(context, tenantId, transaction.Id, codes, started?.SessionId, cancellationToken);
+        return new PasskeyOfferResult(
+            PasskeyOfferStatus.Created, moved.StepVersion, moved.ExpiresAt, RecoveryCodesOffered: codes is not null, Session: started);
     }
 
     public Task<MovedSignIn> SkipAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
     {
         var tenantId = RequireOffer(context, transaction);
 
+        // Story 6.5a: an enrolment's offer is required, so it has no "Not now".
+        if (transaction.PasskeyRequired)
+        {
+            throw new InvalidOperationException("An enrolment's Passkey offer can't be skipped.");
+        }
+
         // "Not now" never issues Recovery Codes.
-        return ResolveAsync(context, tenantId, transaction.Id, codes: null, cancellationToken);
+        return ResolveAsync(context, tenantId, transaction.Id, codes: null, sessionId: null, cancellationToken);
     }
 
     private async Task<MovedSignIn> ResolveAsync(
-        CommandContext context, Guid tenantId, Guid transactionId, KeyCiphertext? codes, CancellationToken cancellationToken)
+        CommandContext context, Guid tenantId, Guid transactionId, KeyCiphertext? codes, Guid? sessionId, CancellationToken cancellationToken)
     {
         var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
-        string[] appended = codes is null ? [SignInSteps.Passkey] : [SignInSteps.Passkey, SignInSteps.RecoveryCodesOffered];
+        List<string> appended = [SignInSteps.Passkey];
+        if (sessionId is not null)
+        {
+            // Story 6.5a: the enrolment's Session is the transaction's authentication.
+            appended.Add(SignInSteps.Authenticated);
+        }
+
+        if (codes is not null)
+        {
+            appended.Add(SignInSteps.RecoveryCodesOffered);
+        }
+
         var stepVersion = await StepAsync(
             context,
             Resolve,
@@ -189,14 +262,23 @@ internal sealed class PasskeyOfferService(
             transactionId,
             cancellationToken,
             ("expires_at", expiresAt),
-            ("appended", appended),
-            ("codes_ciphertext", codes?.Value));
+            ("appended", appended.ToArray()),
+            ("codes_ciphertext", codes?.Value),
+            ("session_id", sessionId));
         return new MovedSignIn(stepVersion, expiresAt);
     }
 
-    /// <summary>The live account of the transaction's live Session, or null when either is gone.</summary>
+    /// <summary>
+    /// The live account the offer registers to, or null when it is gone: Story 6.5a's enrolling User, or else the User of the
+    /// transaction's live Session.
+    /// </summary>
     private async Task<PasskeyAccount?> AccountAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
     {
+        if (transaction.EnrollingUserId is { } enrolling)
+        {
+            return await _passkeys.FindAccountAsync(context, enrolling, cancellationToken);
+        }
+
         if (transaction.AuthenticatedSessionId is not { } sessionId
             || await _sessions.FindLiveAsync(context, sessionId, cancellationToken) is not { } session)
         {

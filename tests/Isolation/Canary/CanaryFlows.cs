@@ -323,6 +323,8 @@ internal static class CanaryFlows
         new("protocol.sign_up", [], SignUpAsync),
         // Story 4.9: password sign-in, its Session and the code it resumes to, through Hosted Login's own routes.
         new("protocol.sign_in", [], PasswordSignInAsync),
+        // Story 6.5a: a first-Factor enrolment under Always: the emailed code, the choice and the required Passkey.
+        new("protocol.enrolment", [], FirstFactorEnrolmentAsync),
         // Story 4.11: a password reset, its link and the new password, through Hosted Login's own routes.
         new("protocol.password_reset", [], PasswordResetAsync),
         // Story 4.13: RP-Initiated Logout, its confirmation and "Log out", through the end-session endpoint and Hosted Login.
@@ -2616,6 +2618,78 @@ internal static class CanaryFlows
 
         run.Capture("Hosted log", captured.Text);
         Assert.Contains("login/api/password", captured.Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Story 6.5a: a password sign-in under Always, the emailed code, "Secure your account" and the required Passkey, through
+    /// Hosted Login's own routes. Six digits are too short to plant, so the code is checked directly: no log line and no response
+    /// holds it as a number of its own, and the database holds only its HMAC.
+    /// </summary>
+    private static async Task FirstFactorEnrolmentAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const string hostA = "canary-a.enrolment.test";
+        const string hostB = "canary-b.enrolment.test";
+        const string email = "canary.enrolment@example.test";
+
+        var flow = await Identity.SignUpFlow.CreateAsync(context.Postgres, context.Bao, hostA, hostB);
+        run.Database = flow.Database.Name;
+        run.Plant("role-password", PostgresFixture.Password);
+        run.Plant("client-secret", flow.Flow.ClientA.Secret);
+        var password = run.Plant("enrolment-password");
+        var (user, _) = await flow.AddPasswordUserAsync(email, await Gatekeep.Modules.Authentication.Contracts.AuthenticationContract.HashPasswordAsync(
+            new Gatekeep.Kernel.Secrets.Secret<string>(password.Value)));
+        await Identity.EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+
+        var captured = new CapturedConsole();
+        var responses = new StringBuilder();
+        string code;
+        await using (var host = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, logging: logging =>
+        {
+            logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
+            logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
+            logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
+        }))
+        {
+            var browser = await flow.BeginAsync(host, hostA);
+            using var step = await browser.IdentifyAsync(email);
+            using var codeStep = await browser.LogInAsync(step, password.Value);
+            responses.AppendLine(codeStep.RootElement.GetRawText());
+            Assert.Equal("enrolment_code", codeStep.RootElement.GetProperty("step").GetString());
+            code = Identity.EnrolmentFlow.CodeFor(host, user);
+
+            var current = codeStep;
+            if (failing)
+            {
+                var wrong = Identity.EnrolmentFlow.SubmitCodeAsync(browser, codeStep, code == "000000" ? "111111" : "000000");
+                current = await wrong;
+                responses.AppendLine(current.RootElement.GetRawText());
+                Assert.Equal("code_incorrect", current.RootElement.GetProperty("data").GetProperty("error").GetString());
+            }
+
+            using var choice = await Identity.EnrolmentFlow.SubmitCodeAsync(browser, current, code);
+            responses.AppendLine(choice.RootElement.GetRawText());
+            using var offer = await Identity.EnrolmentFlow.ChooseAsync(browser, choice, "passkey");
+            using var options = await Identity.EnrolmentFlow.OptionsAsync(browser, offer);
+            using var authenticator = new Admins.SoftwareAuthenticator();
+            using var created = await Identity.EnrolmentFlow.CreateAsync(
+                browser, options, authenticator.Attest(options.RootElement.GetProperty("data").GetProperty("options"), browser.Http.Origin));
+            responses.AppendLine(created.RootElement.GetRawText());
+            Assert.Equal("recovery_codes", created.RootElement.GetProperty("step").GetString());
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
+            if (!ReferenceEquals(current, codeStep))
+            {
+                current.Dispose();
+            }
+        }
+
+        run.Capture("enrolment responses", responses.ToString());
+        run.Capture("Hosted log", captured.Text);
+        Assert.Contains("login/api/enrolment/email-code", captured.Text, StringComparison.Ordinal);
+        var alone = new Regex($"(?<![0-9]){code}(?![0-9])");
+        Assert.False(alone.IsMatch(captured.Text), "The email code reached the Hosted log.");
+        Assert.False(alone.IsMatch(responses.ToString()), "The email code reached a Hosted Login response.");
+        Assert.Equal(0L, await flow.CountAsync(
+            $"SELECT count(*) FROM email_code WHERE tenant_id = '{flow.TenantA}' AND position(convert_to('{code}', 'UTF8') in code_hmac) > 0"));
     }
 
     /// <summary>

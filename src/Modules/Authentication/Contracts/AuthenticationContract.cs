@@ -68,9 +68,11 @@ public static class AuthenticationContract
     /// sets every expiry. The verification email is enqueued through <paramref name="enqueuer"/>, the host's, whose custody
     /// encrypts the link under the Tenant's <c>payload</c> key. Every Argon2id hash passes <paramref name="gate"/>, the one
     /// gate the host keeps (<see cref="CreatePasswordHashGate"/>) and shares with <see cref="CreateSignIn"/> (Story 4.9).
-    /// Sessions are issued through Sessions' own <c>ISessions</c>.
+    /// Sessions are issued through Sessions' own <c>ISessions</c>. From Story 6.5a, under an MFA policy of Always a User with no
+    /// Passkey or Factor is held for enrolment instead of a Session.
     /// </summary>
-    public static ISignUp CreateSignUp(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IPasswordHashGate gate) =>
+    public static ISignUp CreateSignUp(
+        IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IPasswordHashGate gate, IKeyCustody? custody = null) =>
         new SignUpService(
             audit,
             time,
@@ -79,15 +81,19 @@ public static class AuthenticationContract
             DirectoryContract.CreateDirectory(audit, time),
             TenancyContract.CreateTenants(audit),
             enqueuer,
-            gate ?? throw new ArgumentNullException(nameof(gate)));
+            gate ?? throw new ArgumentNullException(nameof(gate)),
+            CreateEnrolmentGate(audit, time, enqueuer, custody));
 
     /// <summary>
     /// Password sign-in through Hosted Login (Story 4.9) over the Kernel audit port. <paramref name="time"/> sets every
     /// expiry. Every verification and rehash passes <paramref name="gate"/>, the same gate sign-up holds, so both share one
     /// hashing budget. An unverified User's new verification email is enqueued through <paramref name="enqueuer"/>, the
-    /// host's. Sessions are issued through Sessions' own <c>ISessions</c>.
+    /// host's. Sessions are issued through Sessions' own <c>ISessions</c>. From Story 6.5a, under an MFA policy of Always a User
+    /// with no Passkey or Factor is held for enrolment instead, and an email code, HMAC'd through <paramref name="custody"/>, the
+    /// host's, goes out through the same enqueuer; with no custody that issue fails and nothing is kept.
     /// </summary>
-    public static ISignIn CreateSignIn(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IPasswordHashGate gate)
+    public static ISignIn CreateSignIn(
+        IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IPasswordHashGate gate, IKeyCustody? custody = null)
     {
         // The dummy hash an unknown account is verified against starts building now, not in a request's hashing slot.
         SignInService.WarmDummyHash();
@@ -99,8 +105,32 @@ public static class AuthenticationContract
             DirectoryContract.CreateDirectory(audit, time),
             TenancyContract.CreateTenants(audit),
             enqueuer,
-            gate ?? throw new ArgumentNullException(nameof(gate)));
+            gate ?? throw new ArgumentNullException(nameof(gate)),
+            CreateEnrolmentGate(audit, time, enqueuer, custody));
     }
+
+    /// <summary>
+    /// One-time email codes (Story 6.5a) over the Kernel audit port: HMACs under the Tenant's <c>hmac</c> key through
+    /// <paramref name="custody"/>, the host's, and expiries by <paramref name="time"/>. With no custody every issue and check fails
+    /// with <see cref="KeyCustodyException"/> and nothing is kept. Story 14.6 reuses it.
+    /// </summary>
+    public static IEmailCodes CreateEmailCodes(IAuditAppender audit, TimeProvider time, IKeyCustody? custody) =>
+        new EmailCodes(audit ?? throw new ArgumentNullException(nameof(audit)), time ?? throw new ArgumentNullException(nameof(time)), custody);
+
+    /// <summary>
+    /// A first-Factor enrolment's email code check and method choice at Hosted Login (Story 6.5a) over the Kernel audit port. Codes
+    /// are HMAC'd through <paramref name="custody"/>, the host's, and a new one goes out through <paramref name="enqueuer"/>.
+    /// </summary>
+    public static IEnrolment CreateEnrolment(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
+        new EnrolmentService(time, CreateEmailCodes(audit, time, custody), CreateEnrolmentGate(audit, time, enqueuer, custody));
+
+    private static EnrolmentGate CreateEnrolmentGate(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
+        new(
+            audit,
+            TenancyContract.CreateTenants(audit),
+            IdentityContract.CreatePasskeys(audit),
+            CreateEmailCodes(audit, time, custody),
+            enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)));
 
     /// <summary>
     /// Password reset through Hosted Login (Story 4.11) over the Kernel audit port. <paramref name="time"/> sets every
@@ -124,18 +154,23 @@ public static class AuthenticationContract
     /// <paramref name="time"/>. The security notice is enqueued through <paramref name="enqueuer"/>, and access ends
     /// through Sessions' own <c>ISessions</c>; the Passkey is stored by Identity. From Story 6.2 a User's first Passkey issues
     /// their Recovery Codes through <paramref name="custody"/>, the host's: HMACs under the Tenant's <c>hmac</c> key, and the
-    /// pending set encrypted under its <c>totp</c> key. With no custody, that issue fails and nothing is kept.
+    /// pending set encrypted under its <c>totp</c> key. With no custody, that issue fails and nothing is kept. From Story 6.5a an
+    /// enrolment's required offer registers to the User the transaction holds and starts its Session, through Identity's hold and
+    /// the database Connection Directory names.
     /// </summary>
     public static IPasskeyOffer CreatePasskeyOffer(
         IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IWebAuthnVerifier verifier, IKeyCustody? custody) =>
         new PasskeyOfferService(
+            audit,
             time,
             SessionsContract.CreateSessions(audit, time),
             IdentityContract.CreatePasskeys(audit),
             enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)),
             verifier ?? throw new ArgumentNullException(nameof(verifier)),
             IdentityContract.CreateRecoveryCodes(audit, custody),
-            custody);
+            custody,
+            IdentityContract.CreateIdentity(audit, time),
+            DirectoryContract.CreateDirectory(audit, time));
 
     /// <summary>
     /// Passkey sign-in at Hosted Login's Login step (Story 6.3) over the Kernel audit port. Assertions are verified by
@@ -270,7 +305,7 @@ public static class AuthenticationContract
 
     /// <summary>
     /// Authentication's Tenant purge (Story 1.29, AD-30): deletes the context Tenant's
-    /// <c>signin_transaction</c> and <c>tenant_attempt</c> rows.
+    /// <c>signin_transaction</c> and <c>tenant_attempt</c> rows, and from Story 6.5a its <c>email_code</c> rows.
     /// </summary>
     public static ITenantPurge TenantPurge { get; } = new AuthenticationPurge();
 
@@ -285,7 +320,8 @@ public static class AuthenticationContract
 
     /// <summary>
     /// Authentication's purge of deleted Users (Story 5.5, AD-30): deletes the context Tenant's <c>signin_transaction</c>
-    /// rows whose sign-up made one of <paramref name="userIds"/>, that authenticated one of <paramref name="sessionIds"/>
+    /// rows whose sign-up made one of <paramref name="userIds"/> or whose enrolment holds one (Story 6.5a), with those Users'
+    /// <c>email_code</c> rows, that authenticated one of <paramref name="sessionIds"/>
     /// (the Users' Sessions, which Sessions names before its purge removes them), or whose identifier is one of
     /// <paramref name="emails"/>, case-insensitively. Identity names the deleted Users and their emails; empty lists delete
     /// nothing. A second run deletes nothing.
@@ -302,7 +338,8 @@ public static class AuthenticationContract
     /// <summary>
     /// Authentication's purge of expired state (Story 4.3, FR-8, AD-12): deletes the context Tenant's
     /// <c>signin_transaction</c> rows whose <c>expires_at</c> is at least <see cref="SecurityLimits.SignInRestartRetention"/>
-    /// before <paramref name="now"/>, completed or not, with the email each kept. A second run deletes nothing.
+    /// before <paramref name="now"/>, completed or not, with the email each kept, and (Story 6.5a) the <c>email_code</c> rows as
+    /// long past their expiry. A second run deletes nothing.
     /// </summary>
     /// <returns>How many transactions it deleted.</returns>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>

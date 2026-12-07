@@ -1,0 +1,58 @@
+/*
+ * `method-row` (Story 6.5a, DESIGN.md): a whole-row button on the method-row tokens, the title over a tx2 subtitle and a
+ * chevron at the end. Hover uses sf2, as surfaces do; focus shows the global focus ring.
+ */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--gk-space-12);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--gk-space-control-h-hosted);
+  margin: 0;
+  padding: var(--gk-space-12);
+  background: var(--gk-color-sf);
+  color: var(--gk-color-tx);
+  border: 1px solid var(--gk-method-row-border);
+  border-radius: var(--gk-method-row-radius);
+  font: var(--gk-font-hosted-body);
+  text-align: start;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--gk-color-sf2);
+}
+
+.row[aria-disabled='true'] {
+  cursor: default;
+}
+
+.row[aria-busy='true'] {
+  cursor: progress;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--gk-space-4);
+  min-width: 0;
+}
+
+.title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.subtitle {
+  font: var(--gk-font-small);
+  color: var(--gk-color-tx2);
+  overflow-wrap: anywhere;
+}
+
+.chevron {
+  flex: none;
+  color: var(--gk-color-tx2);
+}

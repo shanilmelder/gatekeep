@@ -61,6 +61,8 @@ internal static class UserPurge
         "token",
         "authorization",
         "user_session",
+        // Story 6.5a: a User's email codes, before the transactions they were sent for.
+        "email_code",
         "signin_transaction",
         "user_role",
         "one_time_token",
