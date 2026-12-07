@@ -77,6 +77,26 @@ internal sealed class MemoryStore : IOffServerStore
         Puts.Add((key, content.ToArray(), contentType));
         return Task.CompletedTask;
     }
+
+    /// <summary>Story 12.1: the streamed write, kept the same way once read, and refused when the bytes don't match the digest.</summary>
+    public async Task PutAsync(string key, Stream content, OffServerDigest digest, string contentType, CancellationToken cancellationToken)
+    {
+        if (Fails is { } failure)
+        {
+            throw new OffServerStoreException(OffServerOperation.Put, failure);
+        }
+
+        using var buffer = new MemoryStream();
+        await content.CopyToAsync(buffer, cancellationToken);
+        var bytes = buffer.ToArray();
+        var actual = OffServerDigest.Of(bytes);
+        if (actual.Length != digest.Length || !actual.Md5.AsSpan().SequenceEqual(digest.Md5) || !actual.Sha256.AsSpan().SequenceEqual(digest.Sha256))
+        {
+            throw new OffServerStoreException(OffServerOperation.Put, OffServerStoreFailure.Rejected);
+        }
+
+        Puts.Add((key, bytes, contentType));
+    }
 }
 
 /// <summary>A clock a test sets.</summary>

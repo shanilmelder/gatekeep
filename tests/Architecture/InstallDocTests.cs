@@ -123,9 +123,9 @@ public class InstallDocTests
         ],
         ["the egress network (Story 1.30)"] =
         [
-            @"`egress` \(Story 1\.30\), which only `Host\.Worker`, the `cli` and the audit shipper join",
+            @"`egress` \(Story 1\.30\), which only `Host\.Worker`, the `cli`, the audit shipper and the backup shipper join",
             @"`Host\.Hosted` and `Host\.Admin` have no egress",
-            @"The `egress` network that `Host\.Worker`, the `cli` and the audit shipper join \(Story 1\.30\) is the same",
+            @"The `egress` network that `Host\.Worker`, the `cli`, the audit shipper and the backup shipper join \(Stories 1\.30 and 12\.1\) is the same",
         ],
     };
 

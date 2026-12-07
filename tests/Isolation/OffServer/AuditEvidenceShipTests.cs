@@ -547,6 +547,12 @@ public sealed class AuditEvidenceShipTests(PostgresFixture postgres, ObjectLockF
             await Task.Delay(delay, cancellationToken);
             await inner.PutAsync(key, content, contentType, cancellationToken);
         }
+
+        public async Task PutAsync(string key, Stream content, OffServerDigest digest, string contentType, CancellationToken cancellationToken)
+        {
+            await Task.Delay(delay, cancellationToken);
+            await inner.PutAsync(key, content, digest, contentType, cancellationToken);
+        }
     }
 }
 

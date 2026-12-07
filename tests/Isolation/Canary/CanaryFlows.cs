@@ -195,6 +195,7 @@ internal static class CanaryFlows
         new("alerts.channel", [new(SurfaceKind.CliCommand, "alerts test")], AlertsChannelAsync),
         new("records.objectlock", [new(SurfaceKind.CliCommand, "records test")], RecordsObjectLockAsync),
         new("openbao.audit.ship", [new(SurfaceKind.CliCommand, "audit-ship")], AuditShipAsync),
+        new("backup.ship", [new(SurfaceKind.CliCommand, "backup-ship")], BackupShipAsync),
         new("host.hosted", [new(SurfaceKind.HostStartup, "Hosted"), new(SurfaceKind.Route, HealthEndpoint)], HostAsync("Hosted")),
         new("host.admin", [new(SurfaceKind.HostStartup, "Admin"), new(SurfaceKind.Route, HealthEndpoint)], HostAsync("Admin")),
         new("host.worker", [new(SurfaceKind.HostStartup, "Worker"), new(SurfaceKind.Route, HealthEndpoint)], HostAsync("Worker")),
@@ -3162,6 +3163,73 @@ internal static class CanaryFlows
         var fileId = File.ReadAllLines(Path.Combine(state, "state"))[0];
         var dumped = await bucket.DumpAsync($"openbao-audit/{DateTime.UtcNow:yyyy/MM/dd}/{fileId}-");
         Assert.Equal(failing ? 0 : 2, dumped.Count);
+        foreach (var (name, text) in dumped)
+        {
+            run.Capture(name, text);
+        }
+    }
+
+    /// <summary>
+    /// Story 12.1: <c>gatekeep backup-ship --once</c> over one outbox set, with the <c>backup</c>
+    /// AppRole's real OpenBao snapshot and manifest signature, and the bucket credential and the
+    /// AppRole's IDs planted as canaries. Its output and the manifest it wrote are scanned. Failing,
+    /// the bucket's secret key is a wrong canary value, so the bucket refuses the first object and
+    /// nothing more is shipped.
+    /// </summary>
+    private static async Task BackupShipAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        var bucket = context.Bucket;
+        var bao = context.Bao;
+        run.Plant("bucket-access-key-id", bucket.AccessKeyId);
+        var secretKeyFile = failing
+            ? context.File(run.Plant("wrong-bucket-secret-key").Value + "\n")
+            : bucket.SecretAccessKeyFile;
+        if (!failing)
+        {
+            run.Plant("bucket-secret-key", bucket.SecretAccessKey);
+        }
+
+        var options = bao.Options(Gatekeep.Tests.Isolation.Custody.OpenBaoFixture.Backup);
+        run.Plant("backup-role-id", (await File.ReadAllTextAsync(options.RoleIdFile, CanaryFlowContext.Cancellation)).Trim());
+        run.Plant("backup-secret-id", (await File.ReadAllTextAsync(options.SecretIdFile, CanaryFlowContext.Cancellation)).Trim());
+
+        var outbox = context.NewDirectory();
+        var label = $"{DateTime.UtcNow:yyyyMMdd}-{RandomNumberGenerator.GetInt32(0, 1_000_000):D6}F";
+        var set = Directory.CreateDirectory(Path.Combine(outbox, label, "backup", "gatekeep")).Parent!.Parent!.FullName;
+        await File.WriteAllBytesAsync(Path.Combine(set, "backup", "gatekeep", "backup.info"), RandomNumberGenerator.GetBytes(256), CanaryFlowContext.Cancellation);
+        await File.WriteAllTextAsync(
+            Path.Combine(set, BackupShipper.SetFile),
+            $"{{\"label\":\"{label}\",\"start\":\"2026-12-06T02:30:01Z\",\"stop\":\"2026-12-06T02:30:09Z\","
+            + "\"walStart\":\"000000010000000000000004\",\"walStop\":\"000000010000000000000004\",\"version\":\"2.60.0\"}\n",
+            CanaryFlowContext.Cancellation);
+        var idFile = context.File("gatekeep-master-1\n");
+        var output = new StringWriter();
+        var error = new StringWriter();
+
+        int exit;
+        using (var custody = bao.Custody(Gatekeep.Tests.Isolation.Custody.OpenBaoFixture.Backup))
+        using (var snapshot = new OpenBaoSnapshot(options))
+        {
+            exit = await BackupShipCommand.ShipAsync(
+                bucket.Options(secretAccessKeyFile: secretKeyFile), custody, snapshot, outbox, idFile, "0.1.0-canary",
+                ObjectLockFixture.Permitted(), TimeProvider.System, output, error, once: true, BackupShipCommand.Interval,
+                CanaryFlowContext.Cancellation);
+        }
+
+        run.Capture("backup-ship stdout", output.ToString());
+        run.Capture("backup-ship stderr", error.ToString());
+
+        Assert.Equal(failing ? 1 : 0, exit);
+        if (failing)
+        {
+            Assert.Equal(BackupShipCommand.Rejected, error.ToString().Trim());
+            Assert.True(Directory.Exists(set));
+            return;
+        }
+
+        var manifest = Regex.Match(output.ToString(), @"with the manifest (?<key>records/backup_manifest/\S+\.json)\.").Groups["key"].Value;
+        var dumped = await bucket.DumpAsync(manifest);
+        Assert.Equal(2, dumped.Count);
         foreach (var (name, text) in dumped)
         {
             run.Capture(name, text);

@@ -411,6 +411,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-12-7-rotate-the-master-key.md`
   summary: Check the escrow retention rule and "never in a backup" against the real backup set and manifest (Story 12.1).
   evidence: Story 12.7 states the rule in the runbook, and `finish` prints it. Its stack check searches volumes, images and environments for both generations, but no backup exists yet.
+  resolution: Resolved by Story 12.1. The stack check takes a real backup and searches the outbox and staging repository for the Master Key, every volume and container environment for the repository key, and both volumes for a plaintext canary row. Each manifest names the Master Key generation, and `docs/runbooks/backup.md` and `docs/key-custody.md` keep every generation and repository key escrowed until the last backup needing it expires.
 - source_spec: `_bmad-output/implementation-artifacts/spec-12-7-rotate-the-master-key.md`
   summary: Make the root-token census in `MasterKeyRotationTests.Full_rotation_keeps_every_value_and_leaves_the_old_generation_unable_to_unseal` stable under load.
   evidence: While merging `main` into Story 1.29 on 2026-11-05, the census step (line 155) printed nothing in 2 of 5 local Docker runs alongside other classes, and passed alone and on rerun. Story 1.29 doesn't touch root tokens.
@@ -522,6 +523,18 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-5-9-erase-a-user-s-data.md`
   summary: Erase the Log detail of a User deleted before an erasure was asked for (an ID-only erasure path).
   evidence: Story 5.9 review (BH7, IA). Today that is a 404 and T-69 records it as a follow-up.
+- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Run a real pgBackRest set end to end into a bucket (the stack check stops at the outbox; BackupShipTests ships a synthetic set).
+  evidence: Story 12.1 review (IA). Story 12.2's restore of a real shipped set settles it.
+- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Alert on, or cap, unshipped backup sets piling up in the outbox and pg_wal growing while archive-push fails.
+  evidence: Story 12.1 review (BH5, EC5, EC6). Belongs with Epic 11 health and alerts.
+- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Name the repository key (non-secret ID) in the backup manifest once repository-key rotation exists.
+  evidence: Story 12.1 review (BH9). Only one key exists today.
+- source_spec: `_bmad-output/implementation-artifacts/spec-12-1-back-up-the-deployment.md`
+  summary: Run pgbackrest verify on the outbox copy before it is published.
+  evidence: Story 12.1 review (BH10), unverified. Story 12.2's restore exercises the shipped set.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-2-show-recovery-codes-at-first-enrolment.md`
   summary: Re-offer Recovery Codes at the next sign-in of a User with a Passkey and no confirmed codes, and purge unconfirmed recovery_code rows left by abandoned flows.
   evidence: Story 6.2 review (BH3, BH4, EC3). Codes are offered only inside PasskeyOfferService.FinishAsync; the pending ciphertext dies with the transaction.

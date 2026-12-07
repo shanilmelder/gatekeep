@@ -12,7 +12,8 @@ namespace Gatekeep.Tests.Isolation.Stack;
 public sealed class ComposeConfigTests
 {
     private static readonly string[] HardenedServices =
-        ["hosted", "admin", "worker", "cli", "postgres", "postgres-passwords", "openbao", "caddy", "openbao-audit-shipper"];
+        ["hosted", "admin", "worker", "cli", "postgres", "postgres-passwords", "openbao", "caddy", "openbao-audit-shipper",
+        "backup", "backup-shipper"];
     private static readonly string[] Hosts = ["hosted", "admin", "worker"];
 
     private static readonly Lazy<JsonElement> Stack = new(() => Config("deploy/compose.yaml", "--profile", "tools", "--profile", "setup"));
@@ -116,7 +117,7 @@ public sealed class ComposeConfigTests
             .Where(s => s.Value.TryGetProperty("networks", out var networks) && networks.TryGetProperty("egress", out _))
             .Select(s => s.Name)
             .Order();
-        Assert.Equal(["cli", "openbao-audit-shipper", "worker"], egress);
+        Assert.Equal(["backup-shipper", "cli", "openbao-audit-shipper", "worker"], egress);
         Assert.Equal(["egress"], NetworksOf(Services.GetProperty("openbao-audit-shipper")));
 
         // Each host's own network is the one named after it, and it joins no other host's.
@@ -265,13 +266,18 @@ public sealed class ComposeConfigTests
             ["bootstrap-dir"] = ["/bootstrap"],
             // The one runtime exception: init writes the bootstrap token there (Story 1.19).
             ["cli"] = ["/bootstrap"],
+            // Story 12.1: the pgBackRest repository key.
+            ["backup-keygen"] = ["/backup"],
         };
 
         foreach (var service in Services.EnumerateObject())
         {
-            var receives = service.Value.TryGetProperty("secrets", out var secrets)
-                && secrets.EnumerateArray().Any(s => s.GetProperty("source").GetString() is "master_key" or "master_key_id");
-            Assert.Equal(service.Name == "openbao", receives);
+            var received = service.Value.TryGetProperty("secrets", out var secrets)
+                ? secrets.EnumerateArray().Select(s => s.GetProperty("source").GetString()!).ToList()
+                : [];
+            Assert.Equal(service.Name == "openbao", received.Contains("master_key"));
+            // Story 12.1: backup-shipper reads the generation from the ID, never the key.
+            Assert.Equal(service.Name is "openbao" or "backup-shipper", received.Contains("master_key_id"));
 
             var bound = Volumes(service.Value)
                 .Where(v => v.Type == "bind" && Normalized(v.Source).StartsWith(secretsDirectory, StringComparison.Ordinal))
@@ -322,8 +328,10 @@ public sealed class ComposeConfigTests
             string[] expected = service.Name is "keygen" or "master-key-rotate" ? ["/master:/secrets"] : [];
             Assert.Equal(expected, bound);
 
+            // Story 12.1: backup-shipper's master_key_id is the current generation's, not the previous.
             var previous = service.Value.TryGetProperty("secrets", out var received)
-                && received.EnumerateArray().Any(s => s.GetProperty("source").GetString()!.StartsWith("master_key", StringComparison.Ordinal));
+                && received.EnumerateArray().Any(s => s.GetProperty("source").GetString()!.StartsWith("master_key", StringComparison.Ordinal)
+                    && !(service.Name == "backup-shipper" && s.GetProperty("source").GetString() == "master_key_id"));
             Assert.Equal(service.Name == "openbao", previous);
         }
 
@@ -543,8 +551,13 @@ public sealed class ComposeConfigTests
             "gk_worker_password", "gk_dispatch_password", "gk_sealer_password", "gk_retention_password", "gk_cli_password"];
         var expected = new Dictionary<string, string[]>
         {
-            ["postgres"] = passwords,
+            // Story 12.1: postgres's archive_command encrypts WAL with the repository key.
+            ["postgres"] = [.. passwords, "backup_repo_key"],
             ["postgres-passwords"] = passwords,
+            ["backup"] = ["backup_repo_key"],
+            // The bucket's credential, the backup AppRole, and the Master Key's ID, never the key.
+            ["backup-shipper"] = ["records_access_key_id", "records_secret_access_key",
+                "openbao_backup_role_id", "openbao_backup_secret_id", "master_key_id"],
             ["openbao"] = ["master_key", "master_key_id"],
             ["hosted"] = ["gk_hosted_password", "openbao_hosted_role_id", "openbao_hosted_secret_id"],
             ["admin"] = ["gk_admin_password", "openbao_admin_role_id", "openbao_admin_secret_id"],
@@ -684,6 +697,64 @@ public sealed class ComposeConfigTests
         Assert.Contains("chmod 0640 \"$AUDIT_DIR/audit.log\"", start);
     }
 
+    /// <summary>
+    /// Story 12.1: the repository key reaches postgres and backup alone; postgres's socket, data and
+    /// the staging repository are shared with backup alone, which mounts the socket and data read only;
+    /// the outbox with backup-shipper alone, through group 4502, which nothing else joins; and
+    /// backup-shipper reaches OpenBao by the socket.
+    /// </summary>
+    [Fact]
+    public void Backup_volumes_and_the_repository_key_reach_only_the_backup_services()
+    {
+        foreach (var service in Services.EnumerateObject())
+        {
+            var mounts = Volumes(service.Value)
+                .Where(v => v.Source is "postgres-socket" or "postgres-data" or "backup-repo" or "backup-outbox")
+                .Select(v => $"{v.Source}:{v.Target}")
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            string[] expected = service.Name switch
+            {
+                "postgres" => ["backup-repo:/var/lib/pgbackrest", "postgres-data:/var/lib/postgresql", "postgres-socket:/var/run/postgresql"],
+                "backup" => ["backup-outbox:/var/lib/gatekeep/backup-outbox", "backup-repo:/var/lib/pgbackrest",
+                    "postgres-data:/var/lib/postgresql", "postgres-socket:/var/run/postgresql"],
+                "backup-shipper" => ["backup-outbox:/var/lib/gatekeep/backup-outbox"],
+                _ => [],
+            };
+            Assert.Equal(expected, mounts);
+            Assert.Equal(service.Name is "backup" or "backup-shipper", Strings(service.Value, "group_add").Contains("4502"));
+
+            var repoKey = service.Value.TryGetProperty("secrets", out var secrets)
+                && secrets.EnumerateArray().Any(s => s.GetProperty("source").GetString() == "backup_repo_key");
+            Assert.Equal(service.Name is "postgres" or "backup", repoKey);
+        }
+
+        var backup = Services.GetProperty("backup");
+        Assert.Equal("none", backup.GetProperty("network_mode").GetString());
+        Assert.Equal("gatekeep/postgres:local", backup.GetProperty("image").GetString());
+        Assert.Equal("gatekeep/postgres:local", Services.GetProperty("postgres").GetProperty("image").GetString());
+        var readOnly = backup.GetProperty("volumes").EnumerateArray()
+            .Where(v => v.TryGetProperty("read_only", out var flag) && flag.GetBoolean())
+            .Select(v => v.GetProperty("source").GetString())
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(["postgres-data", "postgres-socket"], readOnly);
+
+        var shipper = Services.GetProperty("backup-shipper");
+        Assert.Equal(["backup-ship"], Strings(shipper, "command"));
+        Assert.Equal(["4500", "4502"], Strings(shipper, "group_add").Order());
+        Assert.Contains(Volumes(shipper), v => v.Source == "openbao-socket");
+        Assert.Equal("/run/secrets/master_key_id", shipper.GetProperty("environment").GetProperty("GATEKEEP_MASTER_KEY_ID_FILE").GetString());
+        var secretsDirectory = Normalized(Stack.Value.GetProperty("secrets").GetProperty("master_key").GetProperty("file").GetString()!)[..^"/master/master-key".Length];
+        Assert.Equal(secretsDirectory + "/backup/repo-key", Normalized(Stack.Value.GetProperty("secrets").GetProperty("backup_repo_key").GetProperty("file").GetString()!));
+
+        // Both images make the outbox postgres's uid's, group 4502, setgid, for whichever mounts it first.
+        Assert.Contains("COPY --from=build --chown=999:4502 /backup-outbox /var/lib/gatekeep/backup-outbox",
+            File.ReadAllText(Path.Combine(Repository.Root, "deploy", "docker", "cli.Dockerfile")));
+        var postgres = File.ReadAllText(Path.Combine(Repository.Root, "deploy", "docker", "postgres.Dockerfile"));
+        Assert.Contains("chown postgres:4502 /var/lib/gatekeep/backup-outbox", postgres);
+        Assert.Contains("chmod 2770 /var/lib/gatekeep/backup-outbox", postgres);
+    }
+
     [Fact]
     public void Networks_are_joined_only_by_the_services_meant_to_share_them()
     {
@@ -694,7 +765,7 @@ public sealed class ComposeConfigTests
             ["worker"] = ["postgres", "worker"],
             ["tools"] = ["cli", "postgres", "postgres-passwords"],
             ["edge"] = ["caddy"],
-            ["egress"] = ["cli", "openbao-audit-shipper", "worker"],
+            ["egress"] = ["backup-shipper", "cli", "openbao-audit-shipper", "worker"],
             ["hosted-edge"] = ["caddy", "hosted"],
             ["admin-edge"] = ["admin", "caddy"],
         };
@@ -745,6 +816,11 @@ public sealed class ComposeConfigTests
 
         // Story 1.30: the audit shipper runs the cli image as a uid of its own.
         users.Add(Services.GetProperty("openbao-audit-shipper").GetProperty("user").GetString()!.Split(':')[0]);
+
+        // Story 12.1: so does the backup shipper, and its AppRole's credential files are its uid's.
+        var backupShipper = Services.GetProperty("backup-shipper").GetProperty("user").GetString()!.Split(':')[0];
+        Assert.Matches($@"(?m)^\s*backup\) echo {backupShipper} ;;", setup);
+        users.Add(backupShipper);
 
         // Caddy's uid is its own too, and the one its image runs as.
         var caddyUser = Services.GetProperty("caddy").GetProperty("user").GetString()!;

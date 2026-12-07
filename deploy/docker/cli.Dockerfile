@@ -27,7 +27,8 @@ RUN dotnet restore src/Gatekeep.Cli/Gatekeep.Cli.csproj --locked-mode
 
 COPY src/ src/
 RUN dotnet publish src/Gatekeep.Cli/Gatekeep.Cli.csproj --no-restore --configuration Release --output /app \
-    && mkdir -p /audit-ship && chmod 0700 /audit-ship
+    && mkdir -p /audit-ship && chmod 0700 /audit-ship \
+    && mkdir -p /backup-outbox && chmod 2770 /backup-outbox
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.14-noble-chiseled@sha256:c89a6a61f494f20a5ae302990e814627a8d91b332fd4a8e7c1707c2d4da9555d
 WORKDIR /app
@@ -38,6 +39,10 @@ COPY --from=build /app ./
 # The build stage sets its 0700 mode, which COPY keeps: COPY's chmod flag needs BuildKit, and the stack
 # check builds without it.
 COPY --from=build --chown=10006:10006 /audit-ship /var/lib/gatekeep/audit-ship
+
+# The backup outbox (Story 12.1), for when backup-shipper is the first to mount the backup-outbox
+# volume: postgres's uid 999 and the shared group 4502, setgid, as the postgres image has it.
+COPY --from=build --chown=999:4502 /backup-outbox /var/lib/gatekeep/backup-outbox
 
 # No diagnostics IPC socket.
 ENV DOTNET_EnableDiagnostics=0
