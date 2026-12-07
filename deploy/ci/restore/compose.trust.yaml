@@ -7,27 +7,27 @@
 services:
   worker:
     environment:
-      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+      SSL_CERT_FILE: /run/gatekeep-ci-trust/ca.crt
     volumes:
-      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+      - ./ci/restore/out/trust/root.crt:/run/gatekeep-ci-trust/ca.crt:ro
 
   cli:
     environment:
-      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+      SSL_CERT_FILE: /run/gatekeep-ci-trust/ca.crt
     volumes:
-      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+      - ./ci/restore/out/trust/root.crt:/run/gatekeep-ci-trust/ca.crt:ro
 
   openbao-audit-shipper:
     environment:
-      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+      SSL_CERT_FILE: /run/gatekeep-ci-trust/ca.crt
     volumes:
-      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+      - ./ci/restore/out/trust/root.crt:/run/gatekeep-ci-trust/ca.crt:ro
 
   backup-shipper:
     environment:
-      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+      SSL_CERT_FILE: /run/gatekeep-ci-trust/ca.crt
     volumes:
-      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+      - ./ci/restore/out/trust/root.crt:/run/gatekeep-ci-trust/ca.crt:ro
 
 networks:
   egress:

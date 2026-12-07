@@ -59,14 +59,15 @@ builder.Services.AddGatekeepProtocol(
     conformanceTenant: ConformanceTenantSetting.Read(builder.Configuration));
 var app = builder.Build();
 
-// Story 12.2: first of all, while the database says a restore is pending, every public request gets 503
-// restore_in_progress, so no Tenant code runs on a half-restored Deployment. The health port is unchanged.
-app.UseRestoreGate(() => app.Services.GetRequiredService<HostDatabases>()["Hosted"], "Host.Hosted");
-
 // Then on the public port, before routing (AD-6): the whole host, matched exactly against an
 // active Tenant's stored host, is the only Tenant source here (AD-4). Any other host gets the one
 // fixed 404 before any Tenant code runs. The private health port keeps its own branch.
 app.UseTenantResolution(() => app.Services.GetRequiredService<HostDatabases>()["Hosted"]);
+
+// Story 12.2: straight after resolution, which only matches the host, and before any Tenant code: while
+// the database says a restore is pending, every public request gets 503 restore_in_progress, so nothing
+// is served from a half-restored Deployment. The health port is unchanged.
+app.UseRestoreGate(() => app.Services.GetRequiredService<HostDatabases>()["Hosted"], "Host.Hosted");
 
 // The client Caddy forwarded, which token requests are counted by (Story 2.5), believed only from
 // Caddy's edge network (Gatekeep:ForwardedBy).

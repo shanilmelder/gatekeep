@@ -13,9 +13,12 @@ namespace Gatekeep.Adapters.Hosting;
 /// row of <c>deployment_restore</c> as the role of the connection it is given, at most once every
 /// <see cref="RecheckInterval"/>. Only the superuser marks a restore pending, as the
 /// <c>postgres-restore</c> tool does, and only <c>gatekeep restore</c> clears it, so a host started on a
-/// restored database too early still refuses traffic. A read that fails keeps the last value read; with
-/// none yet, it counts as pending, so a gate that can't tell never lets traffic through. Each change
-/// is logged once, by the name it was given, never with the error's message.
+/// restored database too early still refuses traffic. A read that fails keeps the last value read. With
+/// none yet, a database that answered but couldn't be read (a missing row, table or grant) counts as
+/// pending, so a gate that can't tell never lets traffic through; a database that can't be reached at all
+/// counts as open, since nothing behind the gate works without it and its first answer is read within
+/// <see cref="RecheckInterval"/>. Each change is logged once, by the name it was given, never with the
+/// error's message.
 /// </summary>
 public sealed class RestoreGate : IAsyncDisposable
 {
@@ -77,6 +80,7 @@ public sealed class RestoreGate : IAsyncDisposable
 
             bool? read = null;
             string failure = "a missing row";
+            var unreachable = false;
             try
             {
                 await using var command = _source.Value.CreateCommand(Read);
@@ -86,6 +90,9 @@ public sealed class RestoreGate : IAsyncDisposable
             {
                 // The type only: a message can quote a value.
                 failure = e.GetType().Name;
+
+                // Npgsql's own exception, not the server's: the database was never reached.
+                unreachable = e is NpgsqlException and not PostgresException;
             }
 
             if (read is null)
@@ -99,7 +106,7 @@ public sealed class RestoreGate : IAsyncDisposable
                         failure);
                 }
 
-                read = previous is Unknown or Pending;
+                read = previous == Pending || (previous == Unknown && !unreachable);
             }
             else if (_readFailed)
             {

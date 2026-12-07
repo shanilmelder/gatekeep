@@ -38,6 +38,16 @@ public sealed class RestoreGateTests(PostgresFixture postgres) : IDisposable
     public async Task Hosted_answers_503_while_pending_and_serves_again_once_cleared()
     {
         var database = await postgres.NewMigratedDatabaseAsync();
+        // Resolution runs first (TenantRuleTests), so the gate is seen on an active Tenant's host.
+        await PostgresFixture.ExecuteAsync(
+            postgres.SuperuserConnection(database),
+            """
+            SET session_replication_role = replica;
+            INSERT INTO tenant (id, name, label, status, issuer, rp_id, email_link_base) VALUES
+              ('5d1c7a52-2f0e-4c55-9a43-6c0f3b1e9a01', 'Acme Dev', 'dev', 'active', 'https://acme.gatekeep.test/', 'acme.gatekeep.test', 'https://acme.gatekeep.test/');
+            INSERT INTO tenant_host (host, tenant_id, kind) VALUES ('acme.gatekeep.test', '5d1c7a52-2f0e-4c55-9a43-6c0f3b1e9a01', 'subdomain');
+            SET session_replication_role = DEFAULT;
+            """);
         await SetPendingAsync(database, pending: true);
 
         using var socket = new FakeOpenBaoSocket();
@@ -57,7 +67,7 @@ public sealed class RestoreGateTests(PostgresFixture postgres) : IDisposable
         {
             ("acme.gatekeep.test", HttpMethod.Get, "/.well-known/openid-configuration"),
             ("acme.gatekeep.test", HttpMethod.Post, "/connect/token"),
-            ("127.0.0.1", HttpMethod.Get, "/"),
+            ("acme.gatekeep.test", HttpMethod.Get, "/no-such-path"),
         })
         {
             await AssertRefusedAsync(http, method, new Uri($"http://127.0.0.1:{port}{path}"), host);
@@ -67,8 +77,8 @@ public sealed class RestoreGateTests(PostgresFixture postgres) : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await process.GetAsync(health, "/healthz", Timeout, Cancellation)).Status);
 
         await SetPendingAsync(database, pending: false);
-        var status = await LiftedAsync(http, new Uri($"http://127.0.0.1:{port}/.well-known/openid-configuration"), "acme.gatekeep.test");
-        // No Tenant exists, so the fixed 404.
+        // A path nothing serves: refused while pending, the fallback 404 once the gate lifts.
+        var status = await LiftedAsync(http, new Uri($"http://127.0.0.1:{port}/no-such-path"), "acme.gatekeep.test");
         Assert.Equal(HttpStatusCode.NotFound, status);
     }
 
@@ -140,17 +150,38 @@ public sealed class RestoreGateTests(PostgresFixture postgres) : IDisposable
     }
 
     [Fact]
-    public async Task Gate_that_cant_read_the_database_holds_as_pending()
+    public async Task Gate_that_cant_reach_the_database_before_any_read_is_open()
     {
+        // Nothing behind the gate works without the database, and the browser tests' Host.Admin runs with none.
         var logger = new ListLogger();
         await using var gate = new RestoreGate(
             () => "Host=127.0.0.1;Port=1;Username=gk_worker;Password=unused-password-1;Timeout=2",
             "the audit seal loop",
             logger);
 
-        Assert.True(await gate.IsPendingAsync(Cancellation));
+        Assert.False(await gate.IsPendingAsync(Cancellation));
         Assert.Contains(logger.Messages, m => m.StartsWith("the audit seal loop couldn't read the restore gate", StringComparison.Ordinal));
         Assert.DoesNotContain(logger.Messages, m => m.Contains("unused-password-1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Gate_the_database_refuses_to_answer_before_any_read_holds_as_pending()
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        var superuser = postgres.SuperuserConnection(database);
+        await PostgresFixture.ExecuteAsync(superuser, $"REVOKE SELECT ON deployment_restore FROM {TableRegistry.Worker}");
+        try
+        {
+            var logger = new ListLogger();
+            await using var gate = new RestoreGate(() => postgres.RoleConnection(TableRegistry.Worker, database), "the job runner", logger);
+
+            Assert.True(await gate.IsPendingAsync(Cancellation));
+            Assert.Contains(logger.Messages, m => m.StartsWith("the job runner couldn't read the restore gate", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await PostgresFixture.ExecuteAsync(superuser, $"GRANT SELECT ON deployment_restore TO {TableRegistry.Worker}");
+        }
     }
 
     [Theory]

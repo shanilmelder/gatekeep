@@ -48,7 +48,7 @@ O="docker compose -p gatekeep-restore-objects -f $HERE/compose.minio.yaml"
 : "${GATEKEEP_RESTORE_MINIO_ROOT_USER:=unset}" "${GATEKEEP_RESTORE_MINIO_ROOT_PASSWORD:=unset}"
 export GATEKEEP_RESTORE_MINIO_ROOT_USER GATEKEEP_RESTORE_MINIO_ROOT_PASSWORD
 # restore-fetch and restore exist only in the restore overlay, so they get the CI CA on the command line.
-TRUST="-e SSL_CERT_FILE=/etc/gatekeep-ci/ca.crt -v $OUT/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro"
+TRUST="-e SSL_CERT_FILE=/run/gatekeep-ci-trust/ca.crt -v $OUT/trust/root.crt:/run/gatekeep-ci-trust/ca.crt:ro"
 BUSYBOX=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 # This container's own image: Node, and Chromium at the Playwright version the browser tests pin.
 TOOLS=gatekeep/tests:local
