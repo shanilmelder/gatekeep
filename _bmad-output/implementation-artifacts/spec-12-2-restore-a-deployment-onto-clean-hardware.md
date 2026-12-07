@@ -54,7 +54,7 @@ deferred: []
 
   Then it stops PostgreSQL cleanly.
 - **The restore gate.** A new control table `deployment_restore`, owned by Operations, holds a single row with `id = 1`, `pending boolean`, `label text NULL`, `pending_since timestamptz NULL` and `finished_at timestamptz NULL`. The migration inserts the row as not pending.
-  - `SELECT` is granted to every role a host or loop reads it as: `gk_hosted`, `gk_admin`, `gk_worker`, `gk_dispatch`, `gk_sealer`, `gk_retention` if a loop runs as it, and `gk_cli`.
+  - `SELECT` is granted to every role a host or loop reads it as: `gk_hosted`, `gk_admin`, `gk_cli`, and every role a Host.Worker loop already connects as. Read each loop's role from `WorkerJobs.cs`, and grant nothing to a role that no loop uses.
   - `UPDATE (pending, finished_at)` is granted to `gk_cli` only.
   - Nothing may insert or delete. Only the superuser sets pending.
   - Hosted and Admin answer `503` with `Retry-After: 30` and a problem body (`restore_in_progress`) to every request on their public ports while pending, rechecked at most every 5 seconds. The health port is unchanged.
