@@ -194,13 +194,19 @@ export interface EnrolmentCodeData {
   resent: boolean;
 }
 
-/** A method a User can enrol as their first Factor here (Story 6.5a): the Passkey only, until 6.5b and 6.6. */
-export type EnrolmentMethod = 'passkey';
+/** A method a User can enrol as their first Factor here (Story 6.5a): the Passkey, and (Story 6.5b) an authenticator app. */
+export type EnrolmentMethod = 'passkey' | 'totp';
 
 /** The Factor choice's props (Story 6.5a): the methods to list, in the server's order. */
 export interface EnrolmentChoiceData {
   tenant: string;
   methods: EnrolmentMethod[];
+}
+
+/** "Scan with your app"'s props (Story 6.5b): an error's code, or null. Never the seed: the client asks for it on its own. */
+export interface EnrolmentTotpData {
+  tenant: string;
+  error: string | null;
 }
 
 /**
@@ -248,6 +254,7 @@ export type Step = StepMeta &
     | { step: 'recovery_codes'; data: RecoveryCodesData }
     | { step: 'enrolment_code'; data: EnrolmentCodeData }
     | { step: 'enrolment_choice'; data: EnrolmentChoiceData }
+    | { step: 'enrolment_totp'; data: EnrolmentTotpData }
   );
 
 type StepName = Step['step'];
@@ -348,7 +355,10 @@ export const RECOVERY_CODES_ERRORS: readonly string[] = Object.freeze(['recovery
 export const ENROLMENT_CODE_ERRORS: readonly string[] = Object.freeze(['code_incorrect', 'code_expired', 'code_attempts_exhausted']);
 
 /** The Factor choice's methods this client has a row for (Story 6.5a); any other the server lists is left out. */
-export const ENROLMENT_METHODS: readonly EnrolmentMethod[] = Object.freeze(['passkey']);
+export const ENROLMENT_METHODS: readonly EnrolmentMethod[] = Object.freeze(['passkey', 'totp']);
+
+/** "Scan with your app"'s error codes (Story 6.5b): a wrong code. */
+export const ENROLMENT_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect']);
 
 /** Email verification required's error codes (Story 4.7). */
 export const VERIFY_EMAIL_ERRORS: readonly string[] = Object.freeze(['not_verified_yet']);
@@ -594,6 +604,12 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     const known: readonly string[] = ENROLMENT_METHODS;
     const methods = listed.filter((method, index): method is EnrolmentMethod => known.includes(method) && listed.indexOf(method) === index);
     return methods.length === 0 ? undefined : { tenant, methods };
+  },
+  // Story 6.5b: "Scan with your app", on the live transaction. It holds no seed; any it carried would be ignored.
+  enrolment_totp: (data, meta) => {
+    const tenant = text(data.tenant);
+    const error = knownCode(data.error, ENROLMENT_TOTP_ERRORS);
+    return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error };
   },
   // Story 6.2: a step with no code in it, on the live transaction.
   recovery_codes: (data, meta) => {

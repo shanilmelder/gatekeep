@@ -71,6 +71,7 @@ internal static partial class LogCatalogue
         new("identity.passkey.created", AuditOutcome.Success, "A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data."),
         new("identity.password.reset", AuditOutcome.Success, "A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target."),
         new("identity.recovery_codes.issued", AuditOutcome.Success, "A User confirmed they saved the Recovery Codes their first enrolment issued; only from then do the codes count. The User is Actor and target; no code."),
+        new("identity.totp_factor.added", AuditOutcome.Success, "A User enrolled an authenticator app; their other Sessions ended and a security notice was sent. The User is Actor and target; no seed or code."),
         new("identity.user.blocked", AuditOutcome.Success, "An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target."),
         new("identity.user.created", AuditOutcome.Success, "An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email."),
         new("identity.user.deleted", AuditOutcome.Success, "An Admin deleted a User: hidden at once, every Session and Token Family of theirs ended, and their rows purged by an Operation. The Admin is Actor and the User the target; never the email."),

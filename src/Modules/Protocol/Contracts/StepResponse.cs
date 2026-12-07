@@ -221,6 +221,14 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.EnrolmentChoice, stepVersion, expiresInSeconds, new EnrolmentChoiceData(tenant, methods), csrfToken);
 
     /// <summary>
+    /// "Scan with your app" (Story 6.5b): an authenticator app's enrolment, at <paramref name="stepVersion"/> with the transaction's
+    /// CSRF token. It holds no seed, setup key or QR: the client asks for them at <see cref="ProtocolContract.EnrolmentTotpPath"/>.
+    /// <paramref name="error"/> is <see cref="EnrolmentTotpErrors.Incorrect"/> after a wrong code; the seed stands.
+    /// </summary>
+    public static StepResponse EnrolmentTotp(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null) =>
+        new(StepNames.EnrolmentTotp, stepVersion, expiresInSeconds, new EnrolmentTotpData(tenant, error), csrfToken);
+
+    /// <summary>
     /// "Save your recovery codes" (Story 6.2): after a first enrolment issued the User's Recovery Codes, at
     /// <paramref name="stepVersion"/> with the transaction's CSRF token. It holds no code: the client asks for them at
     /// <see cref="ProtocolContract.RecoveryCodesPath"/>. <paramref name="error"/> is <see cref="RecoveryCodesErrors.Unsaved"/>
@@ -301,6 +309,9 @@ public static class StepNames
 
     /// <summary>"Secure your account", the method choice of a first-Factor enrolment (Story 6.5a).</summary>
     public const string EnrolmentChoice = "enrolment_choice";
+
+    /// <summary>"Scan with your app", an authenticator app's enrolment after "Secure your account" (Story 6.5b).</summary>
+    public const string EnrolmentTotp = "enrolment_totp";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -392,6 +403,13 @@ public static class EnrolmentCodeErrors
 
     /// <summary>"Too many attempts. Try again later, or use another method."</summary>
     public const string AttemptsExhausted = "code_attempts_exhausted";
+}
+
+/// <summary>The errors "Scan with your app" shows (Story 6.5b).</summary>
+public static class EnrolmentTotpErrors
+{
+    /// <summary>"That code is incorrect.": a wrong code, or input that isn't six digits. The seed, QR and setup key stand.</summary>
+    public const string Incorrect = EnrolmentCodeErrors.Incorrect;
 }
 
 /// <summary>The code "Save your recovery codes"'s error is sent as (Story 6.2).</summary>
@@ -490,6 +508,9 @@ public sealed record EnrolmentCodeData(string Tenant, string? Email, string? Err
 /// <summary>"Secure your account"'s props (Story 6.5a): the methods the User can enrol, such as <c>passkey</c>.</summary>
 public sealed record EnrolmentChoiceData(string Tenant, IReadOnlyList<string> Methods);
 
+/// <summary>"Scan with your app"'s props (Story 6.5b): the Tenant's display name and an error's code, or null. Never the seed.</summary>
+public sealed record EnrolmentTotpData(string Tenant, string? Error);
+
 /// <summary>
 /// The creation options for <c>navigator.credentials.create</c> (Story 6.1), in WebAuthn's JSON form: every binary value
 /// base64url with no padding. The RP is the resolved Tenant's; attestation is always <c>none</c>; user verification is
@@ -524,11 +545,21 @@ public sealed record PasskeyCredentialData(string Type, string Id, IReadOnlyList
 public sealed record RecoveryCodesData(string Tenant, string? Error);
 
 /// <summary>
+/// A response that reveals a secret once (AD-24), written alone by <see cref="IStepPages.WriteRevealAsync"/>: 200,
+/// <c>application/json</c> and <c>no-store</c>, never embedded in a page.
+/// </summary>
+public interface IStepReveal
+{
+    /// <summary>The response as JSON, with camelCase names.</summary>
+    string ToJson();
+}
+
+/// <summary>
 /// The pending Recovery Codes, revealed (Story 6.2, AD-24): <c>{codes}</c>, each <c>XXXX-XXXX</c>, in order, in the one kind of
 /// response that ever holds them, sent <c>no-store</c>. It is never embedded in a page, and once the User confirms them no
 /// response holds them again.
 /// </summary>
-public sealed class RecoveryCodesReveal
+public sealed class RecoveryCodesReveal : IStepReveal
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -537,6 +568,35 @@ public sealed class RecoveryCodesReveal
     };
 
     public required RevealOnce<string[]> Codes { get; init; }
+
+    /// <summary>The response as JSON, with camelCase names.</summary>
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+}
+
+/// <summary>
+/// An authenticator app's setup QR (Story 6.5b), rendered on the server: the side of its square <c>viewBox</c> in modules, the
+/// quiet zone included, and one SVG path <c>d</c> of every dark module. The client draws it dark on <c>#fff</c>.
+/// </summary>
+public sealed record TotpSetupQr(int Size, string Path);
+
+/// <summary>
+/// An authenticator app's setup, revealed (Story 6.5b, AD-24): <c>{setupKey, otpauthUri, qr}</c>, the held seed as its Base32 setup
+/// key, the <c>otpauth://totp/</c> URI an app scans, and that URI's QR, in the one kind of response that ever holds them, sent
+/// <c>no-store</c>. It is never embedded in a page. The same seed answers every request until the code confirms it.
+/// </summary>
+public sealed class TotpSetupReveal : IStepReveal
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public required RevealOnce<string> SetupKey { get; init; }
+
+    public required RevealOnce<string> OtpauthUri { get; init; }
+
+    public required RevealOnce<TotpSetupQr> Qr { get; init; }
 
     /// <summary>The response as JSON, with camelCase names.</summary>
     public string ToJson() => JsonSerializer.Serialize(this, Json);
@@ -568,8 +628,8 @@ public interface IStepPages
     Task WriteJsonAsync(HttpContext http, int statusCode, StepResponse step, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Writes the revealed Recovery Codes alone (Story 6.2), as Hosted Login's API answers: 200, <c>application/json</c>,
-    /// <c>no-store</c> and the same AD-21 headers.
+    /// Writes a revealed secret alone, the Recovery Codes (Story 6.2) or (Story 6.5b) an authenticator app's setup, as Hosted
+    /// Login's API answers: 200, <c>application/json</c>, <c>no-store</c> and the same AD-21 headers.
     /// </summary>
-    Task WriteRevealAsync(HttpContext http, RecoveryCodesReveal reveal, CancellationToken cancellationToken);
+    Task WriteRevealAsync(HttpContext http, IStepReveal reveal, CancellationToken cancellationToken);
 }

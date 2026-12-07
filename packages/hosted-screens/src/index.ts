@@ -33,3 +33,5 @@ export { RecoveryCodesScreen, type RecoveryCodesScreenProps } from './RecoveryCo
 // Story 6.5a: the enrolment email check and the Factor choice under an Always MFA policy.
 export { EnrolmentChoiceScreen, type EnrolmentChoiceScreenProps, type EnrolmentMethod } from './EnrolmentChoiceScreen';
 export { EnrolmentCodeScreen, type EnrolmentCodeScreenProps } from './EnrolmentCodeScreen';
+// Story 6.5b: "Scan with your app", an authenticator app's enrolment.
+export { EnrolmentTotpScreen, type EnrolmentTotpScreenProps, type TotpSetupView } from './EnrolmentTotpScreen';

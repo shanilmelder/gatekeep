@@ -1,8 +1,9 @@
 // Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3): Continue, Keep going, sign-up's, the Password step's, reset's,
 // Log out and Set password, from Story 6.1 the Passkey offer's, from Story 6.2 the Recovery Codes' reveal and Continue, and
 // from Story 6.3 Passkey sign-in's options and assertion at Login, and from Story 6.5a the enrolment email check's code and
-// "Send a new code" and the Factor choice. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
-// with a step, which the client renders as it renders the page's own; only the Recovery Codes' reveal may answer with the codes
+// "Send a new code" and the Factor choice, and from Story 6.5b an authenticator app's setup and its confirming code. Each is a
+// same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers with a step, which the client renders as it
+// renders the page's own; only the Recovery Codes' reveal and (Story 6.5b) the authenticator app's setup may answer with a secret
 // instead, which the client keeps in memory only. The browser sends the Origin and the HttpOnly
 // transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
 // password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's.
@@ -79,6 +80,14 @@ export const ENROLMENT_CODE_PATH = '/login/api/enrolment/email-code';
 export const ENROLMENT_CODE_RESEND_PATH = '/login/api/enrolment/email-code/resend';
 export const ENROLMENT_CHOOSE_PATH = '/login/api/enrolment/choose';
 
+/** Story 6.5b: "Scan with your app"'s setup request, and its "Verify & continue". */
+export const ENROLMENT_TOTP_PATH = '/login/api/enrolment/totp';
+export const ENROLMENT_TOTP_CONFIRM_PATH = '/login/api/enrolment/totp/confirm';
+
+/** Story 6.5b: a setup key's shape (RFC 4648 Base32, uppercase, unpadded) and a QR path's (only moves, lines and closes). */
+const SETUP_KEY = /^[A-Z2-7]{16,128}$/;
+const QR_PATH = /^[Mhvz0-9 -]+$/;
+
 /** The number of Recovery Codes in a set, and the shape each is shown in (Story 6.2). */
 export const RECOVERY_CODE_COUNT = 8;
 const RECOVERY_CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
@@ -116,7 +125,9 @@ type ApiPath =
   | typeof RECOVERY_CODES_CONFIRM_PATH
   | typeof ENROLMENT_CODE_PATH
   | typeof ENROLMENT_CODE_RESEND_PATH
-  | typeof ENROLMENT_CHOOSE_PATH;
+  | typeof ENROLMENT_CHOOSE_PATH
+  | typeof ENROLMENT_TOTP_PATH
+  | typeof ENROLMENT_TOTP_CONFIRM_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -294,4 +305,51 @@ export function postEnrolmentCodeResend(stepVersion: number, csrfToken: string, 
 /** Story 6.5a: a Factor choice's row: the method to enrol, such as `passkey`. */
 export function postEnrolmentChoose(stepVersion: number, method: string, csrfToken: string, tenant: string): Promise<Step> {
   return post(ENROLMENT_CHOOSE_PATH, { stepVersion, method }, csrfToken, tenant);
+}
+
+/**
+ * Story 6.5b: an authenticator app's setup, as the server revealed it: the setup key, the `otpauth` URI an app scans, and its
+ * QR, a square `viewBox` side in modules and one SVG path of every dark module.
+ */
+export interface TotpSetup {
+  setupKey: string;
+  otpauthUri: string;
+  qr: { size: number; path: string };
+}
+
+/** Story 6.5b: the setup, or the step the server answered with in its place. */
+export type TotpSetupReveal = { setup: TotpSetup } | { step: Step };
+
+/**
+ * Story 6.5b: "Scan with your app"'s setup, at the step's version. The answer is the setup, each part in its expected shape, or
+ * a step (the current one, or an error), which the client shows as any other.
+ */
+export async function postEnrolmentTotpReveal(stepVersion: number, csrfToken: string, tenant: string): Promise<TotpSetupReveal> {
+  const parsed = await request(ENROLMENT_TOTP_PATH, { stepVersion }, csrfToken);
+  if (parsed === undefined) return { step: invalidStep(tenant, REQUEST_FAILED) };
+  if (typeof parsed !== 'object' || parsed === null || !('setupKey' in parsed)) return { step: parseStep(parsed, tenant) };
+  const { setupKey, otpauthUri, qr } = parsed as { setupKey: unknown; otpauthUri: unknown; qr: unknown };
+  const size = typeof qr === 'object' && qr !== null ? (qr as { size: unknown }).size : undefined;
+  const path = typeof qr === 'object' && qr !== null ? (qr as { path: unknown }).path : undefined;
+  if (
+    typeof setupKey === 'string' &&
+    SETUP_KEY.test(setupKey) &&
+    typeof otpauthUri === 'string' &&
+    otpauthUri.startsWith('otpauth://totp/') &&
+    typeof size === 'number' &&
+    Number.isInteger(size) &&
+    size > 0 &&
+    size <= 200 &&
+    typeof path === 'string' &&
+    QR_PATH.test(path)
+  ) {
+    return { setup: { setupKey, otpauthUri, qr: { size, path } } };
+  }
+
+  return { step: invalidStep(tenant, REQUEST_FAILED) };
+}
+
+/** Story 6.5b: "Verify & continue" at "Scan with your app": the code as typed, its whitespace already stripped. */
+export function postEnrolmentTotpConfirm(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(ENROLMENT_TOTP_CONFIRM_PATH, { stepVersion, code }, csrfToken, tenant);
 }

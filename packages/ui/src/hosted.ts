@@ -3,5 +3,5 @@
 // the Hosted building blocks (page, card, status icon, social row, error reference and alert
 // dialog). React is its only third-party runtime dependency (AD-22), which
 // scripts/check-dependencies.mjs enforces. There's no QR encoder: the server encodes TOTP QR
-// codes and returns SVG path data (architecture review R-8).
+// codes and returns SVG path data (architecture review R-8), which QrCode (Story 6.5b) draws.
 export * from './index';

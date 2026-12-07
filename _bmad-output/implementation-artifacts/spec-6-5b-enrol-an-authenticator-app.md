@@ -2,14 +2,22 @@
 title: 'Story 6.5b: Enrol an authenticator app'
 type: 'feature'
 created: '2026-12-07'
-status: 'ready-for-dev'
+baseline_revision: '55bdf2ed53f2117b6564d6d60686ced01a673b4b'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-5a-require-first-factor-enrolment.md'
 warnings: ['oversized']
-deferred: []
+deferred:
+  - summary: >-
+      No way back from "Scan with your app" or the required Passkey offer to the Factor choice.
+    evidence: |-
+      The choice is made once per transaction; a User who picks a method they can't complete waits for the transaction to expire or restarts sign-in. Also 6.5a's deferred item.
+    location: >-
+      packages/hosted-screens/src/EnrolmentTotpScreen.tsx
+    severity: medium
 ---
 
 <intent-contract>
@@ -108,7 +116,7 @@ A User without WebAuthn has no way through enrolment (6.5a's deferred item).
 - `src/Modules/Authentication/Contracts/IEnrolment.cs:7-23` -- `EnrolmentMethods` (make `Available` Tenant-dependent: passkey, plus totp when allowed); `src/Modules/Authentication/Core/EnrolmentService.cs:31,125` -- `RequiresAsync`, `ChooseAsync`.
 - `src/Modules/Authentication/Core/PasskeyOfferService.cs:43,76,155-200,272-280` -- the enrolment completion to factor out and share: `EnrolledAmr`, the hold and Connection checks, the Session on the User's Connection, `signin.succeeded`, notification, `RevokeAccess`, Recovery Codes, clearing `enrolling_user_id`.
 - `src/Modules/Identity/Core/Passkeys.cs:86-95` -- `HoldsPasskeyOrFactorAsync` / `SelectHoldsMethod` (add `totp_factor`); `src/Modules/Identity/Core/RecoveryCodes.cs`, `IdentityPurge.cs:22,76` -- Identity table and purge patterns.
-- `src/Modules/Identity/Core/RecoveryCodeSets.cs` (`EncryptAsync` :22-48, `BoundedAsync` :84-97, ciphertext check :39-42,99-100) -- the custody template for the seed; `src/Gatekeep.Kernel/Secrets/IKeyCustody.cs:63-74`, `KeyName.ForTenant(TenantKeyClass.Totp, …)`.
+- `src/Modules/Authentication/Core/RecoveryCodeSets.cs` (`EncryptAsync` :22-48, `BoundedAsync` :84-97, ciphertext check :39-42,99-100) -- the custody template for the seed; `src/Gatekeep.Kernel/Secrets/IKeyCustody.cs:63-74`, `KeyName.ForTenant(TenantKeyClass.Totp, …)`.
 - `src/Gatekeep.Kernel/Secrets/RevealOnce.cs`, `src/Modules/Protocol/Contracts/StepResponse.cs:470-513` (`RecoveryCodesReveal`, `IStepPages.WriteRevealAsync`), `src/Modules/Protocol/Core/HostedRecoveryCodes.cs:18-67`, `HostedStepPages.cs:30-34`, `tests/Isolation/Protocol/TestStepPages.cs`, `tests/Architecture/RevealOnceRuleTests.cs:26-46`.
 - `src/Modules/Protocol/Core/HostedEnrolment.cs` (6.5a endpoints, `OverLimitAsync` use) and `HostedSignIn.cs` (`Current`, `ResumeAsync`, route map), `ProtocolContract.cs` (paths, limits), `src/Gatekeep.Kernel/Limits/SecurityLimits.cs` (add TOTP constants).
 - `src/Adapters/Postgres/Migrations/Migration20261218000000CreateEmailCodes.cs` (newest; the NO FORCE pattern around an FK added to an existing FORCE-RLS table) and `Migration20261212000000CreateRecoveryCodes.cs:27-76` (Identity table, vault CHECK on a `signin_transaction` ciphertext column). Name it `Migration20261220000000CreateTotpFactors`; MigrateCommandTests 61 → 62.
@@ -146,6 +154,41 @@ A User without WebAuthn has no way through enrolment (6.5a's deferred item).
 
 ## Review Triage Log
 
+### 2026-12-07 — Review pass
+- verdicts: 30 findings — high 0, medium 9, low 16, false 5, maybe-false 0 (5 verification-gap gaps taken as filed)
+- findings:
+  - `[medium]` `[patch]` IA: the QR was never checked to encode the otpauth URI — a test rebuilds the grid from the path and compares QRCoder's matrix (grouped with BH8, VG1).
+  - `[low]` `[reject]` IA: no end-to-end UI-against-real-server test — the established split (HTTP Isolation tests plus the browser spec on the step-server stub).
+  - `[medium]` `[patch]` IA: the Connection-disabled path untested (as VG3).
+  - `[low]` `[patch]` IA: the Tenant limit untested (as VG4).
+  - `[low]` `[patch]` IA: "choosing again" untested — the branch was unreachable; removed and the docs corrected (as BH2).
+  - `[low]` `[reject]` IA: "Has TOTP" gate tested by a direct insert — the gate reads the table; the full flow is tested separately.
+  - `[false]` `[reject]` IA: no evidence of the bundle budget — the budget check runs in CI; 109.6 kB of 150 kB.
+  - `[low]` `[patch]` BH1: misplaced `<summary>` in StepResponse.cs — moved back.
+  - `[low]` `[patch]` BH2: no way back from the TOTP screen, and the keep-seed branch is dead — dead branches removed, threat model corrected; the back path is deferred.
+  - `[medium]` `[patch]` BH3: a duplicate factor left the User on "That code is incorrect." forever — now `invalid_transaction` (start over), nothing stored.
+  - `[medium]` `[patch]` BH4: the Tenant's TOTP setting wasn't re-checked after the choice — reveal and confirm move the transaction back to the choice when TOTP is disallowed.
+  - `[low]` `[reject]` BH5: `Current` falls back to Passkey only when methods are omitted — every caller passes them; failing loudly adds a branch for no current caller.
+  - `[low]` `[reject]` BH6: the reveal endpoint has no rate limit — step-bound, CSRF-guarded, and the same as the Recovery Codes reveal.
+  - `[medium]` `[patch]` BH7: missing failure-path tests (custody, Unavailable, Tenant limit, deleted User) — added.
+  - `[medium]` `[patch]` BH8: no test that the QR scans (as IA).
+  - `[low]` `[patch]` BH9: the two-steps-away test could return silently — now picks a non-colliding step.
+  - `[low]` `[patch]` BH10: browser tests miss reveal-failure handling — failing and malformed fixtures and tests added.
+  - `[low]` `[patch]` BH11: the messages doc comment named a failure copy that doesn't exist — corrected.
+  - `[low]` `[patch]` BH12: the EventClassTests pin was skipped — the TOTP event's Factor class proof added.
+  - `[low]` `[patch]` BH13: the zeroing claim overstated (setup strings aren't zeroed) — narrowed to byte buffers.
+  - `[medium]` `[patch]` EC1: duplicate factor stuck (as BH3).
+  - `[medium]` `[patch]` EC2: Tenant setting not re-checked (as BH4).
+  - `[low]` `[reject]` EC3: reveal unlimited (as BH6).
+  - `[false]` `[reject]` EC4: misplaced summary — fixed under BH1.
+  - `[false]` `[reject]` EC5: the keep-seed claim — fixed under BH2.
+  - `[false]` `[reject]` EC6: the zeroing claim — fixed under BH13.
+  - `[medium]` `[patch]` VG1: the QR isn't checked against the URI (as IA).
+  - `[medium]` `[patch]` VG2: custody failure at confirm, choose and reveal untested — tests added.
+  - `[low]` `[patch]` VG3: Unavailable untested — added.
+  - `[low]` `[patch]` VG4: swapped Tenant/Source limit arguments undetectable — another-source and Tenant-limit tests added.
+  - `[low]` `[patch]` VG5: the methods after "I've verified — continue" unchecked — test added for TOTP allowed and disallowed.
+
 ## Design Notes
 
 - **Server-side QR (review R-8):** the Hosted bundle keeps an empty dependency allow-list. The server renders the QR into one SVG path, and `qr-code.tsx` (the file the raw-hex check already reserves) draws it on `#fff`.
@@ -156,3 +199,19 @@ A User without WebAuthn has no way through enrolment (6.5a's deferred item).
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker (`dotnet build Gatekeep.slnx` including the test projects, then `pnpm -r build`). Regenerate the audit catalogue and lock files.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** During 6.5a's first-Factor enrolment, "Secure your account" lists "Authenticator app" when the Tenant allows TOTP. Choosing it holds a fresh 160-bit seed as Transit ciphertext under the Tenant `totp` key on the transaction. `POST /login/api/enrolment/totp` reveals the setup key, otpauth URI and a server-rendered QR (QRCoder 1.6.0, one SVG path) through `RevealOnce`. A correct RFC 6238 code (±1 step) stores `totp_factor` and completes enrolment through the shared `EnrolmentCompletion`: Session amr `["pwd","mfa"]`, `signin.succeeded`, notification, `RevokeAccess` except the new Session, then Recovery Codes. A wrong code shows "That code is incorrect." and keeps the seed. The gate counts TOTP, and FR-48 "Factor added" is Covered.
+
+**Files changed:** migration `20261220000000CreateTotpFactors`; Identity (`ITotpFactors`, `TotpFactors`, RFC 6238 `TotpCodes`, purge and export wiring); Authentication (`EnrolmentService` TOTP choose/reveal/confirm, `EnrolmentCompletion` shared with the Passkey offer, limits, events); Protocol (`HostedTotpEnrolment`, `TotpSetupQrRenderer`, the `RevealOnce` setup, steps); Hosted Login (`EnrolmentTotpScreen`, `QrCode` in `packages/ui/src/qr/qr-code.tsx`, `SetupKey`, the choice row); QRCoder in `Directory.Packages.props`, lock files, THIRD-PARTY-NOTICES; tests (`TotpTests`, `TotpEnrolmentTests`, `EventClassTests`, canary `protocol.totp_enrolment`, the browser spec) and pins; docs.
+
+**Review findings:** 30 findings. 20 patched (as 9 fixes), 1 deferred (no back path to the choice), 9 rejected; each reason is in the triage log.
+
+**Follow-up review:** recommended (`true`). Patched at entry verdict: 9 medium, 0 high. Unverified risk: `WithdrawDisallowedTotpAsync` (moving the transaction back to the choice) and the Superseded answer were added after review, and are covered only by tests not yet run.
+
+**Verification:** no local test run (CI only). Docker `dotnet build Gatekeep.slnx`: 0 warnings, 0 errors; `pnpm -r build` passed; Hosted bundle 109.6 kB of 150 kB.
+
+**Residual risks:** the TOTP challenge at sign-in is 6.7, so until then a TOTP holder signs in under Always with the password alone; no back path to the choice.

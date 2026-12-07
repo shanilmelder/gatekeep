@@ -452,6 +452,39 @@ public static class SecurityLimits
     /// </summary>
     public const int EmailCodeSourceFailures = 30;
 
+    /// <summary>How many random bytes a TOTP seed has: 20, 160 bits, as RFC 4226 recommends (Story 6.5b), from a CSPRNG.</summary>
+    public const int TotpSeedBytes = 20;
+
+    /// <summary>How many digits a TOTP code has: 6 (Story 6.5b, RFC 6238).</summary>
+    public const int TotpDigits = 6;
+
+    /// <summary>How long one TOTP time step lasts: 30 seconds (Story 6.5b, RFC 6238).</summary>
+    public static readonly TimeSpan TotpStep = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How many time steps either side of the current one a TOTP code is still accepted for: 1 (Story 6.5b), for clock drift.
+    /// A step at or below the factor's last used one is never accepted.
+    /// </summary>
+    public const int TotpWindowSteps = 1;
+
+    /// <summary>
+    /// The longest Transit ciphertext a TOTP seed is stored as (Story 6.5b), as the tables check: 20 bytes with the nonce and tag,
+    /// base64, and Transit's prefix, fit well under it.
+    /// </summary>
+    public const int MaxTotpSeedCiphertextLength = 1024;
+
+    /// <summary>
+    /// Wrong TOTP codes one Tenant's Hosted Login counts in <see cref="SignInWindow"/> before it answers 429: 1,200, from every
+    /// source together (Story 6.5b, FR-28), counted only after a code was checked and found wrong.
+    /// </summary>
+    public const int TotpTenantFailures = 1200;
+
+    /// <summary>
+    /// Wrong TOTP codes one source (an IPv4 address, or an IPv6 /64) may send one Tenant's Hosted Login in
+    /// <see cref="SignInWindow"/> before it answers 429: 30 (Story 6.5b, FR-28), counted like the Tenant's and never by account.
+    /// </summary>
+    public const int TotpSourceFailures = 30;
+
     /// <summary>
     /// How long an email verification link works: 24 hours (Story 4.7), as the PRD's credential enrolment link (§5.2,
     /// A-18). It works once, and only its SHA-256 is stored.

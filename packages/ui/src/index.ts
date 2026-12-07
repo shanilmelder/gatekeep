@@ -52,6 +52,9 @@ export { OrDivider, type OrDividerProps } from './components/OrDivider';
 // Story 6.5a: the enrolment email check's code field, and the Factor choice's rows.
 export { CodeInput, type CodeInputProps } from './components/CodeInput';
 export { MethodRow, type MethodRowProps } from './components/MethodRow';
+// Story 6.5b: an authenticator app's setup QR, drawn from the server's path, dark on white in every theme, and its setup key.
+export { QrCode, type QrCodeProps } from './qr/qr-code';
+export { SETUP_KEY_GROUP, SetupKey, type SetupKeyProps } from './components/SetupKey';
 
 // Sign-up (Story 4.7): the inline link-styled action, the password strength meter, "Resend email" with its countdown,
 // and the password rules a browser can check, which the Admin Dashboard's policy preview lists too.

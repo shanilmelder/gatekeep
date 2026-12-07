@@ -72,6 +72,8 @@ internal static partial class LoginEndpoints
         var now = login.Services.Time.GetUtcNow();
         if (result.Status == EmailCodeStatus.Verified)
         {
+            // Story 6.5b: the methods the Tenant allows, read before the command ends.
+            var methods = await login.Services.Enrolment.MethodsAsync(context, login.Cancellation);
             await scope.CommitAsync(login.Cancellation);
             await login.AnswerAsync(
                 StatusCodes.Status200OK,
@@ -80,7 +82,7 @@ internal static partial class LoginEndpoints
                     result.StepVersion,
                     SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
                     SignInCsrf.Derive(binding),
-                    EnrolmentMethods.Available));
+                    methods));
             return;
         }
 
@@ -162,7 +164,8 @@ internal static partial class LoginEndpoints
 
     /// <summary>
     /// A method chosen at "Secure your account": for <see cref="EnrolmentMethods.Passkey"/>, the required Passkey offer, with no
-    /// "Not now". A method not listed gets the current step, writing nothing.
+    /// "Not now"; from Story 6.5b, for <see cref="EnrolmentMethods.Totp"/>, "Scan with your app", its seed held as ciphertext. A
+    /// method not listed, TOTP included when the Tenant disallows it, gets the current step, writing nothing.
     /// </summary>
     private static async Task EnrolmentChooseAsync(HttpContext http)
     {
@@ -192,20 +195,30 @@ internal static partial class LoginEndpoints
             return;
         }
 
-        if (await login.Services.Enrolment.ChooseAsync(context, transaction, method, login.Cancellation) is not { } moved)
+        MovedSignIn? moved;
+        try
+        {
+            moved = await login.Services.Enrolment.ChooseAsync(context, transaction, method, login.Cancellation);
+        }
+        catch (KeyCustodyException e)
+        {
+            // Story 6.5b: the seed couldn't be encrypted. Nothing is committed.
+            await login.CustodyFailedAsync(e);
+            return;
+        }
+
+        if (moved is null)
         {
             await login.AnswerCurrentAsync(context, transaction, binding);
             return;
         }
 
         await scope.CommitAsync(login.Cancellation);
+        var expiresIn = SignInStepResponses.ExpiresIn(moved.ExpiresAt, login.Services.Time.GetUtcNow());
         await login.AnswerAsync(
             StatusCodes.Status200OK,
-            StepResponse.Passkey(
-                login.Tenant.Name,
-                moved.StepVersion,
-                SignInStepResponses.ExpiresIn(moved.ExpiresAt, login.Services.Time.GetUtcNow()),
-                SignInCsrf.Derive(binding),
-                required: true));
+            method == EnrolmentMethods.Totp
+                ? StepResponse.EnrolmentTotp(login.Tenant.Name, moved.StepVersion, expiresIn, SignInCsrf.Derive(binding))
+                : StepResponse.Passkey(login.Tenant.Name, moved.StepVersion, expiresIn, SignInCsrf.Derive(binding), required: true));
     }
 }

@@ -236,6 +236,10 @@ public static class RouteRegistry
         new("POST", "/login/api/enrolment/email-code/resend", CaseKind.HostResolved),
         new("POST", "/login/api/enrolment/choose", CaseKind.HostResolved),
 
+        // Story 6.5b: an authenticator app's setup and its confirming code, each on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/enrolment/totp", CaseKind.HostResolved),
+        new("POST", "/login/api/enrolment/totp/confirm", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

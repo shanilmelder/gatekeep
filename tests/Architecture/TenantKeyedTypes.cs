@@ -98,6 +98,11 @@ public static class TenantKeyedTypes
         ["Gatekeep.Modules.Protocol.Contracts.EmailCodeLimits.Source"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.EmailCodeLimits.TenantPolicy"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.EmailCodeLimits.SourcePolicy"] = KeyScope.Tenant,
+        // Story 6.5b: wrong authenticator app codes, counted in each Tenant's own tenant_attempt rows, never by account or code.
+        ["Gatekeep.Modules.Protocol.Contracts.TotpLimits.Tenant"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.TotpLimits.Source"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.TotpLimits.TenantPolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.TotpLimits.SourcePolicy"] = KeyScope.Tenant,
         // Story 4.11: password reset requests, counted in each Tenant's own tenant_attempt rows. The recipient key is an
         // address, counted for every address alike before any lookup, so it can't reveal an account.
         ["Gatekeep.Modules.Protocol.Contracts.PasswordResetLimits.Tenant"] = KeyScope.Tenant,

@@ -5,7 +5,10 @@
 // account") with its Passkey `method-row`, which leads to the required Passkey offer; and that offer with no "Not now",
 // creating a Passkey with a virtual authenticator and going on to "Save your recovery codes". Each in light and dark, with
 // axe and the CSP watch. Served at localhost, since an IP address is never a WebAuthn RP ID. Expected text comes from the
-// catalogue's defaults.
+// catalogue's defaults. Story 6.5b: the Factor choice's "Authenticator app" row, and "Scan with your app": its setup asked
+// for once, the QR dark on white in either scheme with its text alternative, the setup key in groups of 4 copied unspaced,
+// "Open in authenticator app" on a narrow viewport, a wrong code keeping the same QR and key, and the right one going on to
+// "Save your recovery codes".
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type CDPSession, type Page, type Request } from '@playwright/test';
@@ -29,6 +32,16 @@ const text = {
   choiceBody: 'Northwind requires a second step at sign-in.',
   passkeyRow: 'Passkey',
   passkeyRowSubtitle: 'Recommended · phishing-resistant',
+  totpRow: 'Authenticator app',
+  totpRowSubtitle: '6-digit codes',
+  totpTitle: 'Scan with your app',
+  totpBody: 'Use any authenticator app, then enter the code.',
+  totpQr: "QR code for your authenticator app. Can't scan it? Use the setup key below.",
+  setupKey: 'Setup key',
+  copySetupKey: 'Copy setup key',
+  openApp: 'Open in authenticator app',
+  verify: 'Verify & continue',
+  totpIncorrect: 'That code is incorrect.',
   passkeyTitle: 'Create a passkey',
   create: 'Create passkey',
   notNow: 'Not now',
@@ -48,6 +61,9 @@ const EXPIRED_CODE = '000000';
 const EXHAUSTED_CODE = '999999';
 const LAST_ATTEMPT_CODE = '111111';
 const LIMITED_CODE = '429429';
+const ENROLMENT_TOTP_CSRF = 'fixture-csrf-enrolment-totp';
+const TOTP_SETUP_KEY = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+const TOTP_CODE = '135790';
 
 const card = (page: Page) => page.locator('[data-hosted-card]');
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -264,7 +280,7 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(`The Factor choice in ${scheme}`, () => {
     test.use({ colorScheme: scheme });
 
-    test('The card: its heading, the Tenant body and one Passkey row, the whole row a button', async ({ page }) => {
+    test('The card: its heading, the Tenant body, a Passkey and an authenticator app row, each whole row a button', async ({ page }) => {
       const response = await open(page, 'enrolment_choice');
       expect(response.status()).toBe(200);
 
@@ -272,7 +288,11 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(card(page)).toContainText(text.choiceBody);
       // The method the client has no row for is left out.
       const buttons = card(page).getByRole('button');
-      await expect(buttons).toHaveCount(1);
+      await expect(buttons).toHaveCount(2);
+      // Story 6.5b: the Tenant allows TOTP, so its row follows the Passkey's.
+      const totp = card(page).getByRole('button', { name: text.totpRow });
+      await expect(totp).toHaveAccessibleName(new RegExp(`^${text.totpRow}\\s*${text.totpRowSubtitle}$`));
+      await expect(buttons.nth(1)).toContainText(text.totpRow);
       // Named by its visible text, title then subtitle (WCAG 2.5.3, axe label-content-name-mismatch).
       const row = card(page).getByRole('button', { name: text.passkeyRow });
       await expect(row).toBeVisible();
@@ -361,6 +381,130 @@ for (const scheme of ['light', 'dark'] as const) {
       await expectRequiredOffer(page);
       await expect(page).toHaveTitle(`Error: ${text.passkeyTitle} – ${TENANT}`);
       await expectAxe(page);
+    });
+  });
+
+  test.describe(`An authenticator app's enrolment in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    /** The QR's two colours as drawn: its background rect's fill and its path's. */
+    const qrColours = (page: Page) =>
+      page.getByRole('img', { name: text.totpQr }).evaluate((svg) => ({
+        light: getComputedStyle(svg.querySelector('rect')!).fill,
+        dark: getComputedStyle(svg.querySelector('path')!).fill,
+      }));
+
+    test('Choosing the authenticator app posts the choice and shows "Scan with your app"', async ({ page }) => {
+      await open(page, 'enrolment_choice');
+
+      const chosen = apiPost(page, '/login/api/enrolment/choose');
+      const revealed = apiPost(page, '/login/api/enrolment/totp');
+      await card(page).getByRole('button', { name: text.totpRow }).click();
+      const request = await chosen;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 4, method: 'totp' });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(ENROLMENT_CHOICE_CSRF);
+
+      await expect(heading(page)).toHaveText(text.totpTitle);
+      expect((await revealed).postDataJSON()).toEqual({ stepVersion: 5 });
+      await expect(page.getByRole('img', { name: text.totpQr })).toBeVisible();
+    });
+
+    test('The card: steps, the QR on white, the setup key in groups of 4, the code field and Verify & continue', async ({ page }) => {
+      const seen = fetches(page);
+      const response = await open(page, 'enrolment_totp');
+      expect(response.status()).toBe(200);
+
+      await expect(heading(page)).toHaveText(text.totpTitle);
+      await expect(card(page)).toContainText(text.totpBody);
+      await expect(page.getByTestId('enrolment-totp-steps').getByRole('listitem')).toHaveCount(3);
+      // The setup is asked for once, with the step's CSRF token, and never held in the step.
+      const qr = page.getByRole('img', { name: text.totpQr });
+      await expect(qr).toBeVisible();
+      expect(seen.map((r) => new URL(r.url()).pathname)).toEqual(['/login/api/enrolment/totp']);
+      expect(seen[0].headers()['x-gatekeep-csrf']).toBe(ENROLMENT_TOTP_CSRF);
+      expect(await page.evaluate(() => document.getElementById('gk-step')?.textContent ?? '')).not.toContain(TOTP_SETUP_KEY);
+      // Dark modules on white, whatever the scheme.
+      expect(await qrColours(page)).toEqual({ light: 'rgb(255, 255, 255)', dark: 'rgb(0, 0, 0)' });
+
+      const key = page.getByRole('group', { name: text.setupKey });
+      await expect(key).toBeVisible();
+      await expect(page.getByTestId('enrolment-totp-key-value')).toHaveText('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP');
+      await expect(key.getByRole('button', { name: text.copySetupKey })).toBeVisible();
+      // "Open in authenticator app" is for a phone, where the app may be on this device.
+      await expect(page.getByRole('link', { name: text.openApp })).toBeHidden();
+
+      const field = codeField(page);
+      await expect(field).toHaveValue('');
+      await expect(field).toHaveAttribute('autocomplete', 'one-time-code');
+      await expect(card(page).getByRole('button', { name: text.verify })).toBeVisible();
+      await expect(page).toHaveTitle(`${text.totpTitle} – ${TENANT}`);
+      await expectAxe(page);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      const link = page.getByRole('link', { name: text.openApp });
+      await expect(link).toBeVisible();
+      expect(await link.getAttribute('href')).toMatch(new RegExp(`^otpauth://totp/Northwind:known%40example\\.com\\?secret=${TOTP_SETUP_KEY}&`));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+      await expectAxe(page);
+    });
+
+    for (const fixture of ['enrolment_totp_reveal_failing', 'enrolment_totp_reveal_malformed']) {
+      test(`A reveal that ${fixture.endsWith('failing') ? 'fails' : 'answers a malformed setup'} shows Generic error with nothing to scan`, async ({ page }) => {
+        const revealed = page.waitForResponse((response) => isApi('/login/api/enrolment/totp')(response.request()));
+        await page.goto(`/login/?fixture=${fixture}`);
+        await revealed;
+
+        await expect(heading(page)).toHaveText(text.genericErrorTitle);
+        await expect(page.getByRole('img', { name: text.totpQr })).toHaveCount(0);
+        await expect(page.getByRole('group', { name: text.setupKey })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: text.verify })).toHaveCount(0);
+        await expect(page.getByText('not a key')).toHaveCount(0);
+        await expectAxe(page);
+      });
+    }
+
+    test('Copy copies the setup key unspaced', async ({ page, context }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await open(page, 'enrolment_totp');
+      await page.getByRole('group', { name: text.setupKey }).getByRole('button', { name: text.copySetupKey }).click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(TOTP_SETUP_KEY);
+    });
+
+    test('A wrong code shows the error and keeps the same QR and key; the right one goes on to "Save your recovery codes"', async ({ page }) => {
+      await open(page, 'enrolment_totp');
+      const qr = page.getByRole('img', { name: text.totpQr });
+      await expect(qr).toBeVisible();
+      const drawn = await qr.locator('path').getAttribute('d');
+      const seen = fetches(page);
+
+      // An empty field sends nothing.
+      await card(page).getByRole('button', { name: text.verify }).click();
+      await page.waitForTimeout(300);
+      expect(seen).toEqual([]);
+
+      const field = codeField(page);
+      await field.fill('123456');
+      const wrong = apiPost(page, '/login/api/enrolment/totp/confirm');
+      await card(page).getByRole('button', { name: text.verify }).click();
+      const request = await wrong;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 5, code: '123456' });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(ENROLMENT_TOTP_CSRF);
+
+      await expect(field).toHaveAccessibleDescription(text.totpIncorrect);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(field).toHaveValue('');
+      await expect(page).toHaveTitle(`Error: ${text.totpTitle} – ${TENANT}`);
+      // The same QR and key, not asked for again.
+      expect(await qr.locator('path').getAttribute('d')).toBe(drawn);
+      await expect(page.getByTestId('enrolment-totp-key-value')).toHaveText('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP');
+      expect(seen.map((r) => new URL(r.url()).pathname)).toEqual(['/login/api/enrolment/totp/confirm']);
+      await expectAxe(page);
+
+      await field.fill(TOTP_CODE);
+      const right = apiPost(page, '/login/api/enrolment/totp/confirm');
+      await field.press('Enter');
+      expect((await right).postDataJSON()).toEqual({ stepVersion: 5, code: TOTP_CODE });
+      await expect(heading(page)).toHaveText(text.recoveryCodesTitle);
     });
   });
 }

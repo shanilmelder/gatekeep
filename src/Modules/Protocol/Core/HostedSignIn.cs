@@ -169,7 +169,8 @@ internal static class SignInStepResponses
 
     /// <summary>
     /// The transaction's current step, from the steps it records as passed: (Story 6.5a) while an enrolment holds its User,
-    /// "Confirm it's your email" with <paramref name="attemptsLeft"/>, then "Secure your account"; (Story 6.1) the Passkey offer
+    /// "Confirm it's your email" with <paramref name="attemptsLeft"/>, then "Secure your account" with <paramref name="methods"/>
+    /// (Story 6.5b: the Tenant's, else the Passkey alone), then (Story 6.5b) "Scan with your app"; (Story 6.1) the Passkey offer
     /// while it is pending, required for an enrolment;
     /// (Story 6.2) "Save your recovery codes" while a first enrolment's codes are unconfirmed;
     /// once authenticated, the redirect that resumes the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
@@ -192,7 +193,8 @@ internal static class SignInStepResponses
         IReadOnlyList<string>? rules = null,
         bool resent = false,
         bool credentialStep = false,
-        int? attemptsLeft = null)
+        int? attemptsLeft = null,
+        IReadOnlyList<string>? methods = null)
     {
         var expiresIn = ExpiresIn(transaction.ExpiresAt, now);
 
@@ -206,7 +208,14 @@ internal static class SignInStepResponses
 
         if (transaction.EnrolmentChoicePending)
         {
-            return StepResponse.EnrolmentChoice(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), EnrolmentMethods.Available);
+            return StepResponse.EnrolmentChoice(
+                tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), methods ?? EnrolmentMethods.Available(totpAllowed: false));
+        }
+
+        // Story 6.5b: an authenticator app chosen, "Scan with your app" until a correct code. Never the seed here.
+        if (transaction.EnrolmentTotpPending)
+        {
+            return StepResponse.EnrolmentTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
         }
 
         // Story 6.1: a verified sign-up stands at the Passkey offer until it is resolved, never at the redirect.
@@ -274,6 +283,14 @@ internal static class SignInStepResponses
         return StepResponse.Login(
             tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), email ?? transaction.Identifier, error, policy.Enabled);
     }
+
+    /// <summary>
+    /// The methods "Secure your account" lists for <paramref name="transaction"/> (Story 6.5b), read from the Tenant's MFA settings
+    /// in <paramref name="context"/>, or null when it isn't at the choice, so nothing is read.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>?> MethodsAsync(
+        IEnrolment enrolment, CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken) =>
+        transaction.EnrolmentChoicePending ? await enrolment.MethodsAsync(context, cancellationToken) : null;
 
     /// <summary>The whole seconds left before <paramref name="expiresAt"/>, never below zero.</summary>
     public static int ExpiresIn(DateTimeOffset expiresAt, DateTimeOffset now) =>
@@ -486,6 +503,10 @@ internal static partial class LoginEndpoints
         endpoints.MapPost(ProtocolContract.EnrolmentCodePath, (RequestDelegate)EnrolmentCodeAsync);
         endpoints.MapPost(ProtocolContract.EnrolmentCodeResendPath, (RequestDelegate)EnrolmentCodeResendAsync);
         endpoints.MapPost(ProtocolContract.EnrolmentChoosePath, (RequestDelegate)EnrolmentChooseAsync);
+
+        // Story 6.5b: an authenticator app's setup and its confirming code.
+        endpoints.MapPost(ProtocolContract.EnrolmentTotpPath, (RequestDelegate)EnrolmentTotpRevealAsync);
+        endpoints.MapPost(ProtocolContract.EnrolmentTotpConfirmPath, (RequestDelegate)EnrolmentTotpConfirmAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -904,10 +925,11 @@ internal static partial class LoginEndpoints
         }
 
         var expiresAt = await login.Services.Authentication.ExtendAsync(context, transaction.Id, login.Cancellation);
+        var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, context, transaction, login.Cancellation);
         await scope.CommitAsync(login.Cancellation);
 
         var current = SignInStepResponses.Current(
-            login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered);
+            login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered, methods: methods);
         await login.Pages.WriteAsync(http, StatusCodes.Status200OK, current, login.Cancellation);
     }
 
@@ -998,13 +1020,14 @@ internal static partial class LoginEndpoints
 
         var policy = await login.Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, login.Cancellation);
         var expiresAt = await login.Services.Authentication.ExtendAsync(context, transaction.Id, login.Cancellation);
+        var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, context, transaction, login.Cancellation);
         await scope.CommitAsync(login.Cancellation);
 
         var now = login.Services.Time.GetUtcNow();
         await login.AnswerAsync(
             StatusCodes.Status200OK,
             SignInStepResponses.Current(
-                login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered));
+                login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered, methods: methods));
     }
 
     /// <summary>"Sign up" at Login (Story 4.7): Signup while sign-up is open; otherwise the current Login step, unchanged.</summary>
@@ -1455,7 +1478,9 @@ internal static partial class LoginEndpoints
 
         if (continued.EnrolmentRequired)
         {
-            // Story 6.5a: the Tenant's MFA policy sends the User to enrol a first Factor, with no Session or cookie.
+            // Story 6.5a: the Tenant's MFA policy sends the User to enrol a first Factor, with no Session or cookie. Story 6.5b:
+            // with the methods the Tenant allows.
+            var methods = await login.Services.Enrolment.MethodsAsync(context, login.Cancellation);
             await scope.CommitAsync(login.Cancellation);
             await login.AnswerAsync(
                 StatusCodes.Status200OK,
@@ -1464,7 +1489,7 @@ internal static partial class LoginEndpoints
                     continued.StepVersion,
                     SignInStepResponses.ExpiresIn(continued.ExpiresAt, login.Services.Time.GetUtcNow()),
                     SignInCsrf.Derive(binding),
-                    EnrolmentMethods.Available));
+                    methods));
             return;
         }
 
@@ -1775,8 +1800,9 @@ internal static partial class LoginEndpoints
             int? attemptsLeft = null)
         {
             var policy = await Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, Cancellation);
+            var methods = await SignInStepResponses.MethodsAsync(Services.Enrolment, context, transaction, Cancellation);
             return SignInStepResponses.Current(
-                Tenant, transaction, binding, Services.Time.GetUtcNow(), TraceId, policy, error, email, rules, resent, Services.CredentialStepOffered, attemptsLeft);
+                Tenant, transaction, binding, Services.Time.GetUtcNow(), TraceId, policy, error, email, rules, resent, Services.CredentialStepOffered, attemptsLeft, methods);
         }
 
         /// <summary>Answers the transaction's current step, writing nothing.</summary>

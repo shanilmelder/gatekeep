@@ -53,6 +53,7 @@ internal static class ProtocolServer
         services.TryAddSingleton(PasswordResetLimits.Default);
         services.TryAddSingleton(PasskeySignInLimits.Default);
         services.TryAddSingleton(EmailCodeLimits.Default);
+        services.TryAddSingleton(TotpLimits.Default);
 
         // Story 4.9: the one hashing gate this instance holds, shared by sign-up and sign-in.
         services.TryAddSingleton(provider => AuthenticationContract.CreatePasswordHashGate(
@@ -127,7 +128,9 @@ internal static class ProtocolServer
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetService<IKeyCustody>()),
-            provider.GetRequiredService<EmailCodeLimits>()));
+            provider.GetRequiredService<EmailCodeLimits>(),
+            // Story 6.5b: the limits wrong authenticator app codes count under.
+            provider.GetRequiredService<TotpLimits>()));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

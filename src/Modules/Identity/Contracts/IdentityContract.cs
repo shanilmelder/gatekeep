@@ -10,7 +10,7 @@ public static class IdentityContract
 {
     /// <summary>
     /// Identity's Tenant purge (Story 1.29, AD-30): deletes the context Tenant's verification links, password credentials,
-    /// password history, (Story 6.1) WebAuthn credentials, (Story 6.2) Recovery Codes and <c>user</c> rows. Tenant deletion calls it after Sessions' and Authentication's purges, whose
+    /// password history, (Story 6.1) WebAuthn credentials, (Story 6.2) Recovery Codes, (Story 6.5b) authenticator apps and <c>user</c> rows. Tenant deletion calls it after Sessions' and Authentication's purges, whose
     /// rows reference them.
     /// </summary>
     public static ITenantPurge TenantPurge { get; } = new IdentityPurge();
@@ -89,7 +89,7 @@ public static class IdentityContract
 
     /// <summary>
     /// Identity's purge of deleted Users (Story 5.5, AD-30): deletes the context Tenant's <c>one_time_token</c>,
-    /// <c>password_credential</c>, <c>password_history</c>, (Story 6.1) <c>webauthn_credential</c> and (Story 6.2) <c>recovery_code</c> rows of <paramref name="userIds"/>, then those <c>"user"</c>
+    /// <c>password_credential</c>, <c>password_history</c>, (Story 6.1) <c>webauthn_credential</c>, (Story 6.2) <c>recovery_code</c> and (Story 6.5b) <c>totp_factor</c> rows of <paramref name="userIds"/>, then those <c>"user"</c>
     /// rows, and of those only the ones whose <c>deleted_at</c> is set: a live User is never deleted, nor any row of it. Pass
     /// the Users <see cref="DeletedUsersAsync"/> read, after Sessions' and Authentication's purges of the same ones: their rows
     /// reference Users. An empty list deletes nothing. A second run deletes nothing.
@@ -117,6 +117,15 @@ public static class IdentityContract
     /// </summary>
     public static IRecoveryCodes CreateRecoveryCodes(IAuditAppender audit, Gatekeep.Kernel.Secrets.IKeyCustody? custody) =>
         new RecoveryCodes(audit, custody);
+
+    /// <summary>
+    /// A User's authenticator app (Story 6.5b): new seeds encrypted under the Tenant's <c>totp</c> key through
+    /// <paramref name="custody"/>, decrypted only at the moment of use, RFC 6238 checks, and storing a confirmed factor with its
+    /// event through <paramref name="audit"/>. With no custody, every seed operation throws
+    /// <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/> and nothing is written.
+    /// </summary>
+    public static ITotpFactors CreateTotpFactors(IAuditAppender audit, Gatekeep.Kernel.Secrets.IKeyCustody? custody) =>
+        new TotpFactors(audit, custody);
 
     /// <summary>
     /// Whether <paramref name="token"/> has a verification link's shape (Story 4.7): <c>{tenantPublicId}.{base64url of 32
