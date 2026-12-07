@@ -141,6 +141,28 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
         SET passkey_prompt_off = EXCLUDED.passkey_prompt_off, updated_at = now()
         """;
 
+    // Story 6.4: the MFA policy and allowed Factors, with their Tenant's status. A Tenant with no settings row yet reads
+    // Never with both Factors allowed.
+    private const string ReadMfa =
+        """
+        SELECT t.status, coalesce(s.mfa_policy, 'never'), coalesce(s.mfa_totp_allowed, true), coalesce(s.mfa_security_key_allowed, true)
+        FROM tenant t
+        LEFT JOIN tenant_settings s ON s.tenant_id = t.id
+        WHERE t.id = @id
+        """;
+
+    // Only the MFA settings: a Tenant with no settings row yet gets one, the other settings at their defaults.
+    private const string SaveMfa =
+        """
+        INSERT INTO tenant_settings (tenant_id, mfa_policy, mfa_totp_allowed, mfa_security_key_allowed)
+        VALUES (@tenant_id, @mfa_policy, @mfa_totp_allowed, @mfa_security_key_allowed)
+        ON CONFLICT (tenant_id) DO UPDATE
+        SET mfa_policy = EXCLUDED.mfa_policy,
+            mfa_totp_allowed = EXCLUDED.mfa_totp_allowed,
+            mfa_security_key_allowed = EXCLUDED.mfa_security_key_allowed,
+            updated_at = now()
+        """;
+
     // Story 4.14: the conformance Tenant counts only while it is Dev, read on the request that asks. A subdomain host is
     // {subdomain}.{zone}, and a subdomain holds no dot, so its first label is the subdomain.
     private const string ReadConformanceTenant =
@@ -533,6 +555,66 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
         await _appender.AppendAsync(
             context, new AuditEvent(TenancyEvents.SettingsUpdated.Code, actor, AuditTargetKind.Tenant, tenantId), null, cancellationToken);
         return true;
+    }
+
+    public async Task<TenantMfaSettings?> GetMfaSettingsAsync(CommandContext context, Guid tenantId, CancellationToken cancellationToken) =>
+        (await MfaAsync(context, tenantId, cancellationToken))?.Settings;
+
+    public async Task<bool> SaveMfaSettingsAsync(
+        CommandContext context, Guid tenantId, TenantMfaSettings settings, Actor actor, CancellationToken cancellationToken)
+    {
+        RequireOwnContext(context, tenantId);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(actor);
+
+        // The caller holds the lock; this decides only whether anything changes, and which event it is.
+        var stored = await MfaAsync(context, tenantId, cancellationToken)
+            ?? throw new InvalidOperationException("No Tenant's settings were found.");
+        if (stored.Status != TenantStatus.Active)
+        {
+            throw new InvalidOperationException("Only an active Tenant's settings change.");
+        }
+
+        if (stored.Settings == settings)
+        {
+            return false;
+        }
+
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = SaveMfa;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "mfa_policy", MfaPolicyValues.Stored(settings.Policy));
+            Add(command, "mfa_totp_allowed", settings.TotpAllowed);
+            Add(command, "mfa_security_key_allowed", settings.SecurityKeyAllowed);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var code = TenantMfaSettings.Lowers(stored.Settings, settings) ? TenancyEvents.MfaPolicyLowered.Code : TenancyEvents.MfaPolicyUpdated.Code;
+        await _appender.AppendAsync(context, new AuditEvent(code, actor, AuditTargetKind.Tenant, tenantId), null, cancellationToken);
+        return true;
+    }
+
+    private static async Task<(TenantStatus Status, TenantMfaSettings Settings)?> MfaAsync(
+        CommandContext context, Guid tenantId, CancellationToken cancellationToken)
+    {
+        RequireOwnContext(context, tenantId);
+
+        await using var command = context.CreateCommand();
+        command.CommandText = ReadMfa;
+        Add(command, "id", tenantId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        if (!MfaPolicyValues.TryParse(reader.GetString(1), out var policy))
+        {
+            throw new InvalidOperationException("A stored MFA policy isn't one of its spellings.");
+        }
+
+        return (TenantValues.ParseStatus(reader.GetString(0)), new TenantMfaSettings(policy, reader.GetBoolean(2), reader.GetBoolean(3)));
     }
 
     private static async Task<(TenantStatus Status, bool PromptOff)?> PasskeyPromptAsync(

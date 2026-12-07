@@ -20,6 +20,12 @@ public enum ConnectionStatus
 
     /// <summary>The Tenant has no database Connection. Nothing written.</summary>
     NotFound,
+
+    /// <summary>
+    /// The change needs a fresh assertion and the gate found none (Story 6.4): the gate has already answered. Nothing
+    /// written.
+    /// </summary>
+    FreshAssertionRequired,
 }
 
 /// <summary>One refused field (Story 4.6): the request's member, the reason, and the rule's text a client shows as it is. Never its value.</summary>
@@ -167,7 +173,47 @@ public interface ITenantSettingsManagement
     /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
     Task<TenantPasskeySettingsResult> SavePasskeysAsync(
         CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, bool promptOff, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The path Tenant's MFA policy and allowed Factors (Story 6.4). Needs <c>tenant.configuration.read</c>, decided again
+    /// here.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<TenantMfaSettingsResult> GetMfaAsync(
+        CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets the path Tenant's MFA policy and allowed Factors (Story 6.4), under the Tenant row's lock. Needs
+    /// <c>tenant.mfa_policy.manage</c>, decided again here, which no machine principal holds. An unchanged save writes
+    /// nothing and calls no gate. <c>WhenLoweringPolicy</c> is decided on the locked value: only Always to Never calls
+    /// <paramref name="requireFreshAssertion"/>, and false from it is <see cref="ConnectionStatus.FreshAssertionRequired"/>
+    /// with nothing written. A policy that isn't <c>never</c> or <c>always</c> is <see cref="ConnectionStatus.Invalid"/>,
+    /// before anything is locked. A change writes <c>tenancy.tenant.mfa_policy_lowered</c> or <c>_updated</c> with it. The
+    /// caller commits only on <see cref="ConnectionStatus.Done"/>, and uses up an unused grant when
+    /// <see cref="TenantMfaSettingsResult.GatePassed"/> is false.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    Task<TenantMfaSettingsResult> SaveMfaAsync(
+        CommandContext tenantContext,
+        Principal principal,
+        TenantRoleGrant? grant,
+        Guid tenantId,
+        TenantMfaSaveInput input,
+        Func<CancellationToken, Task<bool>> requireFreshAssertion,
+        CancellationToken cancellationToken);
 }
+
+/// <summary>A Tenant's MFA settings as the Admin API shows them (Story 6.4): the policy, <c>never</c> or <c>always</c>, and each Factor's switch.</summary>
+public sealed record ManagedMfaSettings(string Policy, bool TotpAllowed, bool SecurityKeyAllowed);
+
+/// <summary>An MFA settings save's input as the request gave it (Story 6.4): the policy's spelling, which the save checks, and each Factor's switch.</summary>
+public sealed record TenantMfaSaveInput(string Policy, bool TotpAllowed, bool SecurityKeyAllowed);
+
+/// <summary>
+/// An MFA settings read or save (Story 6.4): its status, the settings as they now stand when <see cref="ConnectionStatus.Done"/>,
+/// whether the save changed them, and whether it used up a fresh assertion.
+/// </summary>
+public sealed record TenantMfaSettingsResult(ConnectionStatus Status, ManagedMfaSettings? Settings, bool Changed, bool GatePassed = false);
 
 /// <summary>
 /// A Passkey settings read or save (Story 6.1): its status, the switch as it now stands when <see cref="ConnectionStatus.Done"/>,

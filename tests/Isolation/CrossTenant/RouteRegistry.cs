@@ -112,6 +112,9 @@ public static class RouteRegistry
         // Story 6.1: the Passkeys page's switch.
         new("GET", "/api/v1/tenants/{tenantId}/settings/passkeys", CaseKind.TenantPath),
         new("PUT", "/api/v1/tenants/{tenantId}/settings/passkeys", CaseKind.TenantPath, Body: """{"promptOff":true}"""),
+        // Story 6.4: the Multi-factor auth page's policy and Factors.
+        new("GET", "/api/v1/tenants/{tenantId}/settings/mfa", CaseKind.TenantPath),
+        new("PUT", "/api/v1/tenants/{tenantId}/settings/mfa", CaseKind.TenantPath, Body: """{"policy":"always","factors":{"totp":true,"securityKey":true}}"""),
         new("GET", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users/{userId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),
@@ -222,6 +225,10 @@ public static class RouteRegistry
         // Story 6.2: "Save your recovery codes"'s reveal and Continue, each on the resolved Tenant's sign-in transaction.
         new("POST", "/login/api/recovery-codes", CaseKind.HostResolved),
         new("POST", "/login/api/recovery-codes/confirm", CaseKind.HostResolved),
+
+        // Story 6.3: Passkey sign-in's options and assertion at Login, each on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/passkey-signin/options", CaseKind.HostResolved),
+        new("POST", "/login/api/passkey-signin", CaseKind.HostResolved),
 
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),

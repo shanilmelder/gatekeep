@@ -76,4 +76,24 @@ public static class TenancyEvents
         new AuditTypeCode("tenancy.tenant.settings_updated"),
         "A Tenant's terms URL, default audience, Dev-only email verification or Passkey offer setting was changed. Records no value.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written on the Tenant's own chain when a Tenant Owner changes its MFA policy or allowed Factors other than lowering
+    /// Always to Never (Story 6.4), in the transaction that writes them. A save that changes nothing writes none. The
+    /// Actor is the Admin; the target the Tenant.
+    /// </summary>
+    public static readonly AuditEventDefinition MfaPolicyUpdated = new(
+        new AuditTypeCode("tenancy.tenant.mfa_policy_updated"),
+        "A Tenant Owner raised a Tenant's MFA policy or changed its allowed Factors, other than lowering Always to Never. Records no value.",
+        AuditOutcome.Success);
+
+    /// <summary>
+    /// Written on the Tenant's own chain when a Tenant Owner lowers its MFA policy from Always to Never (Story 6.4), after a
+    /// fresh WebAuthn assertion, in the transaction that writes it, whatever happens to the Factors with it. The Actor is
+    /// the Admin; the target the Tenant. Story 11.1 raises its Security Alert from it.
+    /// </summary>
+    public static readonly AuditEventDefinition MfaPolicyLowered = new(
+        new AuditTypeCode("tenancy.tenant.mfa_policy_lowered"),
+        "A Tenant Owner lowered a Tenant's MFA policy from Always to Never after a fresh WebAuthn assertion. Records no value.",
+        AuditOutcome.Success);
 }

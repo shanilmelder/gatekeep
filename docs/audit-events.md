@@ -24,6 +24,8 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `admin.signin.failed` | Admins | Failure | A sign-in whose signature verified over an Admin's WebAuthn credential was refused. Holds no credential ID, challenge or user handle. | None |
 | `admin.signin.succeeded` | Admins | Success | An Admin signed in with a WebAuthn credential and a full Admin Session started. Holds no credential ID, challenge, user handle or Session ID. | None |
 | `audit.retention.checkpoint` | Audit | Success | Retention deleted a chain's sealed prefix past the Log period. Names the last deleted row's epoch, seq and hash. | None |
+| `authentication.passkey_signin.failed` | Authentication | Failure | A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User. | Sign-ins and failures |
+| `authentication.passkey_signin.succeeded` | Authentication | Success | A User signed in with a Passkey at Hosted Login, and a Session started. The User is Actor and target. | Sign-ins and failures |
 | `authentication.signin.failed` | Authentication | Failure | A password sign-in at Hosted Login failed. Anonymous; the target is the User when the account exists. | Sign-ins and failures |
 | `authentication.signin.succeeded` | Authentication | Success | A User signed in with their password at Hosted Login, and a Session started. The User is Actor and target. | Sign-ins and failures |
 | `authentication.signin_transaction.completed` | Authentication | Success | An authenticated sign-in transaction completed its authorization request, and can't be used again. The caller is anonymous. | None |
@@ -98,6 +100,8 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `tenancy.tenant.deleted` | Tenancy | Success | A Tenant's deletion Operation succeeded: every module's Tenant data is purged and its keys are destroyed. Its Logs are kept until their retention ends. | None |
 | `tenancy.tenant.deletion_started` | Tenancy | Success | A Deployment Owner deleted a Tenant after typing its Tenant Subdomain and a fresh WebAuthn assertion: its host stops resolving, its roles end, its deletion Operation starts. Names the Tenant only. | None |
 | `tenancy.tenant.label_changed` | Tenancy | Success | A Tenant Owner changed a Tenant's environment label, other than removing Prod. Names the Tenant only. | None |
+| `tenancy.tenant.mfa_policy_lowered` | Tenancy | Success | A Tenant Owner lowered a Tenant's MFA policy from Always to Never after a fresh WebAuthn assertion. Records no value. | None |
+| `tenancy.tenant.mfa_policy_updated` | Tenancy | Success | A Tenant Owner raised a Tenant's MFA policy or changed its allowed Factors, other than lowering Always to Never. Records no value. | None |
 | `tenancy.tenant.prod_label_removed` | Tenancy | Success | A Tenant Owner removed a Tenant's Prod label after a fresh WebAuthn assertion. No setting changed with it. | None |
 | `tenancy.tenant.settings_updated` | Tenancy | Success | A Tenant's terms URL, default audience, Dev-only email verification or Passkey offer setting was changed. Records no value. | None |
 
@@ -107,7 +111,7 @@ Each class a Tenant's Log must cover, and the codes that prove it. A pending cla
 
 | Class | Codes | Status |
 | --- | --- | --- |
-| Sign-ins and failures | `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
+| Sign-ins and failures | `authentication.passkey_signin.failed`, `authentication.passkey_signin.succeeded`, `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
 | Password resets | `identity.password.reset` | Proved |
 | Email changes | None yet | Pending: Story 16.8 |
 | Factor events | `identity.passkey.created` | Proved |

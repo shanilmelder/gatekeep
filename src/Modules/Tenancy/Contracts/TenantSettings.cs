@@ -61,3 +61,60 @@ public static class TenantSettingsReasons
 
 /// <summary>One refused field of a Tenant settings save (Story 4.6): its name, why, and the rule's text. Never its value.</summary>
 public sealed record TenantSettingsProblem(string Field, string Reason, string Detail);
+
+/// <summary>A Tenant's MFA policy (Story 6.4, FR-25): whether sign-in needs a second factor.</summary>
+public enum MfaPolicy
+{
+    /// <summary>No second factor is needed. The default.</summary>
+    Never,
+
+    /// <summary>Nothing completes sign-in until a second factor is verified (enforced from Stories 6.5, 6.7 and 6.12).</summary>
+    Always,
+}
+
+/// <summary>
+/// A Tenant's MFA settings (Story 6.4): the policy, and whether each Factor may be used, an authenticator app (TOTP) and a
+/// roaming WebAuthn security key. Both off is valid: a user-verified Passkey satisfies Always on its own.
+/// </summary>
+public sealed record TenantMfaSettings(MfaPolicy Policy, bool TotpAllowed, bool SecurityKeyAllowed)
+{
+    /// <summary>Whether going from <paramref name="stored"/> to <paramref name="requested"/> lowers the policy: Always to Never only.</summary>
+    public static bool Lowers(TenantMfaSettings stored, TenantMfaSettings requested)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        ArgumentNullException.ThrowIfNull(requested);
+        return stored.Policy == MfaPolicy.Always && requested.Policy == MfaPolicy.Never;
+    }
+}
+
+/// <summary>The stored spellings of <see cref="MfaPolicy"/>, which the Admin API uses too.</summary>
+public static class MfaPolicyValues
+{
+    public const string Never = "never";
+    public const string Always = "always";
+
+    /// <summary>The stored spelling of <paramref name="policy"/>.</summary>
+    public static string Stored(MfaPolicy policy) => policy switch
+    {
+        MfaPolicy.Never => Never,
+        MfaPolicy.Always => Always,
+        _ => throw new ArgumentOutOfRangeException(nameof(policy)),
+    };
+
+    /// <summary>Exactly one of the stored spellings, case-sensitive; anything else is false.</summary>
+    public static bool TryParse(string? value, out MfaPolicy policy)
+    {
+        switch (value)
+        {
+            case Never:
+                policy = MfaPolicy.Never;
+                return true;
+            case Always:
+                policy = MfaPolicy.Always;
+                return true;
+            default:
+                policy = MfaPolicy.Never;
+                return false;
+        }
+    }
+}

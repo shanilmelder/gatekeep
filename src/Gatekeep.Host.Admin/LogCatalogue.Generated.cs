@@ -30,6 +30,8 @@ internal static partial class LogCatalogue
         new("admin.signin.failed", AuditOutcome.Failure, "A sign-in whose signature verified over an Admin's WebAuthn credential was refused. Holds no credential ID, challenge or user handle."),
         new("admin.signin.succeeded", AuditOutcome.Success, "An Admin signed in with a WebAuthn credential and a full Admin Session started. Holds no credential ID, challenge, user handle or Session ID."),
         new("audit.retention.checkpoint", AuditOutcome.Success, "Retention deleted a chain's sealed prefix past the Log period. Names the last deleted row's epoch, seq and hash."),
+        new("authentication.passkey_signin.failed", AuditOutcome.Failure, "A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User."),
+        new("authentication.passkey_signin.succeeded", AuditOutcome.Success, "A User signed in with a Passkey at Hosted Login, and a Session started. The User is Actor and target."),
         new("authentication.signin.failed", AuditOutcome.Failure, "A password sign-in at Hosted Login failed. Anonymous; the target is the User when the account exists."),
         new("authentication.signin.succeeded", AuditOutcome.Success, "A User signed in with their password at Hosted Login, and a Session started. The User is Actor and target."),
         new("authentication.signin_transaction.completed", AuditOutcome.Success, "An authenticated sign-in transaction completed its authorization request, and can't be used again. The caller is anonymous."),
@@ -104,6 +106,8 @@ internal static partial class LogCatalogue
         new("tenancy.tenant.deleted", AuditOutcome.Success, "A Tenant's deletion Operation succeeded: every module's Tenant data is purged and its keys are destroyed. Its Logs are kept until their retention ends."),
         new("tenancy.tenant.deletion_started", AuditOutcome.Success, "A Deployment Owner deleted a Tenant after typing its Tenant Subdomain and a fresh WebAuthn assertion: its host stops resolving, its roles end, its deletion Operation starts. Names the Tenant only."),
         new("tenancy.tenant.label_changed", AuditOutcome.Success, "A Tenant Owner changed a Tenant's environment label, other than removing Prod. Names the Tenant only."),
+        new("tenancy.tenant.mfa_policy_lowered", AuditOutcome.Success, "A Tenant Owner lowered a Tenant's MFA policy from Always to Never after a fresh WebAuthn assertion. Records no value."),
+        new("tenancy.tenant.mfa_policy_updated", AuditOutcome.Success, "A Tenant Owner raised a Tenant's MFA policy or changed its allowed Factors, other than lowering Always to Never. Records no value."),
         new("tenancy.tenant.prod_label_removed", AuditOutcome.Success, "A Tenant Owner removed a Tenant's Prod label after a fresh WebAuthn assertion. No setting changed with it."),
         new("tenancy.tenant.settings_updated", AuditOutcome.Success, "A Tenant's terms URL, default audience, Dev-only email verification or Passkey offer setting was changed. Records no value."),
     ];

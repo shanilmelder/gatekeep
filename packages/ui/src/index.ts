@@ -47,6 +47,8 @@ export { StatusIcon, type StatusIconProps, type StatusIconStatus } from './compo
 export { TickList, type TickListProps } from './components/TickList';
 // Story 6.2: a User's Recovery Codes.
 export { RecoveryCodeList, type RecoveryCodeListProps } from './components/RecoveryCodeList';
+// Story 6.3: Login's divider before "Sign in with a passkey".
+export { OrDivider, type OrDividerProps } from './components/OrDivider';
 
 // Sign-up (Story 4.7): the inline link-styled action, the password strength meter, "Resend email" with its countdown,
 // and the password rules a browser can check, which the Admin Dashboard's policy preview lists too.

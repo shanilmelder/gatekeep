@@ -87,6 +87,11 @@ public static class TenantKeyedTypes
         ["Gatekeep.Modules.Protocol.Contracts.SignInLimits.Source"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.SignInLimits.TenantPolicy"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.SignInLimits.SourcePolicy"] = KeyScope.Tenant,
+        // Story 6.3: refused Passkey sign-ins, counted in each Tenant's own tenant_attempt rows, never by credential or account.
+        ["Gatekeep.Modules.Protocol.Contracts.PasskeySignInLimits.Tenant"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.PasskeySignInLimits.Source"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.PasskeySignInLimits.TenantPolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.PasskeySignInLimits.SourcePolicy"] = KeyScope.Tenant,
         // Story 4.11: password reset requests, counted in each Tenant's own tenant_attempt rows. The recipient key is an
         // address, counted for every address alike before any lookup, so it can't reveal an account.
         ["Gatekeep.Modules.Protocol.Contracts.PasswordResetLimits.Tenant"] = KeyScope.Tenant,

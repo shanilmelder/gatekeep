@@ -32,11 +32,20 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
     /// <summary>
     /// Login (Story 4.2): the identifier step, at <paramref name="stepVersion"/>, with its remaining life and the
     /// transaction's CSRF token. <paramref name="email"/> is the email kept from an earlier attempt, if any, and
-    /// <paramref name="error"/> a field error's code, such as <see cref="LoginErrors.EmailInvalid"/>.
+    /// <paramref name="error"/> a field error's code, such as <see cref="LoginErrors.EmailInvalid"/>, or (Story 6.3)
+    /// <see cref="PasskeyErrors.Failed"/> after a refused Passkey sign-in, which the card shows as a Banner. From Story 6.3,
+    /// <paramref name="passkeyOptions"/> are Passkey sign-in's request options when this answers a request for them, else null.
     /// </summary>
     public static StepResponse Login(
-        string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? email, string? error = null, bool signupEnabled = false) =>
-        new(StepNames.Login, stepVersion, expiresInSeconds, new LoginData(tenant, email, error, signupEnabled), csrfToken);
+        string tenant,
+        int stepVersion,
+        int expiresInSeconds,
+        string csrfToken,
+        string? email,
+        string? error = null,
+        bool signupEnabled = false,
+        PasskeyRequestOptionsData? passkeyOptions = null) =>
+        new(StepNames.Login, stepVersion, expiresInSeconds, new LoginData(tenant, email, error, signupEnabled, passkeyOptions), csrfToken);
 
     /// <summary>
     /// Signup (Story 4.7): the email carried from Login, the password policy the strength meter checks in the browser, and a
@@ -327,7 +336,7 @@ public static class VerifyEmailErrors
     public const string NotVerifiedYet = "not_verified_yet";
 }
 
-/// <summary>The code the Passkey offer's error is sent as (Story 6.1).</summary>
+/// <summary>The code the Passkey offer's error (Story 6.1), and from Story 6.3 a refused Passkey sign-in's at Login, is sent as.</summary>
 public static class PasskeyErrors
 {
     /// <summary>"That passkey didn't work. Try again or use another method.", alike for every refusal.</summary>
@@ -353,9 +362,17 @@ public static class EmailVerifiedContinuations
 
 /// <summary>
 /// Login's props (Story 4.2): the Tenant's display name, the email to fill in, if kept, a field error's code, and whether
-/// the "Sign up" link shows (Story 4.7): only while the database Connection is enabled with sign-up on.
+/// the "Sign up" link shows (Story 4.7): only while the database Connection is enabled with sign-up on. From Story 6.3,
+/// Passkey sign-in's request options in the answer to their own request, else null.
 /// </summary>
-public sealed record LoginData(string Tenant, string? Email, string? Error, bool SignupEnabled = false);
+public sealed record LoginData(string Tenant, string? Email, string? Error, bool SignupEnabled = false, PasskeyRequestOptionsData? PasskeyOptions = null);
+
+/// <summary>
+/// Passkey sign-in's request options for <c>navigator.credentials.get</c> (Story 6.3), in WebAuthn's JSON form: the challenge
+/// base64url with no padding, the resolved Tenant's RP ID, user verification required and no credential listed, alike for
+/// every caller. Login carries them only in the answer to their own request, never in a page.
+/// </summary>
+public sealed record PasskeyRequestOptionsData(string Challenge, string RpId, long Timeout, string UserVerification, IReadOnlyList<PasskeyCredentialData> AllowCredentials);
 
 /// <summary>The password policy the strength meter checks in the browser (Story 4.7): the minimum length and the strength.</summary>
 public sealed record SignupPolicyData(int MinLength, string Strength);

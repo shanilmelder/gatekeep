@@ -126,8 +126,8 @@ development_status:
   epic-6: in-progress
   6-1-create-a-passkey: done
   6-2-show-recovery-codes-at-first-enrolment: done
-  6-3-sign-in-with-a-passkey: backlog
-  6-4-set-mfa-policy: backlog
+  6-3-sign-in-with-a-passkey: done
+  6-4-set-mfa-policy: done
   6-5-enrol-an-authenticator-app: backlog
   6-6-enrol-a-security-key: backlog
   6-7-pass-an-mfa-challenge: backlog
@@ -140,11 +140,11 @@ development_status:
 
   epic-7: in-progress
   7-1-seal-audit-events-into-hash-chains: done
-  7-2-copy-evidence-off-the-server: backlog
+  7-2-copy-evidence-off-the-server: done
   7-3-verify-chains-and-apply-retention: done
   7-4-search-a-tenant-s-logs: done
   7-5-open-an-event-s-raw-detail: done
-  7-6-view-a-user-s-history: backlog
+  7-6-view-a-user-s-history: done
   7-7-search-the-deployment-log: done
   7-8-plant-canaries-and-publish-the-event-catalogue: done
   epic-7-retrospective: optional

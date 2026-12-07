@@ -139,8 +139,8 @@ public sealed class TenantLogEventDetailResponse
 /// <summary>
 /// A Tenant's Log search (Story 7.4, FR-40): read-only, in the path Tenant's own scope, so
 /// row-level security holds it to that Tenant. Every parameter is optional, sent at most once and
-/// ANDed: an event type, a User by UUID or email, an Application by UUID, an outcome and a time
-/// range, each on an indexed envelope column. Anything malformed is 400 <c>invalid_request</c>,
+/// ANDed: an event type, a User by UUID, <c>usr_</c> public ID (Story 7.6) or email, an Application
+/// by UUID, an outcome and a time range, each on an indexed envelope column. Anything malformed is 400 <c>invalid_request</c>,
 /// before anything is read. A response holds the envelope and the catalogue summary only: no IP
 /// address, User-Agent or email. Reading a Log isn't audited.
 /// </summary>
@@ -289,6 +289,10 @@ internal static partial class TenantLogsApi
             if (IsUuid(user, out var userId))
             {
                 query = query with { UserId = userId };
+            }
+            else if (PublicId.TryParse(PublicIdType.User, user, out var publicUserId))
+            {
+                query = query with { UserId = publicUserId };
             }
             else if (IsEmail(user))
             {

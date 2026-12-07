@@ -122,6 +122,12 @@ export interface StepControls {
   /** Story 4.13: the logout confirmation's "Log out", and its "Stay signed in". */
   onLogOut: () => void;
   onStay: () => void;
+  /**
+   * Story 6.3: Login's "Sign in with a passkey", which opens the browser's sheet, or undefined where this browser has no
+   * WebAuthn; and whether a Passkey sign-in, from the button or autofill, is under way.
+   */
+  onPasskeySignIn: (() => void) | undefined;
+  passkeyPending: boolean;
   /** Story 6.1: the Passkey offer's "Create passkey", which opens the browser's sheet, and its "Not now". */
   onPasskeyCreate: () => void;
   onPasskeySkip: () => void;
@@ -168,9 +174,12 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           onEmailChange={controls.onEmailChange}
           onContinue={controls.onContinue}
           error={fieldError(step.data.error, messages)}
-          pending={controls.pending}
+          pending={controls.pending && !controls.passkeyPending}
           signupEnabled={step.data.signupEnabled}
           onSignUp={controls.onSignUp}
+          onPasskey={controls.onPasskeySignIn}
+          passkeyPending={controls.passkeyPending}
+          passkeyError={step.data.error === 'passkey_failed' ? messages.passkeyOfferFailed : undefined}
         />
       );
     case 'signup': {

@@ -1,5 +1,6 @@
 using Gatekeep.Kernel.Email;
 using Gatekeep.Kernel.Jobs;
+using Gatekeep.Kernel.Records;
 using Gatekeep.Kernel.Secrets;
 using Gatekeep.Modules.Operations.Core;
 using Microsoft.Extensions.Logging;
@@ -213,6 +214,14 @@ public static class OperationsContract
     /// </summary>
     public static IAuditSealLoop CreateSealLoop(string sealerDatabase, TimeSpan interval, ILogger? logger) =>
         new AuditSealLoop(sealerDatabase, interval, logger);
+
+    /// <summary>
+    /// The audit ship loop (AD-17, Story 7.2): every chain's sealed events, as signed <c>audit_segment</c> records written
+    /// through <paramref name="writer"/>. <paramref name="sealerDatabase"/> must connect as <c>gk_sealer</c>: the first pass
+    /// checks it, and a wrong role stops the loop.
+    /// </summary>
+    public static IAuditShipLoop CreateShipLoop(string sealerDatabase, OffServerRecordWriter writer, TimeSpan interval, ILogger? logger) =>
+        new AuditShipLoop(sealerDatabase, writer, interval, logger);
 
     /// <summary>
     /// The SQL that replaces <c>job_guard_insert()</c> with one checking <paramref name="registry"/>.

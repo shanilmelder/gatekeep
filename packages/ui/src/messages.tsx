@@ -116,6 +116,12 @@ export interface Messages {
   loginEmailLabel: string;
   /** Login's field error for an email that isn't a valid address (code email_invalid). */
   emailInvalid: string;
+  /**
+   * Story 6.3: the divider between Login's email form and its other ways in, and the secondary "Sign in with a passkey". A
+   * refused Passkey sign-in shows `passkeyOfferFailed` in a Banner on the card.
+   */
+  loginOr: string;
+  loginPasskey: string;
   /** The sign-in expiry warning's heading, two minutes before the sign-in transaction expires (Story 4.2, UX-DR33). */
   expiryWarningTitle: string;
   /** The expiry warning's body: what Keep going does. Keep it naming `keepGoing`. */
@@ -1022,6 +1028,28 @@ export interface Messages {
   passkeysSave: string;
   passkeysSaved: string;
   passkeysSaveFailed: string;
+  /**
+   * Story 6.4: the Multi-factor auth page. Its nav label, its heading, the Require MFA control and its two options, the
+   * Factors card and its two rows with their descriptions, Save, its toast and a save that failed, and the modal that
+   * lowering Always to Never opens first: its title, body and confirm. Placeholder in the body: {name}.
+   */
+  navMfa: string;
+  mfaTitle: string;
+  mfaRequire: string;
+  mfaRequireDescription: string;
+  mfaPolicyNever: string;
+  mfaPolicyAlways: string;
+  mfaFactors: string;
+  mfaTotp: string;
+  mfaTotpDescription: string;
+  mfaSecurityKey: string;
+  mfaSecurityKeyDescription: string;
+  mfaSave: string;
+  mfaSaved: string;
+  mfaSaveFailed: string;
+  mfaLowerTitle: string;
+  mfaLowerBody: string;
+  mfaLowerConfirm: string;
   /** Story 4.12: the Database page's Applications tab: its label, the list's name, and its empty state. */
   databaseTabApplications: string;
   databaseApplicationsLabel: string;
@@ -1322,6 +1350,10 @@ export interface Messages {
   rbacStatusOn: string;
   rbacStatusOff: string;
   rbacApiSettings: string;
+  /** Story 7.6: a User's History tab, the User's events newest first. */
+  userTabHistory: string;
+  userHistoryCaption: string;
+  userHistoryEmpty: string;
 }
 
 export const defaultMessages: Readonly<Messages> = Object.freeze({
@@ -1382,6 +1414,8 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   loginSubtitle: 'Log in to {tenant} to continue',
   loginEmailLabel: 'Email address',
   emailInvalid: 'Enter a valid email address.',
+  loginOr: 'OR',
+  loginPasskey: 'Sign in with a passkey',
   expiryWarningTitle: 'Your session is about to expire.',
   expiryWarningBody: 'Choose Keep going to stay on this page and carry on signing in.',
   keepGoing: 'Keep going',
@@ -2008,6 +2042,23 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   passkeysSave: 'Save',
   passkeysSaved: 'Changes saved',
   passkeysSaveFailed: "Couldn't save your changes. Nothing was changed.",
+  navMfa: 'Multi-factor auth',
+  mfaTitle: 'Multi-factor authentication',
+  mfaRequire: 'Require MFA',
+  mfaRequireDescription: 'Applies to every application.',
+  mfaPolicyNever: 'Never',
+  mfaPolicyAlways: 'Always',
+  mfaFactors: 'Factors',
+  mfaTotp: 'Authenticator app (TOTP)',
+  mfaTotpDescription: 'Any RFC 6238 app',
+  mfaSecurityKey: 'Security keys (WebAuthn)',
+  mfaSecurityKeyDescription: 'Roaming FIDO2 keys',
+  mfaSave: 'Save',
+  mfaSaved: 'Changes saved',
+  mfaSaveFailed: "Couldn't save your changes. Nothing was changed.",
+  mfaLowerTitle: 'Stop requiring MFA?',
+  mfaLowerBody: '{name} will no longer require a second factor at sign-in. This change is recorded in the Log.',
+  mfaLowerConfirm: 'Stop requiring MFA',
   databaseTabApplications: 'Applications',
   databaseApplicationsLabel: 'Applications using this Connection',
   databaseApplicationsEmpty: 'Not used by any application',
@@ -2282,6 +2333,9 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   rbacStatusOn: 'RBAC is on for this API.',
   rbacStatusOff: 'RBAC is off for this API: its tokens carry no permissions.',
   rbacApiSettings: 'API settings',
+  userTabHistory: 'History',
+  userHistoryCaption: "The user's events",
+  userHistoryEmpty: 'No events yet',
 });
 
 /**
