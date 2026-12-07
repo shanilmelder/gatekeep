@@ -74,10 +74,18 @@ public sealed class Migration20261218000000CreateEmailCodes : Migration
             GRANT SELECT (tenant_id, user_id, expires_at), DELETE ON email_code TO gk_worker;
 
             -- The User whose first-Factor enrolment the transaction holds in place of a Session. gk_hosted's table grants cover it.
-            ALTER TABLE signin_transaction ADD COLUMN enrolling_user_id uuid NULL;
+            -- Validating the new reference reads every Tenant's rows, which forced row-level security would refuse the
+            -- owner, so it is lifted for the check only, inside this one transaction, and put back at once.
+            ALTER TABLE signin_transaction NO FORCE ROW LEVEL SECURITY;
+            ALTER TABLE "user" NO FORCE ROW LEVEL SECURITY;
+
             ALTER TABLE signin_transaction
+              ADD COLUMN enrolling_user_id uuid NULL,
               ADD CONSTRAINT signin_transaction_enrolling_user_fkey
                 FOREIGN KEY (tenant_id, enrolling_user_id) REFERENCES "user" (tenant_id, id) ON DELETE RESTRICT;
+
+            ALTER TABLE signin_transaction FORCE ROW LEVEL SECURITY;
+            ALTER TABLE "user" FORCE ROW LEVEL SECURITY;
 
             -- A deleted User's purge deletes the transactions that name them.
             GRANT SELECT (enrolling_user_id) ON signin_transaction TO gk_worker;

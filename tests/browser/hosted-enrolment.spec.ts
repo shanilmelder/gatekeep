@@ -273,9 +273,10 @@ for (const scheme of ['light', 'dark'] as const) {
       // The method the client has no row for is left out.
       const buttons = card(page).getByRole('button');
       await expect(buttons).toHaveCount(1);
-      const row = card(page).getByRole('button', { name: text.passkeyRow, exact: true });
+      // Named by its visible text, title then subtitle (WCAG 2.5.3, axe label-content-name-mismatch).
+      const row = card(page).getByRole('button', { name: text.passkeyRow });
       await expect(row).toBeVisible();
-      await expect(row).toHaveAccessibleDescription(text.passkeyRowSubtitle);
+      await expect(row).toHaveAccessibleName(new RegExp(`^${text.passkeyRow}\\s*${text.passkeyRowSubtitle}$`));
       await expect(row).toContainText(text.passkeyRowSubtitle);
       await expect(row).toHaveAttribute('type', 'button');
       await expect(page).toHaveTitle(`${text.choiceTitle} – ${TENANT}`);
@@ -291,7 +292,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
       const chosen = apiPost(page, '/login/api/enrolment/choose');
       // The row is chosen from the keyboard, as a button is.
-      await card(page).getByRole('button', { name: text.passkeyRow, exact: true }).focus();
+      await card(page).getByRole('button', { name: text.passkeyRow }).focus();
       await page.keyboard.press('Enter');
       const request = await chosen;
       expect(request.postDataJSON()).toEqual({ stepVersion: 4, method: 'passkey' });
