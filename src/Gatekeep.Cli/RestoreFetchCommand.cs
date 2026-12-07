@@ -534,7 +534,9 @@ public static class RestoreFetchCommand
             return Failure;
         }
 
-        using var reader = new S3ObjectLockReader(handler, options, time);
+        // Requests are signed with the real clock: S3 refuses a signature dated more than 15 minutes off its
+        // own. `time` is only the report's "now", which the isolation tests set to a fixed day.
+        using var reader = new S3ObjectLockReader(handler, options, TimeProvider.System);
         try
         {
             var report = await new RestoreFetcher(reader, restoreDirectory, version, time, output).FetchAsync(label, manifest, cancellationToken);
