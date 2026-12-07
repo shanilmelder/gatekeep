@@ -2,7 +2,7 @@
 # services and the backup-keygen setup tool (Story 12.1). Base image pinned by digest; pgBackRest
 # comes from the image's own PGDG apt source, pinned to an exact package version.
 #
-# It adds only pgBackRest, the backup scripts and three directories whose ownership the named
+# It adds only pgBackRest, the backup and restore scripts (restore-postgres.sh, Story 12.2) and three directories whose ownership the named
 # volumes copy on first use: the staging repository (/var/lib/pgbackrest, postgres's alone) and the
 # outbox (/var/lib/gatekeep/backup-outbox, setgid group 4502, which the backup shipper reads and
 # empties through). No key and no config holding one is ever in this image: the repository key
@@ -22,4 +22,4 @@ RUN apt-get update \
     && chmod 2770 /var/lib/gatekeep/backup-outbox
 
 COPY deploy/backup/backup.sh deploy/backup/archive-push.sh deploy/backup/render-config.sh \
-    deploy/backup/generate-repo-key.sh /opt/gatekeep/pgbackrest/
+    deploy/backup/generate-repo-key.sh deploy/backup/restore-postgres.sh /opt/gatekeep/pgbackrest/

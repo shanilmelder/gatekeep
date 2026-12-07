@@ -38,7 +38,9 @@ internal static class WorkerJobs
     /// Registers the runner, the schedule, the audit seal loop and the audit ship loop. Each is built only when the host starts, so a
     /// host refused at startup never builds them. With key custody configured, the runner
     /// decrypts credential payloads through it. Without it, such a job fails with a fixed
-    /// reason code.
+    /// reason code. From Story 12.2 each skips its passes while the database says a restore is pending,
+    /// read through a restore gate of its own as the role it already connects as: the runner as
+    /// <c>gk_dispatch</c>, the schedule as <c>gk_worker</c>, and the seal and ship loops as <c>gk_sealer</c>.
     /// </summary>
     public static IServiceCollection AddGatekeepJobs(this IServiceCollection services)
     {
@@ -48,30 +50,49 @@ internal static class WorkerJobs
             options: null,
             custody: provider.GetService<IKeyCustody>(),
             provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Jobs"),
-            email: provider.GetService<IEmailSender>()));
+            email: provider.GetService<IEmailSender>(),
+            restorePending: Gate(provider, WorkerSettings.Dispatch, "the job runner")));
 
         services.AddSingleton(provider => OperationsContract.CreateScheduleRunner(
             OperationsContract.ProductionRegistry,
             JobSchedule.Entries,
             provider.GetRequiredService<HostDatabases>()[WorkerSettings.Worker],
-            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Jobs.Schedule")));
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Jobs.Schedule"),
+            Gate(provider, WorkerSettings.Worker, "the job schedule")));
 
         services.AddSingleton(provider => OperationsContract.CreateSealLoop(
             provider.GetRequiredService<HostDatabases>()[WorkerSettings.Sealer],
             AuditSealService.Interval,
-            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Audit.Sealer")));
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Audit.Sealer"),
+            Gate(provider, WorkerSettings.Sealer, "the audit seal loop")));
 
         services.AddSingleton(provider => OperationsContract.CreateShipLoop(
             provider.GetRequiredService<HostDatabases>()[WorkerSettings.Sealer],
             provider.GetRequiredService<OffServerRecordWriter>(),
             AuditShipService.Interval,
-            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Audit.Shipper")));
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Audit.Shipper"),
+            Gate(provider, WorkerSettings.Sealer, "the audit ship loop")));
 
         services.AddHostedService<JobRunnerService>();
         services.AddHostedService<JobScheduleService>();
         services.AddHostedService<AuditSealService>();
         services.AddHostedService<AuditShipService>();
         return services;
+    }
+
+    /// <summary>
+    /// A restore gate of the loop's own (Story 12.2), over <paramref name="database"/>'s connection, which logs each
+    /// change once by <paramref name="name"/>. It lives as long as the host.
+    /// </summary>
+    private static RestorePending Gate(IServiceProvider provider, string database, string name)
+    {
+        var databases = provider.GetRequiredService<HostDatabases>();
+        var gate = new RestoreGate(
+            () => databases[database],
+            name,
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.RestoreGate"),
+            provider.GetService<TimeProvider>());
+        return gate.IsPendingAsync;
     }
 }
 

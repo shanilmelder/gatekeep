@@ -95,5 +95,5 @@ The recovery keys of the failed init open nothing you'll keep. The Master Key ca
 
 ## Still open
 
-- Restore and `gatekeep rekey` against the key file (G-3). Seal rotation is Story 12.7's runbook, `docs/runbooks/master-key-rotation.md`.
+- `gatekeep rekey` against the key file (G-3). Restore is `docs/runbooks/restore.md` (Story 12.2): OpenBao's snapshot unseals only with the Master Key generation it was taken under, and its AppRoles get fresh secret IDs from a root token made with the escrowed recovery shares. Seal rotation is Story 12.7's runbook, `docs/runbooks/master-key-rotation.md`.
 - Rewrapping ciphertexts after a Transit key rotation (G-16). A Master Key rotation adds Transit versions but rewraps nothing.

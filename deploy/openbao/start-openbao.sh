@@ -13,6 +13,11 @@
 # root key under the new one, and only then does the socket listener allow the
 # unauthenticated generate-root endpoints the root-key step needs. Base mode never does.
 #
+# Restore mode (Story 12.2, docs/runbooks/restore.md): only when deploy/compose.restore.yaml
+# sets GATEKEEP_OPENBAO_RESTORE=1 does the socket listener allow those endpoints too, so
+# openbao-restore can take a root token from the escrowed recovery shares once it has restored
+# the snapshot. It never combines with rotation mode, and the seal is the same as in base mode.
+#
 # Any further arguments go to bao server (the isolation tests add a test listener).
 set -eu
 
@@ -22,6 +27,7 @@ KEY_ID_FILE=/run/secrets/master_key_id
 PREVIOUS_KEY_FILE=/run/secrets/master_key_previous
 PREVIOUS_ID_FILE=/run/secrets/master_key_previous_id
 PREVIOUS_KEY_URL="file://$PREVIOUS_KEY_FILE"
+RESTORE="${GATEKEEP_OPENBAO_RESTORE:-}"
 
 refuse() {
     echo "start-openbao: refusing to start: $*" >&2
@@ -54,15 +60,25 @@ if [ -e "$PREVIOUS_KEY_FILE" ] || [ -e "$PREVIOUS_ID_FILE" ]; then
         || refuse "in rotation mode the current generation ($current) must be one above the previous ($previous)."
 fi
 
+case "$RESTORE" in
+    "" | 0) RESTORE="" ;;
+    1) [ -z "$previous" ] || refuse "restore mode and rotation mode can't be on together: restore with deploy/compose.restore.yaml alone." ;;
+    *) refuse "GATEKEEP_OPENBAO_RESTORE must be 1 or unset." ;;
+esac
+
 umask 0077
 rm -f "$CONFIG"
 awk -v current="gatekeep-master-$current" \
+    -v restore="$RESTORE" \
     -v previous="${previous:+gatekeep-master-$previous}" \
     -v previous_url="$PREVIOUS_KEY_URL" '
     /^listener "unix"/ { unix = 1 }
     /^}/ { unix = 0 }
     { gsub(/@MASTER_KEY_ID@/, current) }
     previous != "" && unix && /^[ \t]*disable_unauthed_generate_root_endpoints[ \t]*=[ \t]*true[ \t]*$/ {
+        sub(/true/, "false")
+    }
+    restore != "" && unix && /^[ \t]*disable_unauthed_generate_root_endpoints[ \t]*=[ \t]*true[ \t]*$/ {
         sub(/true/, "false")
     }
     { print }
@@ -73,7 +89,7 @@ awk -v current="gatekeep-master-$current" \
 ' "$TEMPLATE" > "$CONFIG"
 
 # The rendering is checked, not trusted: one key ID, and unauthenticated generate-root on the
-# socket in rotation mode only.
+# socket in rotation or restore mode only.
 grep -q "@MASTER_KEY_ID@" "$CONFIG" && refuse "the rendered config still holds a placeholder."
 [ "$(grep -c "current_key_id = \"gatekeep-master-$current\"" "$CONFIG")" -eq 1 ] \
     || refuse "the template must hold current_key_id = \"@MASTER_KEY_ID@\" exactly once."
@@ -81,6 +97,9 @@ opened="$(grep -c "^[[:space:]]*disable_unauthed_generate_root_endpoints[[:space
 if [ -n "$previous" ]; then
     [ "$opened" -eq 1 ] || refuse "the template's socket listener must set disable_unauthed_generate_root_endpoints = true."
     echo "start-openbao: rotation mode: generation $current current, generation $previous previous."
+elif [ -n "$RESTORE" ]; then
+    [ "$opened" -eq 1 ] || refuse "the template's socket listener must set disable_unauthed_generate_root_endpoints = true."
+    echo "start-openbao: restore mode: generation $current. The socket allows unauthenticated generate-root until OpenBao is started without deploy/compose.restore.yaml."
 else
     [ "$opened" -eq 0 ] || refuse "the template enables unauthenticated generate-root."
     echo "start-openbao: generation $current."

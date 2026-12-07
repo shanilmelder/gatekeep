@@ -21,6 +21,8 @@ public static class OffServerSettings
     public const string RecordsBucketVariable = "GATEKEEP_RECORDS_BUCKET";
     public const string RecordsAccessKeyIdFileVariable = "GATEKEEP_RECORDS_ACCESS_KEY_ID_FILE";
     public const string RecordsSecretAccessKeyFileVariable = "GATEKEEP_RECORDS_SECRET_ACCESS_KEY_FILE";
+    public const string RestoreAccessKeyIdFileVariable = "GATEKEEP_RESTORE_ACCESS_KEY_ID_FILE";
+    public const string RestoreSecretAccessKeyFileVariable = "GATEKEEP_RESTORE_SECRET_ACCESS_KEY_FILE";
     public const string AuditLogFileVariable = "GATEKEEP_AUDIT_LOG_FILE";
     public const string AuditShipStateVariable = "GATEKEEP_AUDIT_SHIP_STATE_DIR";
 
@@ -51,7 +53,23 @@ public static class OffServerSettings
     }
 
     /// <summary>The bucket, or null with each refused variable added to <paramref name="refused"/>.</summary>
-    public static ObjectLockOptions? Records(Func<string, string?> environment, List<string> refused)
+    public static ObjectLockOptions? Records(Func<string, string?> environment, List<string> refused) =>
+        Bucket(environment, refused, RecordsAccessKeyIdFileVariable, RecordsSecretAccessKeyFileVariable);
+
+    /// <summary>
+    /// The same bucket, read with the Operator's restore credential (Story 12.2): its endpoint, region and
+    /// bucket from the <c>GATEKEEP_RECORDS_*</c> settings, and its two files from
+    /// <c>GATEKEEP_RESTORE_ACCESS_KEY_ID_FILE</c> and <c>GATEKEEP_RESTORE_SECRET_ACCESS_KEY_FILE</c>, never the
+    /// server's own write-only credential. Null with each refused variable added to <paramref name="refused"/>.
+    /// </summary>
+    public static ObjectLockOptions? RestoreReader(Func<string, string?> environment, List<string> refused) =>
+        Bucket(environment, refused, RestoreAccessKeyIdFileVariable, RestoreSecretAccessKeyFileVariable);
+
+    private static ObjectLockOptions? Bucket(
+        Func<string, string?> environment,
+        List<string> refused,
+        string accessKeyIdFileVariable,
+        string secretAccessKeyFileVariable)
     {
         ArgumentNullException.ThrowIfNull(environment);
         var before = refused.Count;
@@ -74,10 +92,10 @@ public static class OffServerSettings
             refused.Add(RecordsBucketVariable);
         }
 
-        var accessKeyIdFile = environment(RecordsAccessKeyIdFileVariable);
-        CheckSecretFile(accessKeyIdFile, RecordsAccessKeyIdFileVariable, refused);
-        var secretAccessKeyFile = environment(RecordsSecretAccessKeyFileVariable);
-        CheckSecretFile(secretAccessKeyFile, RecordsSecretAccessKeyFileVariable, refused);
+        var accessKeyIdFile = environment(accessKeyIdFileVariable);
+        CheckSecretFile(accessKeyIdFile, accessKeyIdFileVariable, refused);
+        var secretAccessKeyFile = environment(secretAccessKeyFileVariable);
+        CheckSecretFile(secretAccessKeyFile, secretAccessKeyFileVariable, refused);
 
         return refused.Count > before
             ? null

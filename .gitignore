@@ -32,6 +32,8 @@ TestResults/
 # The conformance job's secrets and its results (Story 4.14, deploy/ci/conformance/run.sh).
 /deploy/secrets-conformance/
 /deploy/ci/conformance/out/
+# The restore job's escrow, credentials, CA and logs (Story 12.2, deploy/ci/restore/run.sh).
+/deploy/ci/restore/out/
 
 # Parallel Claude Code worktrees (git worktree add .claude/worktrees/...). Never committed.
 /.claude/worktrees/

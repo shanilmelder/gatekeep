@@ -1,0 +1,35 @@
+# CI only (Story 12.2): an overlay on deploy/compose.yaml for deploy/ci/restore/run.sh. The egress network is the one
+# run.sh makes on a public-range subnet, shared with the bucket and alert channel of compose.minio.yaml, and outlives
+# the Deployment's teardown. Each service that reaches them trusts front's internal CA alone: SSL_CERT_FILE names its
+# root certificate, mounted read-only. restore-fetch and restore, which exist only with deploy/compose.restore.yaml, get
+# the same with docker compose run's -e and -v, in run.sh.
+
+services:
+  worker:
+    environment:
+      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+    volumes:
+      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+
+  cli:
+    environment:
+      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+    volumes:
+      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+
+  openbao-audit-shipper:
+    environment:
+      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+    volumes:
+      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+
+  backup-shipper:
+    environment:
+      SSL_CERT_FILE: /etc/gatekeep-ci/ca.crt
+    volumes:
+      - ./ci/restore/out/trust/root.crt:/etc/gatekeep-ci/ca.crt:ro
+
+networks:
+  egress:
+    external: true
+    name: gatekeep-restore-egress

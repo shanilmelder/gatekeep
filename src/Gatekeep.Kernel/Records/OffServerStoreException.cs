@@ -1,9 +1,15 @@
 namespace Gatekeep.Kernel.Records;
 
-/// <summary>An <see cref="IOffServerStore"/> operation, named in a failure.</summary>
+/// <summary>An <see cref="IOffServerStore"/> or <see cref="IOffServerReader"/> operation, named in a failure.</summary>
 public enum OffServerOperation
 {
     Put,
+
+    /// <summary>One object read (Story 12.2), with the restore's read credential only.</summary>
+    Get,
+
+    /// <summary>One listing of keys under a prefix (Story 12.2), with the restore's read credential only.</summary>
+    List,
 }
 
 public enum OffServerStoreFailure
@@ -14,7 +20,7 @@ public enum OffServerStoreFailure
     /// </summary>
     Refused,
 
-    /// <summary>The bucket answered, with anything but 2xx.</summary>
+    /// <summary>The bucket answered, with anything but 2xx, or with a listing that can't be read.</summary>
     Rejected,
 
     /// <summary>The bucket couldn't be reached, or didn't answer in time.</summary>

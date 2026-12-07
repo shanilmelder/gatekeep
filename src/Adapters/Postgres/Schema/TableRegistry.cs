@@ -165,6 +165,30 @@ public static class TableRegistry
             },
             Triggers: ["tenant_row_guard", "tenant_settings_guard_delete", "tenant_settings_guard_update"]),
         new("migration_history", TableClass.Control, "Operations", TableUse.Configuration, new Dictionary<string, IReadOnlyList<string>>()),
+
+        // Story 12.2: the restore gate, one row. Only the superuser (postgres-restore, over the trusted
+        // socket) marks a restore pending; every role a host or a Host.Worker loop connects as reads it,
+        // so Hosted and Admin answer 503 and the loops idle while it is; only the Cli clears it, when
+        // gatekeep restore ends. gk_retention runs no loop of its own, so it reads nothing here. No role
+        // inserts or deletes.
+        new(
+            "deployment_restore",
+            TableClass.Control,
+            "Operations",
+            TableUse.Configuration,
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                [Hosted] = [Select],
+                [Admin] = [Select],
+                [Worker] = [Select],
+                [Dispatch] = [Select],
+                [Sealer] = [Select],
+                [Cli] = [Select],
+            },
+            new Dictionary<string, IReadOnlyList<ColumnGrant>>
+            {
+                [Cli] = [new ColumnGrant(Update, ["pending", "finished_at"])],
+            }),
         new(
             "audit_event",
             TableClass.Tenant,

@@ -34,6 +34,23 @@ public sealed record SecurityAlertCode
         "admin.recovery.started",
         "gatekeep recover-admin is issuing a single-use 15-minute enrolment for an Admin. If you didn't run it, treat the host as compromised.");
 
+    /// <summary>
+    /// Sent by <c>gatekeep restore</c> (Story 12.2) when it is told, with <c>--allow-incomplete-bootstrap</c>,
+    /// to finish restoring a backup taken before the bootstrap token was claimed: whoever claims it
+    /// first becomes Deployment Owner.
+    /// </summary>
+    public static SecurityAlertCode RestoreIncompleteBootstrap { get; } = Define(
+        "deployment.restore.incomplete_bootstrap",
+        "gatekeep restore is restoring a backup taken before bootstrap completed: whoever claims it first becomes Deployment Owner. If you didn't run it, treat the host as compromised.");
+
+    /// <summary>
+    /// Sent by <c>gatekeep restore</c> (Story 12.2) once every restore step has run, before it clears the
+    /// restore gate: the Deployment was restored from an off-server backup and lost what changed after it.
+    /// </summary>
+    public static SecurityAlertCode RestoreCompleted { get; } = Define(
+        "deployment.restore.completed",
+        "gatekeep restore restored this Deployment from an off-server backup; changes made after the backup are lost. If you didn't run it, treat the host as compromised.");
+
     public AuditTypeCode Code { get; }
 
     public string Summary { get; }

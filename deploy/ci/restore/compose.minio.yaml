@@ -1,0 +1,44 @@
+# CI only (Story 12.2): the off-server bucket and the alert channel for deploy/ci/restore/run.sh, as a Compose project of
+# their own, so tearing the Deployment down with its volumes leaves the bucket, as losing a server would.
+#
+#   docker compose -p gatekeep-restore-objects -f deploy/ci/restore/compose.minio.yaml up -d
+#
+# minio is MinIO (Bitnami's image, as tests/Isolation/OffServer/ObjectLockFixture.cs pins it, running the minio binary
+# itself) on an internal network. front is Caddy, terminating TLS with its own internal CA in front of it as
+# objects.gatekeep-restore.test, and answering 204 to every request as alerts.gatekeep-restore.test, the alert channel.
+# front alone joins the Deployment's egress network, gatekeep-restore-egress, which run.sh makes on a public-range subnet
+# because EgressHttp refuses every private, shared and documentation address: 11.200.0.0/24, never routed off this
+# Docker host. run.sh hands front's root certificate to the Deployment's egress services as their only trusted CA,
+# through deploy/ci/restore/compose.trust.yaml.
+
+name: gatekeep-restore-objects
+
+services:
+  minio:
+    image: bitnamilegacy/minio:2025.7.23@sha256:8935e75fa5d11295c17171e4aa49efe390a1193cd7f12e4d21b92af9ffef09d7
+    entrypoint: ["minio"]
+    command: ["server", "/tmp/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${GATEKEEP_RESTORE_MINIO_ROOT_USER:?set by run.sh}
+      MINIO_ROOT_PASSWORD: ${GATEKEEP_RESTORE_MINIO_ROOT_PASSWORD:?set by run.sh}
+      MC_CONFIG_DIR: /tmp/mc
+      MC_HOST_local: http://${GATEKEEP_RESTORE_MINIO_ROOT_USER}:${GATEKEEP_RESTORE_MINIO_ROOT_PASSWORD}@127.0.0.1:9000
+    networks: [objects]
+
+  front:
+    image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      objects: {}
+      egress:
+        ipv4_address: 11.200.0.10
+        aliases: [objects.gatekeep-restore.test, alerts.gatekeep-restore.test]
+    depends_on: [minio]
+
+networks:
+  objects:
+    internal: true
+  egress:
+    external: true
+    name: gatekeep-restore-egress

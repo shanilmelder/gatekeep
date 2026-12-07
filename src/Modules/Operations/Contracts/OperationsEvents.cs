@@ -23,4 +23,14 @@ public static class OperationsEvents
         new AuditTypeCode("operations.operation.retried"),
         "An Admin retried a failed Operation's failed steps. Names the Operation's Tenant only, when it has one.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written on the Deployment chain by <c>gatekeep restore</c> (Story 12.2), with a <c>system</c> Actor, in the
+    /// transaction that clears the restore gate, after the restore's Security Alert was delivered. The envelope holds
+    /// no free text: the restored backup's label stays on the gate's row.
+    /// </summary>
+    public static readonly AuditEventDefinition DeploymentRestoreCompleted = new(
+        new AuditTypeCode("deployment.restore.completed"),
+        "gatekeep restore restored the Deployment from an off-server backup of the same release and cleared the restore gate. Changes after the backup are lost.",
+        AuditOutcome.Success);
 }

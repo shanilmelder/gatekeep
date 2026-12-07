@@ -45,6 +45,15 @@ const string Usage = """
            gatekeep backup-ship [--once]    (with the GATEKEEP_RECORDS_* settings, the custody settings init uses,
                                              GATEKEEP_BACKUP_OUTBOX and GATEKEEP_MASTER_KEY_ID_FILE set: ships each
                                              complete backup set, an OpenBao snapshot and a signed manifest)
+           gatekeep restore fetch [--label <label>]
+                                   (with GATEKEEP_RECORDS_ENDPOINT, GATEKEEP_RECORDS_REGION, GATEKEEP_RECORDS_BUCKET,
+                                    GATEKEEP_RESTORE_ACCESS_KEY_ID_FILE, GATEKEEP_RESTORE_SECRET_ACCESS_KEY_FILE and
+                                    GATEKEEP_RESTORE_DIR set: downloads and checks one backup set, the newest unless
+                                    --label names one, and prints what the restore loses)
+           gatekeep restore [--allow-incomplete-bootstrap]
+                                   (with the settings init and alerts test use and GATEKEEP_RESTORE_DIR set: the last
+                                    stage of docs/runbooks/restore.md, which verifies the fetched set and clears the
+                                    restore gate)
     """;
 
 var defaultConnectionFile = Environment.GetEnvironmentVariable(ConnectionFileVariable);
@@ -75,6 +84,11 @@ return args switch
     ["audit-ship", "--once"] => await AuditShipCommand.RunAsync(once: true),
     ["backup-ship"] => await BackupShipCommand.RunAsync(once: false),
     ["backup-ship", "--once"] => await BackupShipCommand.RunAsync(once: true),
+    ["restore", "fetch"] => await RestoreFetchCommand.RunAsync(label: null),
+    ["restore", "fetch", "--label", var label] when label.Length > 0 => await RestoreFetchCommand.RunAsync(label),
+    ["restore"] when cliReady => await RestoreAsync(cliConnectionFile!, cliPasswordFile!, allowIncompleteBootstrap: false),
+    ["restore", RestoreCommand.AllowIncompleteBootstrapFlag] when cliReady =>
+        await RestoreAsync(cliConnectionFile!, cliPasswordFile!, allowIncompleteBootstrap: true),
     _ => ShowUsage(),
 };
 
@@ -319,4 +333,12 @@ static async Task<int> RecoverAdminAsync(string path, string passwordPath, strin
     return connectionString is null
         ? Failure
         : await RecoverAdminCommand.RunAsync(connectionString, admin);
+}
+
+static async Task<int> RestoreAsync(string path, string passwordPath, bool allowIncompleteBootstrap)
+{
+    var connectionString = await ConnectionAsync(path, passwordPath);
+    return connectionString is null
+        ? Failure
+        : await RestoreCommand.RunAsync(connectionString, allowIncompleteBootstrap);
 }

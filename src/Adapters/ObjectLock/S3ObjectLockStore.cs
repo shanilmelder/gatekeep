@@ -215,31 +215,42 @@ public sealed class S3ObjectLockStore : IOffServerStore, IDisposable
         new(_options.Endpoint, $"/{_options.Bucket}/{SigV4.UriEncode(key, path: true)}{(query is null ? string.Empty : "?" + query)}");
 
     /// <summary>The credential, read at each write so a replaced file takes effect. Its values are never kept or shown.</summary>
-    private (string AccessKeyId, string SecretAccessKey) ReadCredential()
+    private (string AccessKeyId, string SecretAccessKey) ReadCredential() =>
+        ObjectLockCredential.Read(_options, OffServerOperation.Put);
+}
+
+/// <summary>
+/// A credential's two files, read at each request so a replaced file takes effect: the store's
+/// write-only one, or the restore's read-only one (Story 12.2). Their values are never kept or shown,
+/// and a file that can't be read, or holds a default or unprintable value, refuses the request.
+/// </summary>
+internal static class ObjectLockCredential
+{
+    public static (string AccessKeyId, string SecretAccessKey) Read(ObjectLockOptions options, OffServerOperation operation)
     {
-        var accessKeyId = Read(_options.AccessKeyIdFile);
-        var secretAccessKey = Read(_options.SecretAccessKeyFile);
+        var accessKeyId = ReadFile(options.AccessKeyIdFile, operation);
+        var secretAccessKey = ReadFile(options.SecretAccessKeyFile, operation);
         return (accessKeyId, secretAccessKey);
+    }
 
-        static string Read(string path)
+    private static string ReadFile(string path, OffServerOperation operation)
+    {
+        string value;
+        try
         {
-            string value;
-            try
-            {
-                value = File.ReadAllText(path).Trim();
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                throw new OffServerStoreException(OffServerOperation.Put, OffServerStoreFailure.Refused, OffServerRefusal.CredentialFile);
-            }
-
-            if (SecretDefaults.IsUnsafeCredential(value))
-            {
-                throw new OffServerStoreException(OffServerOperation.Put, OffServerStoreFailure.Refused, OffServerRefusal.CredentialFile);
-            }
-
-            return value;
+            value = File.ReadAllText(path).Trim();
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new OffServerStoreException(operation, OffServerStoreFailure.Refused, OffServerRefusal.CredentialFile);
+        }
+
+        if (SecretDefaults.IsUnsafeCredential(value))
+        {
+            throw new OffServerStoreException(operation, OffServerStoreFailure.Refused, OffServerRefusal.CredentialFile);
+        }
+
+        return value;
     }
 }
 

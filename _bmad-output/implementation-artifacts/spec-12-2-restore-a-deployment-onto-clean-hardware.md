@@ -2,8 +2,8 @@
 title: 'Story 12.2: Restore a Deployment onto clean hardware'
 type: 'feature'
 created: '2026-12-07'
-status: 'ready-for-dev'
-baseline_revision: '6e51958568961321d87337d1d7880db435ace8c6'
+status: 'in-progress'
+baseline_revision: 'c6ea1009b85c91a4d9bca8ed12d43fa3bd06a8a6'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -180,6 +180,14 @@ deferred: []
 - Given a backup whose bootstrap isn't complete, when `gatekeep restore` runs without `--allow-incomplete-bootstrap`, then it refuses. With the flag, it raises the Security Alert and completes.
 
 ## Spec Change Log
+
+- **2026-12-07, implementation.** The audit envelope holds no payload (`PersistenceRuleTests`; `AuditDetail` is personal data only), so `deployment.restore.completed` can't carry the label, `takenAt` or version as Execution step 8 says. The label stays on the `deployment_restore` row the same transaction clears, and `takenAt` and version are in `report.json` and the command's output. Known-bad state avoided: free text in the envelope.
+- **2026-12-07, implementation.** OpenBao's restore mode is chosen by the environment value `GATEKEEP_OPENBAO_RESTORE=1`, which only `deploy/compose.restore.yaml` sets on `openbao`, as the rotation overlay selects rotation mode.
+- **2026-12-07, implementation.** `openbao-restore` also destroys the AppRoles' old secret-ID accessors after writing the fresh ones, so a secret ID copied from the old server stops working.
+- **2026-12-07, implementation.** `deploy/ci/conformance/seed.mjs` gains an environment toggle to skip its sign-up step, which needs the conformance suite, so the `restore` job can reuse it.
+- **2026-12-07, implementation.** The CI bucket is its own Compose project (`deploy/ci/restore/compose.minio.yaml`: MinIO behind a Caddy TLS front that also answers the alert channel 204), so tearing the Deployment down with its volumes keeps the bucket. Its CA is Caddy's internal one, trusted through `deploy/ci/restore/compose.trust.yaml`, which sets `SSL_CERT_FILE` on more services than the two named (the overlay-only tools get it through `run -e/-v`).
+- **2026-12-07, implementation.** The `restore` service gets only the secrets `gatekeep restore` reads (`gk_cli`'s password, the cli AppRole and the alert token), not every `cli` secret. The `restore-set` volume is declared in the overlay, so `compose.yaml` is unchanged.
+- **2026-12-07, implementation.** The `deployment_restore` row also checks its shape: `label` must be a backup label, and pending needs a label and `pending_since`.
 
 ## Review Triage Log
 

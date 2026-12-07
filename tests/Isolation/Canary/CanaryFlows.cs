@@ -196,6 +196,8 @@ internal static class CanaryFlows
         new("records.objectlock", [new(SurfaceKind.CliCommand, "records test")], RecordsObjectLockAsync),
         new("openbao.audit.ship", [new(SurfaceKind.CliCommand, "audit-ship")], AuditShipAsync),
         new("backup.ship", [new(SurfaceKind.CliCommand, "backup-ship")], BackupShipAsync),
+        new("restore.fetch", [new(SurfaceKind.CliCommand, "restore fetch")], RestoreFetchAsync),
+        new("restore.complete", [new(SurfaceKind.CliCommand, "restore")], RestoreCompleteAsync),
         new("host.hosted", [new(SurfaceKind.HostStartup, "Hosted"), new(SurfaceKind.Route, HealthEndpoint)], HostAsync("Hosted")),
         new("host.admin", [new(SurfaceKind.HostStartup, "Admin"), new(SurfaceKind.Route, HealthEndpoint)], HostAsync("Admin")),
         new("host.worker", [new(SurfaceKind.HostStartup, "Worker"), new(SurfaceKind.Route, HealthEndpoint)], HostAsync("Worker")),
@@ -3233,6 +3235,151 @@ internal static class CanaryFlows
         foreach (var (name, text) in dumped)
         {
             run.Capture(name, text);
+        }
+    }
+
+    /// <summary>
+    /// Story 12.2: <c>gatekeep restore fetch</c> from a bucket of its own, with the Operator's read-only
+    /// restore credential planted as canaries. Its output and the report it saved are scanned. Failing,
+    /// the restore credential's secret key is a wrong canary value, so the bucket refuses the listing and
+    /// nothing is kept.
+    /// </summary>
+    private static async Task RestoreFetchAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        var bucket = context.Bucket;
+        var name = await bucket.NewBucketAsync();
+        run.Plant("restore-access-key-id", bucket.ReaderAccessKeyId);
+        var secretKeyFile = failing
+            ? context.File(run.Plant("wrong-restore-secret-key").Value + "\n")
+            : bucket.ReaderSecretAccessKeyFile;
+        if (!failing)
+        {
+            run.Plant("restore-secret-key", bucket.ReaderSecretAccessKey);
+        }
+
+        var label = $"{DateTime.UtcNow:yyyyMMdd}-{RandomNumberGenerator.GetInt32(0, 1_000_000):D6}F";
+        var snapshot = RandomNumberGenerator.GetBytes(512);
+        var key = BackupShipper.Prefix(label) + BackupShipper.SnapshotObject;
+        await bucket.PutAsync(name, key, snapshot);
+        var takenAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var record = await RestoreRecords.WriteAsync(
+            new SigningCustody(),
+            BackupShipper.ManifestKind,
+            new System.Text.Json.Nodes.JsonObject
+            {
+                ["version"] = "0.1.0-canary",
+                ["takenAt"] = takenAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture),
+                ["masterKeyGeneration"] = 1,
+                ["label"] = label,
+                ["objects"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject
+                {
+                    ["key"] = key,
+                    ["size"] = snapshot.Length,
+                    ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(snapshot)),
+                }),
+            },
+            takenAt,
+            CanaryFlowContext.Cancellation);
+        await bucket.PutAsync(name, record.Key, record.Content);
+
+        var directory = context.NewDirectory();
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var exit = await RestoreFetchCommand.FetchAsync(
+            bucket.ReaderOptions(name, secretKeyFile), ObjectLockFixture.Permitted(), directory, label: null, "0.1.0-canary",
+            TimeProvider.System, output, error, CanaryFlowContext.Cancellation);
+        run.Capture("restore fetch stdout", output.ToString());
+        run.Capture("restore fetch stderr", error.ToString());
+
+        Assert.Equal(failing ? 1 : 0, exit);
+        if (failing)
+        {
+            Assert.Equal(RestoreFetchCommand.Rejected, error.ToString().Trim());
+            Assert.Empty(Directory.EnumerateFileSystemEntries(directory));
+            return;
+        }
+
+        run.Capture("restore report", await File.ReadAllTextAsync(Path.Combine(directory, label, RestoreReport.FileName), CanaryFlowContext.Cancellation));
+    }
+
+    /// <summary>
+    /// Story 12.2: <c>gatekeep restore</c> through the Cli's core as <c>gk_cli</c> on a database whose restore
+    /// gate is pending, with the alert token and the database password planted, to the AlertSink. Its
+    /// output, the alerts and the database are scanned. Failing, the alert is refused, so nothing is logged
+    /// and the gate stays set.
+    /// </summary>
+    private static async Task RestoreCompleteAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        var database = await context.Postgres.NewMigratedDatabaseAsync();
+        run.Database = database;
+        run.Plant("role-password", PostgresFixture.Password);
+        var label = $"{DateTime.UtcNow:yyyyMMdd}-{RandomNumberGenerator.GetInt32(0, 1_000_000):D6}F";
+        await PostgresFixture.ExecuteAsync(
+            context.Postgres.SuperuserConnection(database),
+            "INSERT INTO bootstrap_state VALUES (1, sha256('x'::bytea), now() - interval '1 hour', now() - interval '45 minutes', now() - interval '50 minutes');"
+            + $"UPDATE deployment_restore SET pending = true, label = '{label}', pending_since = now() WHERE id = 1");
+
+        var custody = new SigningCustody();
+        var directory = context.NewDirectory();
+        var set = Directory.CreateDirectory(Path.Combine(directory, label)).FullName;
+        var takenAt = new DateTimeOffset(DateTime.UtcNow.AddHours(-1).Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        var record = await RestoreRecords.WriteAsync(
+            custody,
+            BackupShipper.ManifestKind,
+            new System.Text.Json.Nodes.JsonObject
+            {
+                ["version"] = "0.1.0-canary",
+                ["takenAt"] = takenAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture),
+                ["masterKeyGeneration"] = 1,
+                ["label"] = label,
+                ["objects"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject
+                {
+                    ["key"] = BackupShipper.Prefix(label) + BackupShipper.SnapshotObject,
+                    ["size"] = 1,
+                    ["sha256"] = Convert.ToHexStringLower(SHA256.HashData([1])),
+                }),
+            },
+            takenAt.AddMinutes(1),
+            CanaryFlowContext.Cancellation);
+        await File.WriteAllBytesAsync(Path.Combine(set, RestoreFetcher.ManifestFile), record.Content, CanaryFlowContext.Cancellation);
+        await File.WriteAllBytesAsync(
+            Path.Combine(set, RestoreReport.FileName),
+            new RestoreReport(label, "0.1.0-canary", takenAt, DateTimeOffset.UtcNow.AddMinutes(-2), DateTimeOffset.UtcNow.AddMinutes(-1), 1, 0, []).ToJson(),
+            CanaryFlowContext.Cancellation);
+
+        var token = run.Plant("alert-token");
+        await using var sink = await AlertSinkFixture.StartAsync();
+        sink.Status = failing ? 500 : 204;
+        var output = new StringWriter();
+        var error = new StringWriter();
+
+        var exit = await RestoreCommand.RunAsync(
+            new RestoreOptions
+            {
+                ConnectionString = context.Postgres.RoleConnection(TableRegistry.Cli, database),
+                RestoreDirectory = directory,
+                Alerts = new WebhookAlertOptions { Url = sink.Url, TokenFile = context.File(token.Value + "\n") },
+                Version = "0.1.0-canary",
+            },
+            new AlertDeployment("admin.gatekeep-admin.test"),
+            ObjectLockFixture.Permitted(),
+            custody,
+            RestoreSteps.Ordered,
+            TimeProvider.System,
+            output,
+            error,
+            CanaryFlowContext.Cancellation);
+        run.Capture("restore stdout", output.ToString());
+        run.Capture("restore stderr", error.ToString());
+        var request = Assert.Single(sink.Requests);
+        Assert.Equal($"Bearer {token.Value}", request.Headers["Authorization"]);
+        run.Capture("alert body", Encoding.UTF8.GetString(request.Body));
+        run.Capture("alert headers", string.Join('\n', request.Headers.Where(h => h.Key != "Authorization").Select(h => $"{h.Key}: {h.Value}")));
+
+        Assert.Equal(failing ? 1 : 0, exit);
+        if (failing)
+        {
+            Assert.Contains(RestoreCommand.AlertRejected, error.ToString(), StringComparison.Ordinal);
         }
     }
 

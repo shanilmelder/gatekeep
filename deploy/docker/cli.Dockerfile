@@ -28,7 +28,7 @@ RUN dotnet restore src/Gatekeep.Cli/Gatekeep.Cli.csproj --locked-mode
 COPY src/ src/
 RUN dotnet publish src/Gatekeep.Cli/Gatekeep.Cli.csproj --no-restore --configuration Release --output /app \
     && mkdir -p /audit-ship && chmod 0700 /audit-ship \
-    && mkdir -p /backup-outbox && chmod 2770 /backup-outbox
+    && mkdir -p /backup-outbox && chmod 2770 /backup-outbox     && mkdir -p /restore-set && chmod 2750 /restore-set
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.14-noble-chiseled@sha256:c89a6a61f494f20a5ae302990e814627a8d91b332fd4a8e7c1707c2d4da9555d
 WORKDIR /app
@@ -43,6 +43,11 @@ COPY --from=build --chown=10006:10006 /audit-ship /var/lib/gatekeep/audit-ship
 # The backup outbox (Story 12.1), for when backup-shipper is the first to mount the backup-outbox
 # volume: postgres's uid 999 and the shared group 4502, setgid, as the postgres image has it.
 COPY --from=build --chown=999:4502 /backup-outbox /var/lib/gatekeep/backup-outbox
+
+# The restore-set volume (Story 12.2), which restore-fetch, from deploy/compose.restore.yaml, is the
+# first to mount: its uid 10008 writes the fetched set, and the shared group 4503, setgid, lets the
+# restore tools read it. Nobody else can.
+COPY --from=build --chown=10008:4503 /restore-set /restore
 
 # No diagnostics IPC socket.
 ENV DOTNET_EnableDiagnostics=0
