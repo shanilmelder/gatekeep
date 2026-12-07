@@ -44,6 +44,14 @@ public interface IPasskeys
     Task<PasskeyAccount?> FindAccountAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Whether the User <paramref name="userId"/> of the context's Tenant holds a Passkey or a Factor (Story 6.5a): any WebAuthn
+    /// credential, a Passkey or a security key, and from Story 6.5b a TOTP factor. Under an MFA policy of Always a User who holds
+    /// none enrols one before any Session. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<bool> HoldsPasskeyOrFactorAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Stores <paramref name="credential"/>, which the caller verified, as a Passkey of the live User
     /// <paramref name="userId"/>, and writes <see cref="IdentityEvents.PasskeyCreated"/>, the User as Actor and target, with
     /// no detail. Only known transports are kept, and a backed-up flag without backup eligibility is stored as not backed

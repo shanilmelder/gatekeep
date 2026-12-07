@@ -33,6 +33,8 @@ public sealed class ExpiredStatePurgeTests(PostgresFixture postgres)
         ["signin_transaction"] = ["in-retention", "live"],
         // Story 4.7: a verification link goes an hour past its expiry, not before.
         ["one_time_token"] = ["link-in-retention", "link-live"],
+        // Story 6.5a: an email code goes an hour past its expiry, as a transaction does.
+        ["email_code"] = ["code-in-retention", "code-live"],
     };
 
     [Fact]
@@ -322,6 +324,14 @@ public sealed class ExpiredStatePurgeTests(PostgresFixture postgres)
                     now() + interval '{expires}', now() + interval '{expires}' - interval '24 hours');
             """;
 
+        string Code(string label, string expires) =>
+            $"""
+            INSERT INTO email_code (tenant_id, id, user_id, purpose, transaction_id, code_hmac, key_version, created_at, expires_at, consumed_at)
+            VALUES ('{tenant}', '{Id(label)}', '{user}', 'enrolment', gen_random_uuid(), sha256(convert_to('{Id(label)}', 'UTF8')), 1,
+                    now() + interval '{expires}' - interval '10 minutes', now() + interval '{expires}',
+                    {(expires.StartsWith('-') ? "now() + interval '" + expires + "'" : "NULL")});
+            """;
+
         string Transaction(string label, string expires, bool completed = false) =>
             $"""
             INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, identifier, authenticated_session_id, completed_at)
@@ -380,7 +390,12 @@ public sealed class ExpiredStatePurgeTests(PostgresFixture postgres)
             $"INSERT INTO password_credential (tenant_id, id, user_id, connection_id, password_hash, status) VALUES ('{tenant}', '{credential}', '{user}', gen_random_uuid(), '$argon2id$seeded', 'pending');",
             Link("link-past-retention", "-61 minutes"),
             Link("link-in-retention", "-30 minutes"),
-            Link("link-live", "1 day"));
+            Link("link-live", "1 day"),
+
+            // Story 6.5a: email codes. Past the hour's retention goes; inside it and live stay.
+            Code("code-past-retention", "-61 minutes"),
+            Code("code-in-retention", "-30 minutes"),
+            Code("code-live", "5 minutes"));
 
         await database.SuperuserAsync(sql);
         return ids;

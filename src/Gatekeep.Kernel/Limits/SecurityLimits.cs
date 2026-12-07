@@ -428,6 +428,30 @@ public static class SecurityLimits
     /// </summary>
     public const int PasskeySignInSourceFailures = 30;
 
+    /// <summary>How many digits an email code has: 6 (Story 6.5a, PRD §5.2), drawn uniformly from a CSPRNG.</summary>
+    public const int EmailCodeDigits = 6;
+
+    /// <summary>How long an email code works: 10 minutes (Story 6.5a, PRD §5.2). It works once, and only its HMAC is stored.</summary>
+    public static readonly TimeSpan EmailCodeLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// How many wrong attempts spend an email code: 5 (Story 6.5a, PRD §5.2). A new code for the same purpose and transaction
+    /// keeps the count, so asking for another doesn't reset it.
+    /// </summary>
+    public const int EmailCodeAttempts = 5;
+
+    /// <summary>
+    /// Wrong email codes one Tenant's Hosted Login counts in <see cref="SignInWindow"/> before it answers 429: 1,200, from every
+    /// source together (Story 6.5a, FR-28), counted only after a code was checked and found wrong.
+    /// </summary>
+    public const int EmailCodeTenantFailures = 1200;
+
+    /// <summary>
+    /// Wrong email codes one source (an IPv4 address, or an IPv6 /64) may send one Tenant's Hosted Login in
+    /// <see cref="SignInWindow"/> before it answers 429: 30 (Story 6.5a, FR-28), counted like the Tenant's and never by account.
+    /// </summary>
+    public const int EmailCodeSourceFailures = 30;
+
     /// <summary>
     /// How long an email verification link works: 24 hours (Story 4.7), as the PRD's credential enrolment link (§5.2,
     /// A-18). It works once, and only its SHA-256 is stored.

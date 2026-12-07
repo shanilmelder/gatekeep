@@ -52,6 +52,7 @@ internal static class ProtocolServer
         services.TryAddSingleton(SignInLimits.Default);
         services.TryAddSingleton(PasswordResetLimits.Default);
         services.TryAddSingleton(PasskeySignInLimits.Default);
+        services.TryAddSingleton(EmailCodeLimits.Default);
 
         // Story 4.9: the one hashing gate this instance holds, shared by sign-up and sign-in.
         services.TryAddSingleton(provider => AuthenticationContract.CreatePasswordHashGate(
@@ -73,15 +74,18 @@ internal static class ProtocolServer
                 provider.GetRequiredService<IAuditAppender>(),
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
-                provider.GetRequiredService<IPasswordHashGate>()),
+                provider.GetRequiredService<IPasswordHashGate>(),
+                provider.GetService<IKeyCustody>()),
             provider.GetService<ILoggerFactory>(),
             provider.GetRequiredService<SignUpLimits>(),
-            // Story 4.9: password sign-in, through the same gate, and its limits.
+            // Story 4.9: password sign-in, through the same gate, and its limits. Story 6.5a: an enrolment's email code through
+            // the host's custody.
             AuthenticationContract.CreateSignIn(
                 provider.GetRequiredService<IAuditAppender>(),
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
-                provider.GetRequiredService<IPasswordHashGate>()),
+                provider.GetRequiredService<IPasswordHashGate>(),
+                provider.GetService<IKeyCustody>()),
             provider.GetRequiredService<SignInLimits>(),
             TenancyContract.CreateTenants(provider.GetRequiredService<IAuditAppender>()),
             // Story 4.11: password reset, through the same gate, and its limits.
@@ -116,7 +120,14 @@ internal static class ProtocolServer
                 provider.GetRequiredService<IAuditAppender>(),
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IWebAuthnVerifier>()),
-            provider.GetRequiredService<PasskeySignInLimits>()));
+            provider.GetRequiredService<PasskeySignInLimits>(),
+            // Story 6.5a: a first-Factor enrolment's email code and method choice, and the limits wrong codes count under.
+            AuthenticationContract.CreateEnrolment(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IJobEnqueuer>(),
+                provider.GetService<IKeyCustody>()),
+            provider.GetRequiredService<EmailCodeLimits>()));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

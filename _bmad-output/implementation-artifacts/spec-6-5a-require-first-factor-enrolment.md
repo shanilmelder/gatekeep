@@ -2,15 +2,23 @@
 title: 'Story 6.5a: Require first-Factor enrolment at sign-in, with the enrolment email check'
 type: 'feature'
 created: '2026-12-07'
-status: 'ready-for-dev'
+baseline_revision: 'd54b4ca4de6b5dc22865193f3d8b4e96abe342e3'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-1-create-a-passkey.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-4-set-mfa-policy.md'
 warnings: ['oversized']
-deferred: []
+deferred:
+  - summary: >-
+      A required Passkey offer has no way out in a browser without WebAuthn, or for a User who keeps cancelling.
+    evidence: |-
+      Under Always with only the Passkey row (6.5a), PasskeyOfferScreen hides Not now; 6.5b adds the TOTP row, and a back-to-choice link may still be wanted.
+    location: >-
+      packages/hosted-screens/src/PasskeyOfferScreen.tsx
+    severity: medium
 ---
 
 <intent-contract>
@@ -162,6 +170,42 @@ deferred: []
 
 ## Review Triage Log
 
+### 2026-12-07 — Review pass
+- verdicts: 32 findings — high 1, medium 11, low 15, false 5, maybe-false 0 (3 verification-gap gaps taken as filed)
+- findings:
+  - `[medium]` `[patch]` IA A2: the Dev verification-off signup skipped the email check with no verified email — that path now sends the code first (grouped with BH7).
+  - `[low]` `[reject]` IA B2: a resume returns to the pending step, not Login — matches the Resume bullet and the 6.1/6.2 pattern; a new authorize starts from Login.
+  - `[low]` `[reject]` IA C2: resends count against the email-code limits — bounds custody calls; the answer is the same step either way, as the spec asks.
+  - `[high]` `[patch]` IA D1: attempts carried only within one transaction — now carried per User and purpose across transactions (grouped with BH1, EC1, EC7).
+  - `[low]` `[patch]` IA E: a reused code was refused only by the step guard — the primitive's refusal of a spent code is now tested.
+  - `[low]` `[patch]` IA: signup paths and a signup enrolment through to a Session were untested — tests added.
+  - `[low]` `[patch]` IA: the Passkey finish wasn't tried before the code — added to the skip-ahead test.
+  - `[low]` `[reject]` IA: the cross-Tenant refusal runs only when the two codes differ — a one-in-a-million skip; binding to Tenant, User and transaction is also asserted.
+  - `[false]` `[reject]` IA: the browser spec runs against the step-server stub — the established pattern for every Hosted Login browser spec.
+  - `[high]` `[patch]` BH1: a restart reset the 5-attempt cap, allowing repeated guesses — carry-over per User; a restart stays exhausted until the code life passes.
+  - `[medium]` `[patch]` BH2: resend after exhaustion emailed a code that could never verify — now sends nothing and answers `code_attempts_exhausted`.
+  - `[low]` `[patch]` BH3: malformed input spent an attempt — all whitespace stripped; non-6-digit input counts nothing.
+  - `[medium]` `[patch]` BH4: blocked User or disabled Connection at finish showed "That passkey didn't work" — Blocked step or `temporarily_unavailable`, nothing kept.
+  - `[medium]` `[patch]` BH5: the enrolment Session ignored the User's own Connection — now `account.ConnectionId ?? connection.Id`.
+  - `[medium]` `[patch]` BH6: no `authentication.signin.succeeded` when the enrolment Session starts — appended in the same command.
+  - `[medium]` `[patch]` BH7: the Dev verification-off path skipped the check (as IA A2).
+  - `[low]` `[patch]` BH8: the threat model's HMAC input was wrong — corrected to the `\0`-separated form.
+  - `[low]` `[reject]` BH9: "New code sent" shows when the limit suppressed the send — the spec asks for the same answer whatever the limit did.
+  - `[low]` `[patch]` BH10: `email_code.sent` had no TenantLogClass — SignIn.
+  - `[medium]` `[patch]` BH11: missing tests (reused code, resend after exhaustion, purge, mid-enrolment block, Dev path) — added; the Tenant-limit and policy-switch cases rejected as low.
+  - `[false]` `[reject]` BH12: pins and module-dependencies missing — EventClassTests pins classes only; module-dependencies regenerated unchanged; the grant pins were updated in the first pass.
+  - `[medium]` `[patch]` VG1: no test for the Session hold at enrolment finish — blocked and Connection-off tests added.
+  - `[medium]` `[patch]` VG2: the expired-state purge of `email_code` untested — seeded in ExpiredStatePurgeTests.
+  - `[low]` `[patch]` VG3: resend past the limit untested — added.
+  - `[medium]` `[patch]` VG4: resend after exhaustion (as BH2).
+  - `[medium]` `[patch]` EC1: the purge could reset the carry-over — moot with the per-User carry-over over unexpired codes.
+  - `[medium]` `[patch]` EC2: over the limit a correct code still verified (a guessing oracle) — any code over the limit now answers 429 before verifying.
+  - `[medium]` `[patch]` EC3: blocked or disabled at finish looped on passkey_failed (as BH4).
+  - `[medium]` `[defer]` EC4: a required Passkey offer has no way out in a browser without WebAuthn — 6.5b adds TOTP; deferred.
+  - `[medium]` `[patch]` EC5: resend after exhaustion (as BH2).
+  - `[false]` `[reject]` EC6: the Session's Connection (as BH5) — fixed; logged once under BH5.
+  - `[false]` `[reject]` EC7: the carry-over claim — fixed by the per-User carry-over; logged under BH1.
+
 ## Design Notes
 
 - **Split of Story 6.5:** 6.5a (this spec) carries the email-check and email-code acceptance criteria. 6.5b, "Enrol an authenticator app", carries `totp_factor`, the seed under `totp` via `RevealOnce`, QR (server-side QRCoder, per review R-8), "That code is incorrect.", and completion through the same path. `sprint-status` keeps `6-5-enrol-an-authenticator-app` in progress until 6.5b merges.
@@ -174,3 +218,19 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker (`dotnet build Gatekeep.slnx` including the test projects, then `pnpm -r build`). Regenerate the audit catalogue.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Under MFA policy Always, a User with no Passkey and no Factor gets no Session after a password sign-in or signup verification. The transaction holds the User (`enrolling_user_id`), and enrolment runs as Hosted steps. After a password (or the Dev verification-off signup) comes an email code check, then "Secure your account" (Passkey only for now), then a required Passkey creation. Completion starts the Session with amr `["pwd","mfa"]` on the User's Connection, writes `signin.succeeded`, notifies, revokes the User's other Sessions and shows Recovery Codes. The new `email_code` primitive (`IEmailCodes`) stores an HMAC under the Tenant `hmac` key: single use, 10 minutes, 5 attempts carried per User. It is sent by the email job's encrypted credential.
+
+**Files changed:** migration `20261218000000CreateEmailCodes`; Authentication (`IEmailCodes`/`EmailCodes`, `IEnrolment`/`EnrolmentService`, the gate in SignIn/SignUp, the Session-less Passkey offer path, events, limits); Identity (`HoldsPasskeyOrFactorAsync`); Protocol (`HostedEnrolment`, steps, `Current`/`ResumeAsync`, `OverLimitAsync`); Hosted Login (`EnrolmentCodeScreen`, `EnrolmentChoiceScreen`, `CodeInput`, `MethodRow`, required Passkey offer); tests (`EnrolmentGateTests`, `EmailCodeTests`, `hosted-enrolment.spec.ts`, canary flow `protocol.enrolment`, ExpiredStatePurgeTests and the new-table pins); docs.
+
+**Review findings:** 32 findings. 21 patched (as 11 fixes), 1 deferred (no way out of a required Passkey offer without WebAuthn), 10 rejected; each reason is in the triage log.
+
+**Follow-up review:** recommended (`true`). Patched at entry verdict: 1 high (attempt cap reset on restart), several medium. Unverified risk: the per-User attempt carry-over and `OverLimitAsync` (count then roll back) were added after review and are covered only by tests not yet run.
+
+**Verification:** no local test run (CI only). Docker build of `Gatekeep.slnx` with warnings as errors: 0 warnings, 0 errors; `pnpm -r build` passed; audit catalogue regenerated.
+
+**Residual risks:** `OverLimitAsync` adds one short transaction per code submission; the browser spec runs against the stub server.

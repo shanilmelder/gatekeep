@@ -106,6 +106,20 @@
 //   /login/?fixture=generic_error; anything else, and anything from login_passkey_refusing, Login with passkey_failed.
 // - POST /login/api/transaction/extend from login_passkey_refusing: that Login with a fresh life.
 //
+// Story 6.5a: first-Factor enrolment under an Always MFA policy. enrolment_code is the enrolment email check after a
+// password, for known@example.com; enrolment_choice the Factor choice listing the Passkey (and a method this client has no
+// row for, which it leaves out); passkey_required the Passkey offer with required true. The stubbed requests answer as
+// Host.Hosted does:
+// - POST /login/api/enrolment/email-code: ENROLMENT_CODE gets the Factor choice; EXPIRED_CODE the step with code_expired,
+//   EXHAUSTED_CODE with code_attempts_exhausted, LAST_ATTEMPT_CODE with code_incorrect and 1 attempt left, LIMITED_CODE a
+//   429 Generic error temporarily_unavailable, and any other code the step with code_incorrect and 4 attempts left.
+// - POST /login/api/enrolment/email-code/resend: the step, resent.
+// - POST /login/api/enrolment/choose: passkey gets the required Passkey offer; anything else the choice again.
+// - POST /login/api/passkey/options from the required offer: the required offer carrying creation options.
+// - POST /login/api/passkey from the required offer: a credential created here gets "Save your recovery codes"; anything
+//   else the required offer with passkey_failed. POST /login/api/passkey/skip from it: the required offer again (refused).
+// - POST /login/api/transaction/extend from any of the three: that same step with a fresh life.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -376,13 +390,44 @@ const passkeyOptions = {
   excludeCredentials: [],
 };
 
-const passkey = (error = null, options = null, csrfToken = PASSKEY_CSRF) => ({
+const passkey = (error = null, options = null, csrfToken = PASSKEY_CSRF, required = false) => ({
   step: 'passkey',
   stepVersion: 4,
   expiresInSeconds: LIFE,
-  data: { tenant: 'Northwind', error, options },
+  data: { tenant: 'Northwind', error, options, required },
   csrfToken,
 });
+
+/** Story 6.5a: the enrolment email check's, the Factor choice's and the required Passkey offer's CSRF tokens. */
+export const ENROLMENT_CODE_CSRF = 'fixture-csrf-enrolment-code';
+export const ENROLMENT_CHOICE_CSRF = 'fixture-csrf-enrolment-choice';
+export const PASSKEY_REQUIRED_CSRF = 'fixture-csrf-passkey-required';
+
+/** Story 6.5a: the codes the stubbed check answers each way for. */
+export const ENROLMENT_CODE = '246810';
+export const EXPIRED_CODE = '000000';
+export const EXHAUSTED_CODE = '999999';
+export const LAST_ATTEMPT_CODE = '111111';
+export const LIMITED_CODE = '429429';
+
+const enrolmentCode = (error = null, attemptsLeft = null, resent = false) => ({
+  step: 'enrolment_code',
+  stepVersion: 3,
+  expiresInSeconds: LIFE,
+  data: { tenant: 'Northwind', email: 'known@example.com', error, attemptsLeft, resent },
+  csrfToken: ENROLMENT_CODE_CSRF,
+});
+
+const enrolmentChoice = () => ({
+  step: 'enrolment_choice',
+  stepVersion: 4,
+  expiresInSeconds: LIFE,
+  // A method the client has no row for yet is listed too: it is left out.
+  data: { tenant: 'Northwind', methods: ['passkey', 'carrier_pigeon'] },
+  csrfToken: ENROLMENT_CHOICE_CSRF,
+});
+
+const passkeyRequired = (error = null, options = null) => passkey(error, options, PASSKEY_REQUIRED_CSRF, true);
 
 /** Story 6.1: whether a posted credential is a creation for the stubbed challenge at `origin`. */
 function createdHere(credential, origin) {
@@ -490,6 +535,9 @@ const fixtures = {
   passkey: JSON.stringify(passkey()),
   passkey_refusing: JSON.stringify(passkey(null, null, PASSKEY_REFUSE_CSRF)),
   recovery_codes: JSON.stringify(recoveryCodes()),
+  enrolment_code: JSON.stringify(enrolmentCode()),
+  enrolment_choice: JSON.stringify(enrolmentChoice()),
+  passkey_required: JSON.stringify(passkeyRequired()),
   recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
   recovery_codes_reveal_malformed: JSON.stringify(recoveryCodes(null, RECOVERY_MALFORMED_CSRF)),
   logout: JSON.stringify(logout()),
@@ -540,6 +588,9 @@ function stepPage(fixture) {
 function answer(pathname, body, csrf, origin) {
   if (pathname === '/login/api/transaction/extend') {
     if (csrf === PASSKEY_CSRF || csrf === PASSKEY_REFUSE_CSRF) return passkey(null, null, csrf);
+    if (csrf === ENROLMENT_CODE_CSRF) return enrolmentCode();
+    if (csrf === ENROLMENT_CHOICE_CSRF) return enrolmentChoice();
+    if (csrf === PASSKEY_REQUIRED_CSRF) return passkeyRequired();
     if (csrf === RECOVERY_CSRF || csrf === RECOVERY_FAIL_CSRF || csrf === RECOVERY_MALFORMED_CSRF) return recoveryCodes(null, csrf);
     if (csrf === SIGNUP_CSRF) return signup('new.user@example.com');
     if (csrf === VERIFY_CSRF) return verifyEmail();
@@ -588,12 +639,16 @@ function answer(pathname, body, csrf, origin) {
       if (body.password !== body.confirm) return setPassword('password_mismatch');
       return body.password === 'aaaaaaaaaaaa' ? setPassword('password_rule', ['classes']) : passwordChanged('close', true);
     case '/login/api/passkey/options':
-      return passkey(null, passkeyOptions, csrf);
+      return csrf === PASSKEY_REQUIRED_CSRF ? passkeyRequired(null, passkeyOptions) : passkey(null, passkeyOptions, csrf);
     case '/login/api/passkey':
+      // Story 6.5a: a required Passkey created ends the enrolment, and its first enrolment shows the Recovery Codes.
+      if (csrf === PASSKEY_REQUIRED_CSRF) return createdHere(body.credential, origin) ? recoveryCodes() : passkeyRequired('passkey_failed');
       return csrf !== PASSKEY_REFUSE_CSRF && createdHere(body.credential, origin)
         ? { step: 'redirect', stepVersion: 5, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
         : passkey('passkey_failed', null, csrf);
     case '/login/api/passkey/skip':
+      // Story 6.5a: a required Passkey can't be skipped: the same offer again.
+      if (csrf === PASSKEY_REQUIRED_CSRF) return passkeyRequired();
       return { step: 'redirect', stepVersion: 5, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null };
     case '/login/api/passkey-signin/options':
       return login(null, null, LIFE, false, csrf, passkeySignInOptions);
@@ -607,6 +662,15 @@ function answer(pathname, body, csrf, origin) {
       return body.saved === true
         ? { step: 'redirect', stepVersion: 7, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
         : recoveryCodes('recovery_codes_unsaved', csrf);
+    case '/login/api/enrolment/email-code':
+      if (body.code === ENROLMENT_CODE) return enrolmentChoice();
+      if (body.code === EXPIRED_CODE) return enrolmentCode('code_expired');
+      if (body.code === EXHAUSTED_CODE) return enrolmentCode('code_attempts_exhausted');
+      return enrolmentCode('code_incorrect', body.code === LAST_ATTEMPT_CODE ? 1 : 4);
+    case '/login/api/enrolment/email-code/resend':
+      return enrolmentCode(null, null, true);
+    case '/login/api/enrolment/choose':
+      return body.method === 'passkey' ? passkeyRequired() : enrolmentChoice();
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -627,7 +691,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two and Story 6.3's two. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two and Story 6.5a's three. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -653,6 +717,9 @@ const API_PATHS = new Set([
   '/login/api/recovery-codes/confirm',
   '/login/api/passkey-signin/options',
   '/login/api/passkey-signin',
+  '/login/api/enrolment/email-code',
+  '/login/api/enrolment/email-code/resend',
+  '/login/api/enrolment/choose',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -662,6 +729,7 @@ const OK_FIXTURES = new Set([
   'forgot_password', 'reset_link_sent', 'reset_password', 'reset_link_expired', 'password_changed_login', 'password_changed_close',
   'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked', 'passkey',
   'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed', 'login_passkey_refusing',
+  'enrolment_code', 'enrolment_choice', 'passkey_required',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -692,7 +760,7 @@ const server = createServer((request, response) => {
               ? [LOGOUT_CSRF]
               : url.pathname === '/login/api/setup/complete'
                 ? [SETUP_CSRF]
-                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF];
+                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF, ENROLMENT_CODE_CSRF, ENROLMENT_CHOICE_CSRF, PASSKEY_REQUIRED_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {
@@ -701,6 +769,11 @@ const server = createServer((request, response) => {
         body = {};
       }
       if ((url.pathname === '/login/api/signup' || url.pathname === '/login/api/password') && body?.password === 'rate-limited') {
+        const limited = { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } };
+        return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
+      }
+      // Story 6.5a: a wrong code over the source's limit gets the existing limited answer, as Host.Hosted answers it.
+      if (url.pathname === '/login/api/enrolment/email-code' && body?.code === LIMITED_CODE) {
         const limited = { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } };
         return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
       }

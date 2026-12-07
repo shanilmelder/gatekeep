@@ -77,12 +77,16 @@ describe('Props-only screens', () => {
 
   // Story 4.7 adds sign-up's and the verification link's requests, Story 4.9 the Password step's, Story 4.11 reset's and
   // Story 5.3 a setup link's Set password, Story 6.1 the Passkey offer's options, create and Not now, and Story 6.2 the
-  // Recovery Codes' reveal and Continue, and Story 6.3 Passkey sign-in's options and assertion at Login, each a fixed path.
+  // Recovery Codes' reveal and Continue, Story 6.3 Passkey sign-in's options and assertion at Login, and Story 6.5a the
+  // enrolment email check's code and "Send a new code" and the Factor choice, each a fixed path.
   it('lets api.ts fetch only the Hosted Login API paths, once', async () => {
     const code = stripComments(await readFile(path.join(repository, 'apps/hosted-login/src/api.ts'), 'utf8'));
     assert.equal(code.match(/\bfetch\s*\(/g)?.length, 1);
     const paths = [...code.matchAll(/'(\/[^']*)'/g)].map((match) => match[1]).sort();
     assert.deepEqual(paths, [
+      '/login/api/enrolment/choose',
+      '/login/api/enrolment/email-code',
+      '/login/api/enrolment/email-code/resend',
       '/login/api/identifier',
       '/login/api/logout',
       '/login/api/passkey',

@@ -1,0 +1,19 @@
+/*
+ * `code-input` (Story 6.5a, DESIGN.md): a one-time code in Geist Mono at 20px with wide letter spacing, on the
+ * code-input tokens. Scoped under the Field, so these win over the plain control's values whatever the stylesheet
+ * order; focus and an error keep the control's own border and ring.
+ */
+
+.field .input {
+  min-height: var(--gk-code-input-height);
+  background: var(--gk-code-input-background);
+  border-radius: var(--gk-code-input-radius);
+  font-family: var(--gk-code-input-font-family);
+  font-size: var(--gk-code-input-font-size);
+  letter-spacing: var(--gk-code-input-letter-spacing);
+  font-variant-numeric: tabular-nums;
+}
+
+.field .input:not(:focus):not([aria-invalid='true']) {
+  border-color: var(--gk-code-input-border);
+}

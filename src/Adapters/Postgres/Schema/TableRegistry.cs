@@ -502,7 +502,7 @@ public static class TableRegistry
         // authenticated_session_id, completed_at) through its table grants; it still deletes nothing. Story 4.7: a
         // sign-up records its User and pending credential (signup_user_id, signup_credential_id) the same way.
         // Story 6.1: and a pending Passkey registration's challenge hash and expiry.
-        // Story 6.2: and the pending Recovery Codes' ciphertext.
+        // Story 6.2: and the pending Recovery Codes' ciphertext. Story 6.5a: and the User whose enrolment it holds.
         new("signin_transaction", TableClass.Tenant, "Authentication", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
             [Hosted] = [Select, Insert, Update],
@@ -513,7 +513,20 @@ public static class TableRegistry
             // Story 4.3: the expired-state purge deletes them by their expiry.
             // Story 4.7: and finds whether an abandoned sign-up's User is still named by one.
             // Story 5.5: the User purge also deletes a deleted User's transactions by identifier and authenticated Session.
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "expires_at", "signup_user_id", "identifier", "authenticated_session_id"])],
+            // Story 6.5a: and by the User whose first-Factor enrolment one holds.
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "expires_at", "signup_user_id", "identifier", "authenticated_session_id", "enrolling_user_id"])],
+        }, RowGuard),
+        // Story 6.5a: one-time email codes, only as HMACs under the Tenant's hmac key. Host.Hosted issues, checks and spends
+        // them and counts their attempts; a Tenant's deletion, a deleted User's purge and the expired-state purge, as gk_worker,
+        // delete them, reading only the references their WHEREs name. gk_admin gets nothing.
+        new("email_code", TableClass.Tenant, "Authentication", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
+        {
+            [Hosted] = [Select, Insert],
+            [Worker] = [Delete],
+        }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
+        {
+            [Hosted] = [new ColumnGrant(Update, ["attempts", "consumed_at"])],
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id", "expires_at"])],
         }, RowGuard),
         new(
             "admin_attempt",

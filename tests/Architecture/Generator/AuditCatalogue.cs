@@ -50,7 +50,9 @@ internal static class AuditCatalogue
     [
         // Story 4.9: a password sign-in writes authentication.signin.succeeded, and a failed one authentication.signin.failed
         // (SignInTests, EventClassTests); Story 6.3: a Passkey sign-in authentication.passkey_signin.succeeded, and one refused
-        // after the credential's own signature authentication.passkey_signin.failed (PasskeySignInTests, EventClassTests).
+        // after the credential's own signature authentication.passkey_signin.failed (PasskeySignInTests, EventClassTests); Story
+        // 6.5a: a User sent to a first-Factor enrolment authentication.enrolment.required, and an email code spent by wrong attempts
+        // authentication.email_code.failed (EnrolmentGateTests, EmailCodeTests).
         new("SignIn", "Sign-ins and failures", null),
         // Story 4.11: a completed reset writes identity.password.reset (PasswordResetTests, EventClassTests).
         new("PasswordReset", "Password resets", null),

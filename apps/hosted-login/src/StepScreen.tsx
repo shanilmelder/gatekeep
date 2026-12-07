@@ -2,6 +2,8 @@ import { HostedPage, PASSWORD_MAX_LENGTH, formatMessage, useMessages, type Messa
 import {
   BlockedAccountScreen,
   EmailVerifiedScreen,
+  EnrolmentChoiceScreen,
+  EnrolmentCodeScreen,
   ForgotPasswordScreen,
   GenericErrorScreen,
   LinkExpiredScreen,
@@ -20,7 +22,7 @@ import {
 } from '@gatekeep/hosted-screens';
 import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { LOGIN_PATH } from './navigate';
-import type { Step } from './step';
+import type { EnrolmentMethod, Step } from './step';
 
 /** The Tenant theme scope: the server's theme stylesheet sets its tokens under [data-gk-theme]. */
 export const THEME = 'tenant';
@@ -78,6 +80,24 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.passkeyOfferTitle;
     case 'recovery_codes':
       return messages.recoveryCodesTitle;
+    case 'enrolment_code':
+      return messages.enrolmentCodeTitle;
+    case 'enrolment_choice':
+      return messages.enrolmentChoiceTitle;
+  }
+}
+
+/** Story 6.5a: the enrolment email check's error text, by the code the server sends and the attempts it names. */
+function enrolmentCodeError(error: string | null, attemptsLeft: number | null, messages: Readonly<Messages>): string | undefined {
+  switch (error) {
+    case 'code_incorrect':
+      return attemptsLeft === 1 ? messages.enrolmentCodeIncorrectOne : formatMessage(messages.enrolmentCodeIncorrect, { count: attemptsLeft ?? 0 });
+    case 'code_expired':
+      return messages.enrolmentCodeExpired;
+    case 'code_attempts_exhausted':
+      return messages.enrolmentCodeExhausted;
+    default:
+      return undefined;
   }
 }
 
@@ -140,6 +160,15 @@ export interface StepControls {
   onCodesSavedChange: (saved: boolean) => void;
   onCodesDownload: () => void;
   onCodesContinue: () => void;
+  /**
+   * Story 6.5a: the enrolment email check's code, held without whitespace, and its change; its Continue and "Send a new
+   * code"; and the Factor choice's row.
+   */
+  code: string;
+  onCodeChange: (code: string) => void;
+  onCodeContinue: () => void;
+  onCodeResend: () => void;
+  onChooseMethod: (method: EnrolmentMethod) => void;
   /** "Stay signed in" with no page to go back to: the confirmation becomes "You're still signed in.". */
   stayed: boolean;
   pending: boolean;
@@ -314,6 +343,7 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           tenant={{ name: step.data.tenant }}
           onCreate={controls.onPasskeyCreate}
           onNotNow={controls.onPasskeySkip}
+          required={step.data.required}
           error={step.data.error === 'passkey_failed' ? messages.passkeyOfferFailed : undefined}
           pending={controls.pending}
         />
@@ -328,6 +358,31 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           onDownload={controls.onCodesDownload}
           onContinue={controls.onCodesContinue}
           error={step.data.error === 'recovery_codes_unsaved' ? messages.recoveryCodesUnsaved : undefined}
+          pending={controls.pending}
+        />
+      );
+    case 'enrolment_code':
+      return (
+        <EnrolmentCodeScreen
+          tenant={{ name: step.data.tenant }}
+          email={step.data.email}
+          code={controls.code}
+          onCodeChange={controls.onCodeChange}
+          onContinue={controls.onCodeContinue}
+          onResend={controls.onCodeResend}
+          error={enrolmentCodeError(step.data.error, step.data.attemptsLeft, messages)}
+          resent={step.data.resent}
+          sends={controls.sends}
+          pending={controls.pending}
+          resending={controls.resending}
+        />
+      );
+    case 'enrolment_choice':
+      return (
+        <EnrolmentChoiceScreen
+          tenant={{ name: step.data.tenant }}
+          methods={step.data.methods}
+          onChoose={controls.onChooseMethod}
           pending={controls.pending}
         />
       );
@@ -354,7 +409,7 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
 
 /**
  * Whether the step shows a failed submit: a field error, "We haven't seen that yet", (Story 6.1) a passkey that didn't work,
- * or (Story 6.2) Continue with the codes not confirmed saved.
+ * (Story 6.2) Continue with the codes not confirmed saved, or (Story 6.5a) a wrong, expired or exhausted email code.
  */
 export function isFailed(step: Step): boolean {
   return (
@@ -366,7 +421,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'reset_password' ||
       step.step === 'set_password' ||
       step.step === 'passkey' ||
-      step.step === 'recovery_codes') &&
+      step.step === 'recovery_codes' ||
+      step.step === 'enrolment_code') &&
     step.data.error !== null
   );
 }

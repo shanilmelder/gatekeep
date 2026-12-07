@@ -113,6 +113,9 @@ const HOSTED = [
   'RecoveryCodeList',
   // Story 6.3: Login's divider before "Sign in with a passkey".
   'OrDivider',
+  // Story 6.5a: the enrolment email check's code field, and the Factor choice's rows.
+  'CodeInput',
+  'MethodRow',
 ];
 // The admin entry's own exports, exactly: anything else it gains fails the check.
 const ADMIN_ONLY = [

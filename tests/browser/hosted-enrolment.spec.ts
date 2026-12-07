@@ -1,0 +1,365 @@
+// Story 6.5a: first-Factor enrolment under an Always MFA policy, on the built Hosted Login bundle served as Host.Hosted
+// serves it (hosted-step-server.mjs), its requests stubbed as Host.Hosted answers them: the enrolment email check ("Confirm
+// it's your email") with its `code-input` (numeric, one-time-code, a paste accepted and its spaces stripped, never sent on its
+// own), its three errors with the attempts left, and "Send a new code" after its countdown; the Factor choice ("Secure your
+// account") with its Passkey `method-row`, which leads to the required Passkey offer; and that offer with no "Not now",
+// creating a Passkey with a virtual authenticator and going on to "Save your recovery codes". Each in light and dark, with
+// axe and the CSP watch. Served at localhost, since an IP address is never a WebAuthn RP ID. Expected text comes from the
+// catalogue's defaults.
+
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type CDPSession, type Page, type Request } from '@playwright/test';
+import { watchCsp } from './csp-watch';
+
+watchCsp(test);
+
+/** The catalogue's defaults (packages/ui/src/messages.tsx) these steps show. */
+const text = {
+  codeTitle: "Confirm it's your email",
+  codeBody: 'We sent a 6-digit code to known@example.com.',
+  codeLabel: 'Verification code',
+  continue: 'Continue',
+  resend: 'Send a new code',
+  codeSent: 'New code sent',
+  incorrect4: 'That code is incorrect. 4 attempts left.',
+  incorrect1: 'That code is incorrect. 1 attempt left.',
+  expired: 'This code has expired. Request a new one.',
+  exhausted: 'Too many attempts. Try again later, or use another method.',
+  choiceTitle: 'Secure your account',
+  choiceBody: 'Northwind requires a second step at sign-in.',
+  passkeyRow: 'Passkey',
+  passkeyRowSubtitle: 'Recommended · phishing-resistant',
+  passkeyTitle: 'Create a passkey',
+  create: 'Create passkey',
+  notNow: 'Not now',
+  failed: "That passkey didn't work. Try again or use another method.",
+  recoveryCodesTitle: 'Save your recovery codes',
+  genericErrorTitle: 'Something went wrong',
+};
+
+/** The harness's values (hosted-step-server.mjs). */
+const TENANT = 'Northwind';
+const ENROLMENT_CODE_CSRF = 'fixture-csrf-enrolment-code';
+const ENROLMENT_CHOICE_CSRF = 'fixture-csrf-enrolment-choice';
+const PASSKEY_REQUIRED_CSRF = 'fixture-csrf-passkey-required';
+const PASSKEY_CHALLENGE = Buffer.alloc(32, 7).toString('base64url');
+const ENROLMENT_CODE = '246810';
+const EXPIRED_CODE = '000000';
+const EXHAUSTED_CODE = '999999';
+const LAST_ATTEMPT_CODE = '111111';
+const LIMITED_CODE = '429429';
+
+const card = (page: Page) => page.locator('[data-hosted-card]');
+const heading = (page: Page) => page.getByRole('heading', { level: 1 });
+const codeField = (page: Page) => page.getByRole('textbox', { name: text.codeLabel });
+const isApi = (pathname: string) => (request: { method(): string; url(): string }) =>
+  request.method() === 'POST' && new URL(request.url()).pathname === pathname;
+const apiPost = (page: Page, pathname: string) => page.waitForRequest(isApi(pathname));
+
+/** Every fetch the page makes from now on. */
+function fetches(page: Page) {
+  const seen: Request[] = [];
+  page.on('request', (request) => {
+    if (request.resourceType() === 'fetch' || request.resourceType() === 'xhr') seen.push(request);
+  });
+  return seen;
+}
+
+async function open(page: Page, fixture: string) {
+  const response = await page.goto(`/login/?fixture=${fixture}`);
+  await expect(card(page)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  return response!;
+}
+
+async function expectAxe(page: Page) {
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((animation) => animation.finished)));
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations.map((violation) => ({ id: violation.id, nodes: violation.nodes.map((node) => node.target) }))).toEqual([]);
+}
+
+/** Types `code` and submits it with Continue, returning the request it sent. */
+async function submitCode(page: Page, code: string) {
+  await codeField(page).fill(code);
+  const posted = apiPost(page, '/login/api/enrolment/email-code');
+  await card(page).getByRole('button', { name: text.continue }).click();
+  return posted;
+}
+
+/** A virtual CTAP2 authenticator that verifies the user and presents automatically, as hosted-passkey.spec.ts adds. */
+async function addAuthenticator(page: Page): Promise<{ cdp: CDPSession; id: string }> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return { cdp, id: authenticatorId };
+}
+
+/** The browser's sheet ending as `name` does, before the page's scripts run, so the outcome doesn't wait on a person. */
+async function sheetEndsWith(page: Page, name: string) {
+  await page.addInitScript((errorName) => {
+    Object.defineProperty(navigator.credentials, 'create', {
+      configurable: true,
+      value: () => Promise.reject(new DOMException('The sheet ended.', errorName)),
+    });
+  }, name);
+}
+
+/** The required offer's card: the copy, Create passkey, and no "Not now". */
+async function expectRequiredOffer(page: Page) {
+  await expect(heading(page)).toHaveText(text.passkeyTitle);
+  await expect(card(page).getByRole('button', { name: text.create })).toBeVisible();
+  await expect(card(page).getByRole('button', { name: text.notNow })).toHaveCount(0);
+  await expect(card(page).getByTestId('passkey-not-now')).toHaveCount(0);
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`The enrolment email check in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    test('The card: its heading, the address, the code field, Continue and "Send a new code" counting down, focus on its heading', async ({ page }) => {
+      const seen = fetches(page);
+      const response = await open(page, 'enrolment_code');
+      expect(response.status()).toBe(200);
+
+      await expect(heading(page)).toHaveText(text.codeTitle);
+      await expect(card(page)).toContainText(text.codeBody);
+      const field = codeField(page);
+      await expect(field).toBeVisible();
+      await expect(field).toHaveValue('');
+      await expect(field).toHaveAttribute('inputmode', 'numeric');
+      await expect(field).toHaveAttribute('autocomplete', 'one-time-code');
+      await expect(card(page).getByRole('button', { name: text.continue })).toBeVisible();
+      const resend = page.getByTestId('enrolment-code-resend-button');
+      await expect(resend).toHaveText(text.resend);
+      await expect(resend).toHaveAttribute('aria-disabled', 'true');
+      await expect(page.getByTestId('enrolment-code-resend-countdown')).toBeVisible();
+      await expect(page).toHaveTitle(`${text.codeTitle} – ${TENANT}`);
+      await expect(heading(page)).toBeFocused();
+      // The step asks for nothing as it shows.
+      expect(seen).toEqual([]);
+      await expectAxe(page);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    });
+
+    test('A pasted code is accepted with its spaces stripped, never sent on its own, and Continue goes to the Factor choice', async ({ page, context }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await open(page, 'enrolment_code');
+      const seen = fetches(page);
+
+      const field = codeField(page);
+      await field.focus();
+      await page.evaluate(() => navigator.clipboard.writeText('246 810'));
+      await page.keyboard.press('ControlOrMeta+V');
+      await expect(field).toHaveValue(ENROLMENT_CODE);
+      // Typed spaces are stripped too.
+      await field.fill('');
+      await field.pressSequentially(' 24 68 10 ');
+      await expect(field).toHaveValue(ENROLMENT_CODE);
+      // A full code sends nothing until Continue or Enter.
+      await page.waitForTimeout(300);
+      expect(seen).toEqual([]);
+
+      const posted = apiPost(page, '/login/api/enrolment/email-code');
+      await field.press('Enter');
+      const request = await posted;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 3, code: ENROLMENT_CODE });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(ENROLMENT_CODE_CSRF);
+
+      await expect(heading(page)).toHaveText(text.choiceTitle);
+      expect(seen.map((r) => new URL(r.url()).pathname)).toEqual(['/login/api/enrolment/email-code']);
+    });
+
+    test('An empty field sends nothing', async ({ page }) => {
+      await open(page, 'enrolment_code');
+      const seen = fetches(page);
+      await card(page).getByRole('button', { name: text.continue }).click();
+      await page.waitForTimeout(300);
+      expect(seen).toEqual([]);
+      await expect(heading(page)).toHaveText(text.codeTitle);
+    });
+
+    test('A wrong code shows the attempts left on the field, which is emptied and focused', async ({ page }) => {
+      await open(page, 'enrolment_code');
+
+      expect((await submitCode(page, '123456')).postDataJSON()).toEqual({ stepVersion: 3, code: '123456' });
+      const field = codeField(page);
+      await expect(card(page)).toContainText(text.incorrect4);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(field).toHaveAccessibleDescription(text.incorrect4);
+      await expect(field).toHaveValue('');
+      await expect(field).toBeFocused();
+      await expect(page).toHaveTitle(`Error: ${text.codeTitle} – ${TENANT}`);
+      await expectAxe(page);
+
+      await submitCode(page, LAST_ATTEMPT_CODE);
+      await expect(card(page)).toContainText(text.incorrect1);
+      await expect(card(page)).not.toContainText(text.incorrect4);
+    });
+
+    test('An expired code and too many attempts each show their own message', async ({ page }) => {
+      await open(page, 'enrolment_code');
+
+      await submitCode(page, EXPIRED_CODE);
+      await expect(codeField(page)).toHaveAccessibleDescription(text.expired);
+      await expectAxe(page);
+
+      await submitCode(page, EXHAUSTED_CODE);
+      await expect(codeField(page)).toHaveAccessibleDescription(text.exhausted);
+      await expect(card(page)).not.toContainText(text.expired);
+      await expectAxe(page);
+    });
+
+    test('A wrong code over the limit shows the limited answer', async ({ page }) => {
+      await open(page, 'enrolment_code');
+      await submitCode(page, LIMITED_CODE);
+      await expect(heading(page)).toHaveText(text.genericErrorTitle);
+    });
+
+    test('"Send a new code" waits out its countdown, then asks again and announces "New code sent" once', async ({ page }) => {
+      await page.clock.install();
+      await open(page, 'enrolment_code');
+
+      const resend = page.getByTestId('enrolment-code-resend-button');
+      const countdown = page.getByTestId('enrolment-code-resend-countdown');
+      await expect(resend).toHaveAttribute('aria-disabled', 'true');
+      // The countdown is outside every live region.
+      expect(await countdown.evaluate((element) => element.closest('[role="status"], [role="alert"], [aria-live]') === null)).toBe(true);
+
+      // A click while it counts down does nothing, and focus stays.
+      const seen = fetches(page);
+      await resend.focus();
+      // Playwright treats aria-disabled as disabled and would wait for it: the click is forced, as a user's would land.
+      await resend.click({ force: true });
+      await expect(resend).toBeFocused();
+      expect(seen).toEqual([]);
+
+      await page.clock.runFor(30_000);
+      await expect(resend).not.toHaveAttribute('aria-disabled', 'true');
+      await expect(countdown).toHaveCount(0);
+      const resent = apiPost(page, '/login/api/enrolment/email-code/resend');
+      await resend.click();
+      const request = await resent;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 3 });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(ENROLMENT_CODE_CSRF);
+      await expect(resend).toHaveAttribute('aria-disabled', 'true');
+      // "New code sent" is written into its status region a moment after the answer, so it is announced.
+      await page.clock.runFor(200);
+      await expect(page.getByRole('status').filter({ hasText: text.codeSent })).toHaveCount(1);
+      await expect(heading(page)).toHaveText(text.codeTitle);
+      await expectAxe(page);
+    });
+  });
+
+  test.describe(`The Factor choice in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    test('The card: its heading, the Tenant body and one Passkey row, the whole row a button', async ({ page }) => {
+      const response = await open(page, 'enrolment_choice');
+      expect(response.status()).toBe(200);
+
+      await expect(heading(page)).toHaveText(text.choiceTitle);
+      await expect(card(page)).toContainText(text.choiceBody);
+      // The method the client has no row for is left out.
+      const buttons = card(page).getByRole('button');
+      await expect(buttons).toHaveCount(1);
+      const row = card(page).getByRole('button', { name: text.passkeyRow, exact: true });
+      await expect(row).toBeVisible();
+      await expect(row).toHaveAccessibleDescription(text.passkeyRowSubtitle);
+      await expect(row).toContainText(text.passkeyRowSubtitle);
+      await expect(row).toHaveAttribute('type', 'button');
+      await expect(page).toHaveTitle(`${text.choiceTitle} – ${TENANT}`);
+      await expect(heading(page)).toBeFocused();
+      await expectAxe(page);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    });
+
+    test('Choosing the Passkey posts the choice and shows the required Passkey offer, with no "Not now"', async ({ page }) => {
+      await open(page, 'enrolment_choice');
+
+      const chosen = apiPost(page, '/login/api/enrolment/choose');
+      // The row is chosen from the keyboard, as a button is.
+      await card(page).getByRole('button', { name: text.passkeyRow, exact: true }).focus();
+      await page.keyboard.press('Enter');
+      const request = await chosen;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 4, method: 'passkey' });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(ENROLMENT_CHOICE_CSRF);
+
+      await expectRequiredOffer(page);
+      await expectAxe(page);
+    });
+  });
+
+  test.describe(`The required Passkey offer in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    test('The card has Create passkey and no "Not now"', async ({ page }) => {
+      const response = await open(page, 'passkey_required');
+      expect(response.status()).toBe(200);
+
+      await expectRequiredOffer(page);
+      await expect(page).toHaveTitle(`${text.passkeyTitle} – ${TENANT}`);
+      await expect(heading(page)).toBeFocused();
+      await expectAxe(page);
+    });
+
+    test('Create passkey with a virtual authenticator posts the credential and goes on to "Save your recovery codes"', async ({ page }) => {
+      await addAuthenticator(page);
+      const prefetch = page.waitForResponse((response) => isApi('/login/api/passkey/options')(response.request()));
+      await open(page, 'passkey_required');
+      const optionsRequest = (await prefetch).request();
+      expect(optionsRequest.postDataJSON()).toEqual({ stepVersion: 4 });
+      expect(optionsRequest.headers()['x-gatekeep-csrf']).toBe(PASSKEY_REQUIRED_CSRF);
+
+      const created = apiPost(page, '/login/api/passkey');
+      await card(page).getByRole('button', { name: text.create }).click();
+      const body = (await created).postDataJSON();
+      expect(body.stepVersion).toBe(4);
+      expect(body.credential.type).toBe('public-key');
+      const client = JSON.parse(Buffer.from(body.credential.response.clientDataJSON, 'base64url').toString('utf8'));
+      expect(client).toMatchObject({ type: 'webauthn.create', challenge: PASSKEY_CHALLENGE });
+
+      await expect(heading(page)).toHaveText(text.recoveryCodesTitle);
+    });
+
+    test('A cancelled sheet returns to the card, still with no "Not now"', async ({ page }) => {
+      await sheetEndsWith(page, 'NotAllowedError');
+      const prefetch = page.waitForResponse((response) => isApi('/login/api/passkey/options')(response.request()));
+      await open(page, 'passkey_required');
+      await prefetch;
+
+      const refetched = page.waitForResponse((response) => isApi('/login/api/passkey/options')(response.request()));
+      await card(page).getByRole('button', { name: text.create }).click();
+      await refetched;
+      await expect(card(page).getByRole('button', { name: text.create })).not.toHaveAttribute('aria-busy', 'true');
+      await expectRequiredOffer(page);
+      await expect(card(page).getByRole('alert')).toHaveCount(0);
+      await expectAxe(page);
+    });
+
+    test('A sheet that fails another way shows the error, still with no "Not now"', async ({ page }) => {
+      await sheetEndsWith(page, 'InvalidStateError');
+      const prefetch = page.waitForResponse((response) => isApi('/login/api/passkey/options')(response.request()));
+      await open(page, 'passkey_required');
+      await prefetch;
+
+      await card(page).getByRole('button', { name: text.create }).click();
+      await expect(card(page).getByRole('alert')).toHaveText(text.failed);
+      await expectRequiredOffer(page);
+      await expect(page).toHaveTitle(`Error: ${text.passkeyTitle} – ${TENANT}`);
+      await expectAxe(page);
+    });
+  });
+}

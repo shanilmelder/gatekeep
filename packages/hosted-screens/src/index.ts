@@ -30,3 +30,6 @@ export { BlockedAccountScreen, type BlockedAccountScreenProps } from './BlockedA
 export { PasskeyOfferScreen, type PasskeyOfferScreenProps } from './PasskeyOfferScreen';
 // Story 6.2: the Recovery Codes a first Passkey issued.
 export { RecoveryCodesScreen, type RecoveryCodesScreenProps } from './RecoveryCodesScreen';
+// Story 6.5a: the enrolment email check and the Factor choice under an Always MFA policy.
+export { EnrolmentChoiceScreen, type EnrolmentChoiceScreenProps, type EnrolmentMethod } from './EnrolmentChoiceScreen';
+export { EnrolmentCodeScreen, type EnrolmentCodeScreenProps } from './EnrolmentCodeScreen';

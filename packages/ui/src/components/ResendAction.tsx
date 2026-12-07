@@ -20,6 +20,8 @@ export interface ResendActionProps {
   restartKey?: number | string;
   /** The email was just sent again: "Email sent" is announced once, through a polite status region. */
   sent?: boolean;
+  /** Story 6.5a: what is announced after a send in place of "Email sent", such as "New code sent". */
+  sentLabel?: string;
   /** A send is under way. */
   pending?: boolean;
   /** The wait, in seconds. */
@@ -38,6 +40,7 @@ export function ResendAction({
   onResend,
   restartKey,
   sent = false,
+  sentLabel,
   pending = false,
   cooldownSeconds = RESEND_COOLDOWN_SECONDS,
   className,
@@ -62,9 +65,9 @@ export function ResendAction({
   useEffect(() => {
     setStatus('');
     if (!sent) return;
-    const timer = setTimeout(() => setStatus(messages.emailSent), 100);
+    const timer = setTimeout(() => setStatus(sentLabel ?? messages.emailSent), 100);
     return () => clearTimeout(timer);
-  }, [restartKey, sent, messages]);
+  }, [restartKey, sent, sentLabel, messages]);
 
   const waiting = left > 0;
   return (

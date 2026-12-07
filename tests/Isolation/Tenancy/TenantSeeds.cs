@@ -82,6 +82,10 @@ internal static class TenantSeeds
         ("signin_transaction", (t, n) =>
             "INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at) " +
             $"VALUES ('{t}', '{n}', '{n}', sha256(convert_to('{t}{n}', 'UTF8')), '{{}}', now(), now() + interval '10 minutes')"),
+        // Story 6.5a: a User's one-time email code: its HMAC only, for a transaction it names without a foreign key.
+        ("email_code", (t, n) =>
+            "INSERT INTO email_code (tenant_id, id, user_id, purpose, transaction_id, code_hmac, key_version, created_at, expires_at) " +
+            $"VALUES ('{t}', '{n}', '{n}', 'enrolment', '{n}', sha256(convert_to('{t}{n}', 'UTF8')), 1, now(), now() + interval '10 minutes')"),
         ("signing_key", (t, n) =>
             // Retired, so it never collides with the current and next keys a real creation makes.
             "INSERT INTO signing_key (id, tenant_id, purpose, state, transit_name, transit_version, published_at, promoted_at, rotated_at, retired_at) " +

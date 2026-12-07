@@ -30,6 +30,13 @@ public enum SignInStatus
     /// Session, no step and nothing written. A wrong password for a blocked User is <see cref="Incorrect"/>, as for any User.
     /// </summary>
     Blocked,
+
+    /// <summary>
+    /// The correct password of a verified User the Tenant's MFA policy (Always) sends to enrol a first Factor, holding no Passkey
+    /// or Factor (Story 6.5a): no Session; the transaction holds the User and records <see cref="SignInSteps.EnrolmentCodeSent"/>,
+    /// and an email code went out, with <c>authentication.enrolment.required</c> and <c>authentication.email_code.sent</c>.
+    /// </summary>
+    EnrolmentRequired,
 }
 
 /// <summary>
@@ -60,7 +67,10 @@ public interface ISignIn
     /// Connection, rotating the live one <paramref name="presentedSession"/> names for the same User, records
     /// <see cref="SignInSteps.Authenticated"/> and writes <c>authentication.signin.succeeded</c>. That of an unverified
     /// User records <see cref="SignInSteps.Registered"/> with the User and credential, and sends a new verification link.
-    /// That of a blocked User (Story 5.4) is <see cref="SignInStatus.Blocked"/>, checked first, writing nothing.
+    /// That of a blocked User (Story 5.4) is <see cref="SignInStatus.Blocked"/>, checked first, writing nothing. From Story 6.5a,
+    /// that of a verified User the Tenant's MFA policy sends to enrolment is <see cref="SignInStatus.EnrolmentRequired"/>, with no
+    /// Session and an email code sent; a custody failure while issuing the code throws
+    /// <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/>, and the caller keeps nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the Password step. Nothing is kept.</exception>
     [StateChanging]

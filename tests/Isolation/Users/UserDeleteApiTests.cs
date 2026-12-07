@@ -40,9 +40,9 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     private const string Purge = "identity.user.purge";
 
     /// <summary>The User's rows as <see cref="CountsAsync"/> counts them, once <see cref="SeedEverythingAsync"/> has run.</summary>
-    private const string Everything = "2/1/1/3/1/1/1/1/8/1";
+    private const string Everything = "2/1/1/4/1/1/1/1/8/1/1";
 
-    private const string Nothing = "0/0/0/0/0/0/0/0/0/0";
+    private const string Nothing = "0/0/0/0/0/0/0/0/0/0/0";
 
     private static readonly string[] Stages = ["identity.user.purge"];
 
@@ -631,6 +631,12 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
             SELECT '{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object('seed', '{user}'),
                    now(), now() + interval '10 minutes', upper(email)
             FROM "user" WHERE tenant_id = '{tenant}' AND id = '{user}';
+            INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, enrolling_user_id)
+            VALUES ('{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object('seed', '{user}'),
+                    now(), now() + interval '10 minutes', '{user}');
+            INSERT INTO email_code (tenant_id, id, user_id, purpose, transaction_id, code_hmac, key_version, created_at, expires_at)
+            VALUES ('{tenant}', gen_random_uuid(), '{user}', 'enrolment', gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 1,
+                    now(), now() + interval '10 minutes');
             INSERT INTO connection (tenant_id, id, kind)
             SELECT '{tenant}', gen_random_uuid(), 'database'
             WHERE NOT EXISTS (SELECT 1 FROM connection WHERE tenant_id = '{tenant}' AND kind = 'database');
@@ -651,7 +657,8 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
 
     /// <summary>
     /// The User's tokens (by family or subject), families, Sessions, sign-in transactions (by their seed mark), links,
-    /// passwords, password history, Passkeys, (Story 6.2) Recovery Codes and its own row, counted, as <c>t/a/s/x/o/p/h/w/r/u</c>.
+    /// passwords, password history, Passkeys, (Story 6.2) Recovery Codes, (Story 6.5a) email codes and its own row, counted, as
+    /// <c>t/a/s/x/o/p/h/w/r/e/u</c>. From Story 6.5a one of the transactions holds the User for enrolment.
     /// </summary>
     private static Task<string> CountsAsync(AdminHost host, Guid tenant, Guid user) =>
         host.ScalarAsync<string>($"""
@@ -668,6 +675,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT count(*) FROM password_history WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM webauthn_credential WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM recovery_code WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
+              (SELECT count(*) FROM email_code WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM "user" WHERE tenant_id = '{tenant}' AND id = '{user}'))
             """);
 
@@ -686,6 +694,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT string_agg(to_jsonb(h)::text, ',' ORDER BY h.id) FROM password_history h WHERE h.tenant_id = '{tenant}' AND h.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(w)::text, ',' ORDER BY w.id) FROM webauthn_credential w WHERE w.tenant_id = '{tenant}' AND w.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(r)::text, ',' ORDER BY r.id) FROM recovery_code r WHERE r.tenant_id = '{tenant}' AND r.user_id = '{user}'),
+              (SELECT string_agg(to_jsonb(e)::text, ',' ORDER BY e.id) FROM email_code e WHERE e.tenant_id = '{tenant}' AND e.user_id = '{user}'),
               (SELECT to_jsonb(u)::text FROM "user" u WHERE u.tenant_id = '{tenant}' AND u.id = '{user}'))
             """);
 

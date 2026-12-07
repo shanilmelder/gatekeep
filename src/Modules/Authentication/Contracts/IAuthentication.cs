@@ -22,7 +22,11 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// From Story 6.1, a verified sign-up's authentication may record <see cref="PasskeyOffered"/> with it, and the offer's
 /// resolution <see cref="Passkey"/>. From Story 6.2, a created Passkey that issued the User's first Recovery Codes records
 /// <see cref="RecoveryCodesOffered"/> with <see cref="Passkey"/>, and the User's confirmation that they saved them
-/// <see cref="RecoveryCodes"/>.
+/// <see cref="RecoveryCodes"/>. From Story 6.5a, under an MFA policy of Always, a User with no Passkey or Factor records no
+/// <see cref="Authenticated"/> at first: a password sign-in records <see cref="EnrolmentCodeSent"/> after
+/// <see cref="Identifier"/>, a verified sign-up <see cref="EnrolmentChoice"/> after <see cref="Registered"/>, the confirmed code
+/// <see cref="EnrolmentChoice"/>, the chosen Passkey <see cref="PasskeyOffered"/>, and its creation <see cref="Authenticated"/>
+/// with <see cref="Passkey"/>.
 /// </summary>
 public static class SignInSteps
 {
@@ -67,6 +71,18 @@ public static class SignInSteps
 
     /// <summary>Story 6.2: the User confirmed they saved their Recovery Codes, which are never shown again.</summary>
     public const string RecoveryCodes = "recovery_codes";
+
+    /// <summary>
+    /// Story 6.5a: a correct password of a User the Tenant's MFA policy sends to enrolment: no Session, an email code sent, and
+    /// the transaction stands at "Confirm it's your email" until <see cref="EnrolmentChoice"/>.
+    /// </summary>
+    public const string EnrolmentCodeSent = "enrolment_code_sent";
+
+    /// <summary>
+    /// Story 6.5a: the enrolment's email code was confirmed, or a verified sign-up skipped it: the transaction stands at "Secure
+    /// your account" until a method is chosen.
+    /// </summary>
+    public const string EnrolmentChoice = "enrolment_choice";
 }
 
 /// <summary>
@@ -84,6 +100,10 @@ public static class SignInSteps
 /// The pending Recovery Codes (Story 6.2), as Transit ciphertext under the Tenant's <c>totp</c> key, until the User confirms
 /// them; null with none. It prints no value.
 /// </param>
+/// <param name="EnrollingUserId">
+/// The User whose first-Factor enrolment the transaction holds in place of a Session (Story 6.5a), until the enrolled Passkey
+/// starts one; null otherwise.
+/// </param>
 public sealed record SignInTransaction(
     Guid Id,
     Guid ApplicationId,
@@ -98,17 +118,37 @@ public sealed record SignInTransaction(
     Guid? SignupCredentialId = null,
     byte[]? PasskeyChallengeSha256 = null,
     DateTimeOffset? PasskeyChallengeExpiresAt = null,
-    KeyCiphertext? RecoveryCodesCiphertext = null)
+    KeyCiphertext? RecoveryCodesCiphertext = null,
+    Guid? EnrollingUserId = null)
 {
     /// <summary>Whether <paramref name="step"/> has passed.</summary>
     public bool HasPassed(string step) => CompletedSteps.Contains(step, StringComparer.Ordinal);
 
     /// <summary>
     /// Whether it stands at the Passkey offer (Story 6.1): authenticated with the offer recorded, and not yet resolved. Until
-    /// then its current step is the offer, never the redirect.
+    /// then its current step is the offer, never the redirect. From Story 6.5a, also an enrolment's chosen Passkey, which has
+    /// no Session yet (<see cref="PasskeyRequired"/>).
     /// </summary>
     public bool PasskeyOfferPending =>
-        HasPassed(SignInSteps.Authenticated) && HasPassed(SignInSteps.PasskeyOffered) && !HasPassed(SignInSteps.Passkey);
+        (HasPassed(SignInSteps.Authenticated) || EnrollingUserId is not null)
+        && HasPassed(SignInSteps.PasskeyOffered) && !HasPassed(SignInSteps.Passkey);
+
+    /// <summary>Whether the pending Passkey offer is an enrolment's (Story 6.5a): it has no "Not now".</summary>
+    public bool PasskeyRequired => PasskeyOfferPending && EnrollingUserId is not null;
+
+    /// <summary>
+    /// Whether it holds a first-Factor enrolment (Story 6.5a): a User is held in place of a Session, which no step before the
+    /// enrolled Passkey starts. Until then nothing completes the authorization request.
+    /// </summary>
+    public bool EnrolmentPending => EnrollingUserId is not null && !HasPassed(SignInSteps.Authenticated);
+
+    /// <summary>Whether it stands at "Confirm it's your email" (Story 6.5a): the code sent and not yet confirmed.</summary>
+    public bool EnrolmentCodePending =>
+        EnrolmentPending && HasPassed(SignInSteps.EnrolmentCodeSent) && !HasPassed(SignInSteps.EnrolmentChoice);
+
+    /// <summary>Whether it stands at "Secure your account" (Story 6.5a): the enrolment's method not yet chosen.</summary>
+    public bool EnrolmentChoicePending =>
+        EnrolmentPending && HasPassed(SignInSteps.EnrolmentChoice) && !HasPassed(SignInSteps.PasskeyOffered);
 
     /// <summary>
     /// Whether it stands at "Save your recovery codes" (Story 6.2): authenticated, with Recovery Codes issued and not yet

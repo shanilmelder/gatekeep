@@ -230,6 +230,12 @@ public static class RouteRegistry
         new("POST", "/login/api/passkey-signin/options", CaseKind.HostResolved),
         new("POST", "/login/api/passkey-signin", CaseKind.HostResolved),
 
+        // Story 6.5a: a first-Factor enrolment's email code, its resend and the method choice, each on the resolved Tenant's
+        // sign-in transaction.
+        new("POST", "/login/api/enrolment/email-code", CaseKind.HostResolved),
+        new("POST", "/login/api/enrolment/email-code/resend", CaseKind.HostResolved),
+        new("POST", "/login/api/enrolment/choose", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

@@ -3,13 +3,16 @@ using Gatekeep.Kernel.Persistence;
 namespace Gatekeep.Modules.Authentication.Core;
 
 /// <summary>
-/// Authentication's Tenant purge (Story 1.29): its pending sign-in transactions, and from Story 2.5 its attempt counters.
+/// Authentication's Tenant purge (Story 1.29): its pending sign-in transactions, from Story 2.5 its attempt counters, and from
+/// Story 6.5a its email codes.
 /// It runs in the Tenant's own scope, so row-level security holds it to that Tenant too, and deletes nothing of any other module (AD-1). A second run deletes nothing.
 /// </summary>
 internal sealed class AuthenticationPurge : ITenantPurge
 {
     private static readonly string[] Statements =
     [
+        // Story 6.5a: an email code names its User and transaction.
+        "DELETE FROM email_code WHERE tenant_id = @tenant_id",
         "DELETE FROM signin_transaction WHERE tenant_id = @tenant_id",
         "DELETE FROM tenant_attempt WHERE tenant_id = @tenant_id",
     ];
@@ -62,7 +65,8 @@ internal sealed class AuthenticationPurge : ITenantPurge
     }
 
     /// <summary>
-    /// Story 5.5 (AD-30): every sign-in transaction of the given deleted Users: one whose sign-up made one of them, one that
+    /// Story 5.5 (AD-30): every sign-in transaction of the given deleted Users: one whose sign-up made one of them, (Story 6.5a)
+    /// one whose enrolment holds one of them, and their email codes, one that
     /// authenticated one of <paramref name="sessionIds"/> (their Sessions, which Sessions read before deleting them), and one
     /// whose identifier is one of <paramref name="emails"/>, compared case-insensitively. Identity and Sessions name them, so
     /// this reads nothing of their tables. A second run deletes nothing.
@@ -86,12 +90,22 @@ internal sealed class AuthenticationPurge : ITenantPurge
             return;
         }
 
+        // Story 6.5a: a deleted User's email codes, which reference the User.
+        await using (var codes = context.CreateCommand())
+        {
+            codes.CommandText = "DELETE FROM email_code WHERE tenant_id = @tenant_id AND user_id = ANY (@user_ids)";
+            Add(codes, "tenant_id", tenantId);
+            Add(codes, "user_ids", userIds.ToArray());
+            await codes.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         await using var command = context.CreateCommand();
         command.CommandText =
             """
             DELETE FROM signin_transaction
             WHERE tenant_id = @tenant_id
               AND (signup_user_id = ANY (@user_ids)
+                   OR enrolling_user_id = ANY (@user_ids)
                    OR authenticated_session_id = ANY (@session_ids)
                    OR lower(identifier) IN (SELECT lower(e) FROM unnest(@identifiers) AS e))
             """;

@@ -166,6 +166,24 @@ public static class ProtocolContract
     /// </summary>
     public const string PasskeySignInPath = "/login/api/passkey-signin";
 
+    /// <summary>
+    /// "Continue" at "Confirm it's your email" (Story 6.5a): <c>{stepVersion, code}</c>, answered with "Secure your account" for
+    /// the right code, else the step again with its error. Wrong codes count under <see cref="EmailCodeLimits"/>.
+    /// </summary>
+    public const string EnrolmentCodePath = "/login/api/enrolment/email-code";
+
+    /// <summary>
+    /// "Send a new code" at "Confirm it's your email" (Story 6.5a): <c>{stepVersion}</c>, answered with the step again, alike
+    /// whatever any limit did.
+    /// </summary>
+    public const string EnrolmentCodeResendPath = "/login/api/enrolment/email-code/resend";
+
+    /// <summary>
+    /// A method chosen at "Secure your account" (Story 6.5a): <c>{stepVersion, method}</c>, answered with that method's
+    /// enrolment: for <c>passkey</c>, the Passkey offer with <c>required</c> and no "Not now".
+    /// </summary>
+    public const string EnrolmentChoosePath = "/login/api/enrolment/choose";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -418,6 +436,27 @@ public sealed record PasskeySignInLimits(
         "signin.passkey.source", Gatekeep.Kernel.Limits.SecurityLimits.PasskeySignInSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
 
     public static PasskeySignInLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits Hosted Login's wrong enrolment email codes count under (Story 6.5a, NFR-6), counted after the check, per source
+/// then per Tenant, never by account; past either the answer is 429. "Send a new code" counts under them too, and past them it
+/// sends nothing but answers alike. The code's own 5 attempts bound each code. The defaults are <see cref="Default"/>, from
+/// <c>SecurityLimits</c>; a host registers its own only to test them.
+/// </summary>
+public sealed record EmailCodeLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Source)
+{
+    /// <summary>Wrong email codes per Tenant: <c>signin.email_code.tenant</c>, 1,200 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "signin.email_code.tenant", Gatekeep.Kernel.Limits.SecurityLimits.EmailCodeTenantFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    /// <summary>Wrong email codes per source: <c>signin.email_code.source</c>, 30 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy SourcePolicy = new(
+        "signin.email_code.source", Gatekeep.Kernel.Limits.SecurityLimits.EmailCodeSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    public static EmailCodeLimits Default { get; } = new(TenantPolicy, SourcePolicy);
 }
 
 /// <summary>

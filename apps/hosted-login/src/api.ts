@@ -1,6 +1,7 @@
 // Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3): Continue, Keep going, sign-up's, the Password step's, reset's,
 // Log out and Set password, from Story 6.1 the Passkey offer's, from Story 6.2 the Recovery Codes' reveal and Continue, and
-// from Story 6.3 Passkey sign-in's options and assertion at Login. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
+// from Story 6.3 Passkey sign-in's options and assertion at Login, and from Story 6.5a the enrolment email check's code and
+// "Send a new code" and the Factor choice. Each is a same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers
 // with a step, which the client renders as it renders the page's own; only the Recovery Codes' reveal may answer with the codes
 // instead, which the client keeps in memory only. The browser sends the Origin and the HttpOnly
 // transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
@@ -73,6 +74,11 @@ export const PASSKEY_SIGNIN_PATH = '/login/api/passkey-signin';
 export const RECOVERY_CODES_PATH = '/login/api/recovery-codes';
 export const RECOVERY_CODES_CONFIRM_PATH = '/login/api/recovery-codes/confirm';
 
+/** Story 6.5a: the enrolment email check's Continue and "Send a new code", and the Factor choice. */
+export const ENROLMENT_CODE_PATH = '/login/api/enrolment/email-code';
+export const ENROLMENT_CODE_RESEND_PATH = '/login/api/enrolment/email-code/resend';
+export const ENROLMENT_CHOOSE_PATH = '/login/api/enrolment/choose';
+
 /** The number of Recovery Codes in a set, and the shape each is shown in (Story 6.2). */
 export const RECOVERY_CODE_COUNT = 8;
 const RECOVERY_CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
@@ -107,7 +113,10 @@ type ApiPath =
   | typeof PASSKEY_SIGNIN_OPTIONS_PATH
   | typeof PASSKEY_SIGNIN_PATH
   | typeof RECOVERY_CODES_PATH
-  | typeof RECOVERY_CODES_CONFIRM_PATH;
+  | typeof RECOVERY_CODES_CONFIRM_PATH
+  | typeof ENROLMENT_CODE_PATH
+  | typeof ENROLMENT_CODE_RESEND_PATH
+  | typeof ENROLMENT_CHOOSE_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -270,4 +279,19 @@ export async function postRecoveryCodesReveal(stepVersion: number, csrfToken: st
 /** Story 6.2: "Save your recovery codes"' Continue, with whether the saved box is ticked. */
 export function postRecoveryCodesConfirm(stepVersion: number, saved: boolean, csrfToken: string, tenant: string): Promise<Step> {
   return post(RECOVERY_CODES_CONFIRM_PATH, { stepVersion, saved }, csrfToken, tenant);
+}
+
+/** Story 6.5a: the enrolment email check's Continue: the code as typed, its whitespace already stripped. */
+export function postEnrolmentCode(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(ENROLMENT_CODE_PATH, { stepVersion, code }, csrfToken, tenant);
+}
+
+/** Story 6.5a: "Send a new code". The answer is the same step, resent, whatever the server did. */
+export function postEnrolmentCodeResend(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(ENROLMENT_CODE_RESEND_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.5a: a Factor choice's row: the method to enrol, such as `passkey`. */
+export function postEnrolmentChoose(stepVersion: number, method: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(ENROLMENT_CHOOSE_PATH, { stepVersion, method }, csrfToken, tenant);
 }

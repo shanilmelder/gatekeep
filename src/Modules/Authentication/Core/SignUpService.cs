@@ -28,7 +28,8 @@ internal sealed class SignUpService(
     IDirectory directory,
     ITenants tenants,
     IJobEnqueuer enqueuer,
-    IPasswordHashGate gate) : ISignUp
+    IPasswordHashGate gate,
+    EnrolmentGate enrolment) : ISignUp
 {
     /// <summary>A password sign-up's one authentication method (RFC 8176).</summary>
     private static readonly IReadOnlyList<string> PasswordAmr = ["pwd"];
@@ -77,6 +78,21 @@ internal sealed class SignUpService(
         RETURNING step_version
         """;
 
+    // Story 6.5a: a User the Tenant's MFA policy sends to enrolment records no authentication and no Session: the transaction
+    // holds the User, and stands at "Secure your account" when the email was just verified, else (verification off) at
+    // "Confirm it's your email". The same guards as RecordAuthenticated.
+    private const string RecordEnrolling =
+        """
+        UPDATE signin_transaction
+        SET completed_steps = array_append(completed_steps, @enrolment_step), enrolling_user_id = @user_id,
+            step_version = step_version + 1, expires_at = @expires_at
+        WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL
+          AND @registered = ANY (completed_steps) AND NOT (@step = ANY (completed_steps)) AND NOT (@choice = ANY (completed_steps))
+          AND NOT (@sent = ANY (completed_steps))
+          AND signup_user_id = @user_id AND signup_credential_id = @credential_id
+        RETURNING step_version
+        """;
+
     private const string Slide =
         """
         UPDATE signin_transaction
@@ -92,6 +108,7 @@ internal sealed class SignUpService(
     private readonly ITenants _tenants = tenants ?? throw new ArgumentNullException(nameof(tenants));
     private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
     private readonly IPasswordHashGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+    private readonly EnrolmentGate _enrolment = enrolment ?? throw new ArgumentNullException(nameof(enrolment));
 
     public async Task<SignupPolicy> ReadPolicyAsync(CommandContext context, Guid? applicationId, CancellationToken cancellationToken)
     {
@@ -257,9 +274,15 @@ internal sealed class SignUpService(
         // Story 5.4: an unverified User an Admin blocked, signing up again on a Dev Tenant with verification off, gets no
         // Session: the transaction stays at Registered, and its Continue answers Blocked account.
         // Story 6.1: an email verification turned off verified nothing, so no Passkey is offered.
-        if (await AuthenticateAsync(
-                context, tenantId, transaction.Id, registered.UserId, registered.CredentialId, connection.Id, presentedSession, offerPasskey: false, cancellationToken)
-            is not (_, { } session, var authenticatedVersion, var authenticatedUntil))
+        var authenticated = await AuthenticateAsync(
+            context, tenantId, transaction.Id, registered.UserId, registered.CredentialId, connection.Id, presentedSession, offerPasskey: false, cancellationToken, emailVerified: false);
+        if (authenticated.Enrolling)
+        {
+            // Story 6.5a: the Tenant's MFA policy sends the User to enrol first, with no Session.
+            return new SignUpResult(SignUpStatus.EnrolmentRequired, [], authenticated.StepVersion, authenticated.ExpiresAt);
+        }
+
+        if (authenticated is not (_, { } session, var authenticatedVersion, var authenticatedUntil, _))
         {
             return new SignUpResult(SignUpStatus.Registered, [], stepVersion, expiresAt);
         }
@@ -314,7 +337,13 @@ internal sealed class SignUpService(
             var offer = credential.UserVerified && await OffersPasskeyAsync(context, tenantId, cancellationToken);
             var authenticated = await AuthenticateAsync(
                 context, tenantId, transaction.Id, userId, credentialId, connection.Id, presentedSession, offer, cancellationToken);
-            if (authenticated is not (_, { } session, var stepVersion, var expiresAt))
+            if (authenticated.Enrolling)
+            {
+                // Story 6.5a: the Tenant's MFA policy sends the User to enrol first, with no Session.
+                return new ContinuedSignUp(authenticated.StepVersion, authenticated.ExpiresAt, null, Blocked: false, EnrolmentRequired: true);
+            }
+
+            if (authenticated is not (_, { } session, var stepVersion, var expiresAt, _))
             {
                 // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
                 return new ContinuedSignUp(
@@ -359,7 +388,13 @@ internal sealed class SignUpService(
             var offer = await OffersPasskeyAsync(context, tenantId, cancellationToken);
             var authenticated = await AuthenticateAsync(
                 context, tenantId, live.Id, userId, credentialId, connection.Id, presentedSession, offer, cancellationToken);
-            if (authenticated is not (_, { } session, var stepVersion, _))
+            if (authenticated.Enrolling)
+            {
+                // Story 6.5a: the Tenant's MFA policy sends the User to enrol first, with no Session.
+                return new LinkVerification(true, null, Blocked: false, authenticated.StepVersion, EnrolmentRequired: true);
+            }
+
+            if (authenticated is not (_, { } session, var stepVersion, _, _))
             {
                 // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
                 return new LinkVerification(true, null, Blocked: authenticated.Hold == SessionHold.Blocked);
@@ -412,9 +447,13 @@ internal sealed class SignUpService(
     /// <see cref="SignInSteps.Authenticated"/>, with (Story 6.1) <see cref="SignInSteps.PasskeyOffered"/> when
     /// <paramref name="offerPasskey"/>, in one command. Story 5.4: no Session, starting nothing, for a User an Admin
     /// blocked, or (Story 5.5) deleted, with the hold saying which; the User's row is held until the caller's transaction
-    /// ends, so a Block or Delete running meanwhile ends the Session.
+    /// ends, so a Block or Delete running meanwhile ends the Session. Story 6.5a: under an MFA policy of Always, a User with no
+    /// Passkey or Factor gets no Session either: the transaction holds the User at <see cref="SignInSteps.EnrolmentChoice"/>,
+    /// with <c>authentication.enrolment.required</c>, and <c>Enrolling</c> says so. With <paramref name="emailVerified"/> false (a
+    /// Dev Tenant's verification off), nothing proved the email, so it stands at <see cref="SignInSteps.EnrolmentCodeSent"/>
+    /// instead and an email code goes out.
     /// </summary>
-    private async Task<(SessionHold Hold, StartedSession? Session, int StepVersion, DateTimeOffset ExpiresAt)> AuthenticateAsync(
+    private async Task<(SessionHold Hold, StartedSession? Session, int StepVersion, DateTimeOffset ExpiresAt, bool Enrolling)> AuthenticateAsync(
         CommandContext context,
         Guid tenantId,
         Guid transactionId,
@@ -423,12 +462,40 @@ internal sealed class SignUpService(
         Guid connectionId,
         Secret<string>? presentedSession,
         bool offerPasskey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool emailVerified = true)
     {
         var hold = await _identity.HoldForSessionAsync(context, userId, cancellationToken);
         if (hold != SessionHold.Allowed)
         {
-            return (hold, null, 0, default);
+            return (hold, null, 0, default, false);
+        }
+
+        if (await _enrolment.RequiresAsync(context, tenantId, userId, cancellationToken))
+        {
+            var enrollingUntil = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
+            var enrollingVersion = await StepAsync(
+                context,
+                RecordEnrolling,
+                "The sign-in transaction can't hold its enrolment.",
+                cancellationToken,
+                ("tenant_id", tenantId),
+                ("id", transactionId),
+                ("step", SignInSteps.Authenticated),
+                ("choice", SignInSteps.EnrolmentChoice),
+                ("sent", SignInSteps.EnrolmentCodeSent),
+                ("enrolment_step", emailVerified ? SignInSteps.EnrolmentChoice : SignInSteps.EnrolmentCodeSent),
+                ("registered", SignInSteps.Registered),
+                ("user_id", userId),
+                ("credential_id", credentialId),
+                ("expires_at", enrollingUntil));
+            await _enrolment.RecordRequiredAsync(context, userId, cancellationToken);
+            if (!emailVerified)
+            {
+                await _enrolment.SendCodeAsync(context, userId, transactionId, cancellationToken);
+            }
+
+            return (SessionHold.Allowed, null, enrollingVersion, enrollingUntil, true);
         }
 
         var session = await _sessions.StartOrRotateAsync(
@@ -449,7 +516,7 @@ internal sealed class SignUpService(
             ("user_id", userId),
             ("credential_id", credentialId),
             ("expires_at", expiresAt));
-        return (SessionHold.Allowed, session, stepVersion, expiresAt);
+        return (SessionHold.Allowed, session, stepVersion, expiresAt, false);
     }
 
     /// <summary>The verification email, enqueued in the caller's command, with the link as the job's Transit-encrypted credential.</summary>

@@ -87,4 +87,34 @@ public static class AuthenticationEvents
         "A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User.",
         AuditOutcome.Failure,
         TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when the Tenant's MFA policy sends a User with no Passkey or Factor to enrol one, after their password or their
+    /// verified sign-up (Story 6.5a, FR-25), in place of a Session. Actor and target are the User; it holds no detail.
+    /// </summary>
+    public static readonly AuditEventDefinition EnrolmentRequired = new(
+        new AuditTypeCode("authentication.enrolment.required"),
+        "The Tenant's MFA policy sent a User with no Passkey or Factor to enrol one before any Session. The User is Actor and target.",
+        AuditOutcome.Success,
+        TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a one-time email code is issued and its email queued (Story 6.5a): anonymous, the target the User, with no
+    /// detail. The code is only in the email job's Transit-encrypted credential.
+    /// </summary>
+    public static readonly AuditEventDefinition EmailCodeSent = new(
+        new AuditTypeCode("authentication.email_code.sent"),
+        "A one-time email code was issued and its email queued. Anonymous; the target is the User. The code isn't in the event.",
+        AuditOutcome.Success,
+        TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a one-time email code is spent by its fifth wrong attempt (Story 6.5a), and only then: anonymous, the target
+    /// the User, with no detail. A wrong code with attempts left writes nothing.
+    /// </summary>
+    public static readonly AuditEventDefinition EmailCodeFailed = new(
+        new AuditTypeCode("authentication.email_code.failed"),
+        "A one-time email code was spent by too many wrong attempts. Anonymous; the target is the User.",
+        AuditOutcome.Failure,
+        TenantLogClass.SignIn);
 }

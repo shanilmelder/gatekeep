@@ -168,7 +168,9 @@ internal static class SignInStepResponses
     public const string InvalidRequest = "invalid_request";
 
     /// <summary>
-    /// The transaction's current step, from the steps it records as passed: (Story 6.1) the Passkey offer while it is pending;
+    /// The transaction's current step, from the steps it records as passed: (Story 6.5a) while an enrolment holds its User,
+    /// "Confirm it's your email" with <paramref name="attemptsLeft"/>, then "Secure your account"; (Story 6.1) the Passkey offer
+    /// while it is pending, required for an enrolment;
     /// (Story 6.2) "Save your recovery codes" while a first enrolment's codes are unconfirmed;
     /// once authenticated, the redirect that resumes the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
     /// required; at Signup, Signup with <paramref name="policy"/>; after a reset request, the neutral confirmation with "Back
@@ -189,14 +191,29 @@ internal static class SignInStepResponses
         string? email = null,
         IReadOnlyList<string>? rules = null,
         bool resent = false,
-        bool credentialStep = false)
+        bool credentialStep = false,
+        int? attemptsLeft = null)
     {
         var expiresIn = ExpiresIn(transaction.ExpiresAt, now);
+
+        // Story 6.5a: an enrolment holds its User with no Session: the email code, then the method choice, then the method's
+        // enrolment, a required Passkey offer.
+        if (transaction.EnrolmentCodePending)
+        {
+            return StepResponse.EnrolmentCode(
+                tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), transaction.Identifier, error, attemptsLeft, resent);
+        }
+
+        if (transaction.EnrolmentChoicePending)
+        {
+            return StepResponse.EnrolmentChoice(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), EnrolmentMethods.Available);
+        }
 
         // Story 6.1: a verified sign-up stands at the Passkey offer until it is resolved, never at the redirect.
         if (transaction.PasskeyOfferPending)
         {
-            return StepResponse.Passkey(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
+            return StepResponse.Passkey(
+                tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, required: transaction.PasskeyRequired);
         }
 
         // Story 6.2: a first enrolment's Recovery Codes stand until the User confirms them, never the redirect. No code here.
@@ -333,9 +350,11 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         var binding = SignInCookies.Read(http, ProtocolContract.TransactionCookie);
         var transaction = binding is null ? null : await services.Authentication.FindAsync(context, binding, cancellationToken);
 
-        // Story 6.1: a resume can't skip the Passkey offer, nor (Story 6.2) unconfirmed Recovery Codes. The transaction stays
-        // bound, and the browser goes back to Login, which shows the step until it is done.
-        if (transaction is { CompletedAt: null } && (transaction.PasskeyOfferPending || transaction.RecoveryCodesPending)
+        // Story 6.1: a resume can't skip the Passkey offer, nor (Story 6.2) unconfirmed Recovery Codes, nor (Story 6.5a) a
+        // pending enrolment, which has no Session. The transaction stays bound, and the browser goes back to Login, which shows
+        // the step until it is done.
+        if (transaction is { CompletedAt: null }
+            && (transaction.EnrolmentPending || transaction.PasskeyOfferPending || transaction.RecoveryCodesPending)
             && transaction.ApplicationId == request.ApplicationId
             && !transaction.IsExpiredAt(services.Time.GetUtcNow()))
         {
@@ -345,6 +364,7 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         SignInCookies.Clear(http, ProtocolContract.TransactionCookie);
 
         if (transaction is null
+            || transaction.EnrolmentPending
             || transaction.PasskeyOfferPending
             || transaction.RecoveryCodesPending
             || transaction.CompletedAt is not null
@@ -461,6 +481,11 @@ internal static partial class LoginEndpoints
         // Story 6.2: "Save your recovery codes" after a first enrolment.
         endpoints.MapPost(ProtocolContract.RecoveryCodesPath, (RequestDelegate)RecoveryCodesRevealAsync);
         endpoints.MapPost(ProtocolContract.RecoveryCodesConfirmPath, (RequestDelegate)RecoveryCodesConfirmAsync);
+
+        // Story 6.5a: a first-Factor enrolment's email code and method choice.
+        endpoints.MapPost(ProtocolContract.EnrolmentCodePath, (RequestDelegate)EnrolmentCodeAsync);
+        endpoints.MapPost(ProtocolContract.EnrolmentCodeResendPath, (RequestDelegate)EnrolmentCodeResendAsync);
+        endpoints.MapPost(ProtocolContract.EnrolmentChoosePath, (RequestDelegate)EnrolmentChooseAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -1110,8 +1135,19 @@ internal static partial class LoginEndpoints
             return;
         }
 
-        var result = await login.Services.SignUp.SignUpAsync(
-            context, transaction, email, password, acceptTerms, SignInCookies.Read(http, ProtocolContract.SessionCookie), login.Cancellation);
+        SignUpResult result;
+        try
+        {
+            result = await login.Services.SignUp.SignUpAsync(
+                context, transaction, email, password, acceptTerms, SignInCookies.Read(http, ProtocolContract.SessionCookie), login.Cancellation);
+        }
+        catch (KeyCustodyException e)
+        {
+            // Story 6.5a: an enrolment's email code couldn't be issued. Nothing is committed.
+            await login.CustodyFailedAsync(e);
+            return;
+        }
+
         var now = login.Services.Time.GetUtcNow();
 
         switch (result.Status)
@@ -1139,6 +1175,20 @@ internal static partial class LoginEndpoints
                 await login.AnswerAsync(StatusCodes.Status200OK, next);
                 return;
             }
+
+            case SignUpStatus.EnrolmentRequired:
+                // Story 6.5a: the Tenant's MFA policy sends the User to enrol a first Factor, with no Session or cookie. With
+                // verification off nothing proved the email, so its code check comes first.
+                await scope.CommitAsync(login.Cancellation);
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK,
+                    StepResponse.EnrolmentCode(
+                        login.Tenant.Name,
+                        result.StepVersion,
+                        SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
+                        SignInCsrf.Derive(binding),
+                        email));
+                return;
 
             case SignUpStatus.Authenticated when result.Session is { } session:
                 await scope.CommitAsync(login.Cancellation);
@@ -1207,12 +1257,37 @@ internal static partial class LoginEndpoints
             return;
         }
 
-        var result = await login.Services.SignIn.SignInAsync(
-            context, transaction, password, SignInCookies.Read(http, ProtocolContract.SessionCookie), login.Cancellation);
+        SignInResult result;
+        try
+        {
+            result = await login.Services.SignIn.SignInAsync(
+                context, transaction, password, SignInCookies.Read(http, ProtocolContract.SessionCookie), login.Cancellation);
+        }
+        catch (KeyCustodyException e)
+        {
+            // Story 6.5a: an enrolment's email code couldn't be issued. Nothing is committed.
+            await login.CustodyFailedAsync(e);
+            return;
+        }
+
         var now = login.Services.Time.GetUtcNow();
 
         switch (result.Status)
         {
+            case SignInStatus.EnrolmentRequired:
+                // Story 6.5a: the Tenant's MFA policy sends the User to enrol a first Factor, with no Session or cookie. The
+                // email code went out by the email job; the step never holds it.
+                await scope.CommitAsync(login.Cancellation);
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK,
+                    StepResponse.EnrolmentCode(
+                        login.Tenant.Name,
+                        result.StepVersion,
+                        SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
+                        SignInCsrf.Derive(binding),
+                        transaction.Identifier));
+                return;
+
             case SignInStatus.Authenticated when result.Session is { } session:
                 await scope.CommitAsync(login.Cancellation);
                 SignInCookies.SetSession(http, session.Token, session.AbsoluteExpiresAt, login.Services.Time.GetUtcNow());
@@ -1378,6 +1453,21 @@ internal static partial class LoginEndpoints
             return;
         }
 
+        if (continued.EnrolmentRequired)
+        {
+            // Story 6.5a: the Tenant's MFA policy sends the User to enrol a first Factor, with no Session or cookie.
+            await scope.CommitAsync(login.Cancellation);
+            await login.AnswerAsync(
+                StatusCodes.Status200OK,
+                StepResponse.EnrolmentChoice(
+                    login.Tenant.Name,
+                    continued.StepVersion,
+                    SignInStepResponses.ExpiresIn(continued.ExpiresAt, login.Services.Time.GetUtcNow()),
+                    SignInCsrf.Derive(binding),
+                    EnrolmentMethods.Available));
+            return;
+        }
+
         if (continued.Session is not { } session)
         {
             await login.AnswerCurrentAsync(context, transaction, binding, VerifyEmailErrors.NotVerifiedYet);
@@ -1454,6 +1544,11 @@ internal static partial class LoginEndpoints
         {
             // Story 5.4: the email is verified, but an Admin blocked the User: no Session, Blocked account.
             step = StepResponse.Blocked(login.Tenant.Name);
+        }
+        else if (verification.EnrolmentRequired && transaction is not null)
+        {
+            // Story 6.5a: no Session yet. Continue goes to Login, which shows "Secure your account".
+            step = StepResponse.EmailVerified(login.Tenant.Name, ProtocolContract.LoginPath);
         }
         else if (verification.Session is { } session && transaction is not null)
         {
@@ -1676,11 +1771,12 @@ internal static partial class LoginEndpoints
             string? error = null,
             string? email = null,
             IReadOnlyList<string>? rules = null,
-            bool resent = false)
+            bool resent = false,
+            int? attemptsLeft = null)
         {
             var policy = await Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, Cancellation);
             return SignInStepResponses.Current(
-                Tenant, transaction, binding, Services.Time.GetUtcNow(), TraceId, policy, error, email, rules, resent, Services.CredentialStepOffered);
+                Tenant, transaction, binding, Services.Time.GetUtcNow(), TraceId, policy, error, email, rules, resent, Services.CredentialStepOffered, attemptsLeft);
         }
 
         /// <summary>Answers the transaction's current step, writing nothing.</summary>
@@ -1716,6 +1812,37 @@ internal static partial class LoginEndpoints
                     ? await Services.Limiter.AttemptAsync(count, perTenant, AuthenticationContract.TenantSubject, Cancellation)
                     : RateLimitDecision.Allow;
                 await scope.CommitAsync(Cancellation);
+            }
+
+            if (tenantDecision.Allowed && sourceDecision.Allowed)
+            {
+                return null;
+            }
+
+            var policy = tenantDecision.Allowed ? perSource : perTenant;
+            Services.Logger?.LogInformation("A Hosted Login request was refused under {Policy}.", policy.Code);
+            return TimeSpan.FromTicks(Math.Max(tenantDecision.RetryAfter.Ticks, sourceDecision.RetryAfter.Ticks));
+        }
+
+        /// <summary>
+        /// Whether this request would be refused under <paramref name="perSource"/> or <paramref name="perTenant"/> (Story 6.5a),
+        /// counting nothing: the attempt is counted as <see cref="LimitAsync"/> counts it, in its own scope, which is then rolled
+        /// back. Null when both would allow it; otherwise how long until both would.
+        /// </summary>
+        public async Task<TimeSpan?> OverLimitAsync(RateLimitPolicy perTenant, RateLimitPolicy perSource)
+        {
+            var source = TokenEndpoint.Source(Http);
+            RateLimitDecision tenantDecision;
+            RateLimitDecision sourceDecision;
+            await using (var scope = await TenantScope.BeginAsync(Services.Database.Source, Tenant.TenantId, Cancellation))
+            {
+                var count = scope.CreateCommandContext();
+                sourceDecision = await Services.Limiter.AttemptAsync(count, perSource, source, Cancellation);
+                tenantDecision = sourceDecision.Allowed
+                    ? await Services.Limiter.AttemptAsync(count, perTenant, AuthenticationContract.TenantSubject, Cancellation)
+                    : RateLimitDecision.Allow;
+
+                // Not committed: disposing the scope rolls the trial count back.
             }
 
             if (tenantDecision.Allowed && sourceDecision.Allowed)

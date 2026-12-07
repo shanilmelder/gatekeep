@@ -49,6 +49,9 @@ export { TickList, type TickListProps } from './components/TickList';
 export { RecoveryCodeList, type RecoveryCodeListProps } from './components/RecoveryCodeList';
 // Story 6.3: Login's divider before "Sign in with a passkey".
 export { OrDivider, type OrDividerProps } from './components/OrDivider';
+// Story 6.5a: the enrolment email check's code field, and the Factor choice's rows.
+export { CodeInput, type CodeInputProps } from './components/CodeInput';
+export { MethodRow, type MethodRowProps } from './components/MethodRow';
 
 // Sign-up (Story 4.7): the inline link-styled action, the password strength meter, "Resend email" with its countdown,
 // and the password rules a browser can check, which the Admin Dashboard's policy preview lists too.
