@@ -108,7 +108,7 @@ public sealed class ObjectLockFixture : IAsyncLifetime
             """;
         await _container.CopyAsync(Encoding.UTF8.GetBytes(policy), PolicyFile);
         var readerPolicy = $$"""
-            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:ListBucket"],"Resource":["arn:aws:s3:::{{Bucket}}","arn:aws:s3:::{{Bucket}}/*","arn:aws:s3:::{{RestoreBucketPrefix}}*","arn:aws:s3:::{{RestoreBucketPrefix}}*/*"]}]}
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::{{Bucket}}","arn:aws:s3:::{{Bucket}}/*","arn:aws:s3:::{{RestoreBucketPrefix}}*","arn:aws:s3:::{{RestoreBucketPrefix}}*/*"]}]}
             """;
         await _container.CopyAsync(Encoding.UTF8.GetBytes(readerPolicy), ReaderPolicyFile);
 
@@ -170,7 +170,7 @@ public sealed class ObjectLockFixture : IAsyncLifetime
     public async Task<string> NewBucketAsync()
     {
         var name = RestoreBucketPrefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
-        await McAsync("mb", $"local/{name}");
+        await McAsync("mb", "--with-versioning", $"local/{name}");
         return name;
     }
 

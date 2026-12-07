@@ -2,9 +2,9 @@
 title: 'Story 12.2: Restore a Deployment onto clean hardware'
 type: 'feature'
 created: '2026-12-07'
-status: 'in-progress'
+status: 'in-review'
 baseline_revision: 'c6ea1009b85c91a4d9bca8ed12d43fa3bd06a8a6'
-review_loop_iteration: 0
+review_loop_iteration: 1
 followup_review_recommended: false
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-12-context.md'
@@ -189,7 +189,60 @@ deferred: []
 - **2026-12-07, implementation.** The `restore` service gets only the secrets `gatekeep restore` reads (`gk_cli`'s password, the cli AppRole and the alert token), not every `cli` secret. The `restore-set` volume is declared in the overlay, so `compose.yaml` is unchanged.
 - **2026-12-07, implementation.** The `deployment_restore` row also checks its shape: `label` must be a backup label, and pending needs a label and `pending_since`.
 
+- **2026-12-07, review pass 1 (bad_spec, BH2).** Triggering finding: fetch reads each object's current version and the newest manifest. The server's upload-only credential can add versions and manifests, so an intruder could make every set fail its digests or steer fetch to a planted manifest while the Object-Locked originals go unread. Amended Tasks (reader and fetch):
+  - The reader also lists a key's versions (`?versions&prefix=<key>`) and GETs a given `versionId`.
+  - Fetch downloads, per manifest object, the oldest version whose size and SHA-256 match the manifest.
+  - Fetch prints every candidate manifest record key for the chosen label, and `restore fetch --manifest <record key>` picks one exactly. Manifest records are read by their oldest version too.
+  - The restore credential needs `s3:ListBucketVersions` and `s3:GetObjectVersion`, and the docs and fixture say so.
+  - The runbook says that a stage-4 signature refusal means wiping the volumes and re-fetching with another `--manifest`.
+
+  Known-bad state avoided: one intruder upload makes every backup unrestorable. KEEP: everything else in the implementation stands as written. This is a targeted re-derivation of the fetch path only, not a revert.
+
+- **2026-12-07, review patches.**
+  - The job runner rechecks the gate every 5 seconds while pending, because clearing it sends no notification.
+  - `restore fetch` refuses a malformed `--label` or `--manifest` before any read.
+  - The generate-root check (`OpenBaoGenerateRoot`, in the adapter) runs after the restore steps and before the completed alert.
+
 ## Review Triage Log
+
+### 2026-12-07 — Review pass
+- verdicts: 35 findings — high 1, medium 12, low 16, false 4, maybe-false 2
+- findings:
+  - `[low]` `[reject]` IA: four stages, not one `gatekeep restore` command — The CLI has no docker socket (Docker-only decision), so volumes can only be restored by overlay tools. The runbook is the surface, and the CI round trip runs every stage.
+  - `[maybe-false]` `[defer]` IA: the hour is measured on a tiny CI dataset — Settled by a rehearsal on spare hardware with a real dataset, which the runbook's rehearsal record holds (NFR rehearsal).
+  - `[maybe-false]` `[defer]` IA: no end-user or Admin credential is exercised after restore, only a client secret and the JWKS — Settled by a User password sign-in in the round trip after restore.
+  - `[false]` `[reject]` IA: the report comes at fetch, not when `gatekeep restore` starts — `gatekeep restore` prints the verified report again before it does anything else.
+  - `[low]` `[reject]` IA: the lost window runs to fetch time, not to the last evidence — It is a conservative upper bound, and the heads show the last shipped evidence and when it was written.
+  - `[false]` `[reject]` IA: stages 1–2 aren't gated — On clean hardware no host runs, and no database exists until stage 3 marks it pending.
+  - `[low]` `[reject]` IA: the bootstrap guard runs after the data is restored — Restored data serves nothing while the gate stays shut, and a refusal leaves it shut.
+  - `[false]` `[reject]` IA: AD-18 steps 1–4 aren't done — The epic assigns them to Stories 12.3 and 12.4, and `IRestoreStep` is in place for them.
+  - `[medium]` `[patch]` VG: the job runner, seal loop and ship loop could stop pausing with no test failing — Patch: a test that sets the gate on a real Worker and checks nothing is claimed, sealed or shipped, then that all three resume.
+  - `[medium]` `[patch]` VG: no test of a failed read after the gate read pending or clear — Patch: tests that the last state holds across a failed read.
+  - `[low]` `[patch]` VG: CLI routing of `--allow-incomplete-bootstrap` and `--label` is untested — Patch: CliProcess tests of both routes.
+  - `[medium]` `[patch]` BH: the signature check is rooted in the Master Key, which T-34 doesn't say — Patch: the threat model states the residual risk (an intruder holding the Master Key and bucket write can build a whole set).
+  - `[high]` `[bad_spec]` BH: fetch takes the newest manifest and current object versions, so an intruder's added versions or manifests make restores fail or steer them — Spec amended (Change Log, review pass 1): version-aware fetch and `--manifest`.
+  - `[low]` `[patch]` BH: the runbook doesn't say a stage-4 refusal means wiping the volumes — Patch: runbook text (part of the amendment).
+  - `[medium]` `[patch]` BH: an invalid key in a listing crashes fetch with an ArgumentException — Patch: the reader skips, and fetch counts, keys failing `OffServerObjectKey.IsValid`.
+  - `[low]` `[reject]` BH: the audit event lacks the label and override details — The envelope has no payload by design (PersistenceRuleTests). The override raises its own Security Alert, and the label is on the gate row.
+  - `[medium]` `[patch]` BH: nothing makes OpenBao leave restore mode, and T-34 overstates it — Patch: `gatekeep restore` refuses to clear the gate while unauthenticated generate-root answers on the socket, and T-34 is reworded.
+  - `[medium]` `[patch]` BH: three of four Worker loops are untested while pending (shell refusal paths too) — Patch: grouped with the VG Worker finding. Shell refusal paths are part of the same entry; they are one-line guards checked by the round trip's happy path only.
+  - `[medium]` `[patch]` BH: the CI job timeout of 60 minutes includes install and seeding, so the script's own limit can't fire — Patch: `timeout-minutes: 120`.
+  - `[low]` `[patch]` BH: lines in ci.yml and cli.Dockerfile lost their backslash continuations — Patch: restore the line breaks.
+  - `[medium]` `[patch]` BH: the CI checks set `NODE_TLS_REJECT_UNAUTHORIZED=0` though the CA is saved — Patch: use `NODE_EXTRA_CA_CERTS` with the saved CA.
+  - `[low]` `[patch]` BH: runbook gaps (empty rehearsal table, hardcoded project name, stopping a service before wiping its volume) — Patch: runbook text. The rehearsal row is filled after a green round trip.
+  - `[low]` `[patch]` BH: TB-10 has two Tests lists — Patch: merge them.
+  - `[low]` `[reject]` BH: set detection is written three times — The drift is hypothetical, and each stage refuses an incomplete set. A shared marker adds surface for no shown harm.
+  - `[low]` `[reject]` BH: the lost window is longer than what is lost; no backup-time head — Same as the IA lost-window row: a deliberate upper bound.
+  - `[low]` `[patch]` ECH: Lazy caches a data-source creation exception, so the gate answers 503 until restart — Patch: `LazyThreadSafetyMode.PublicationOnly`.
+  - `[low]` `[reject]` ECH: ListObjectsV2 continuation could loop forever — Needs a misbehaving S3 endpoint, and each page has a timeout. The guard adds branches for an unshown case.
+  - `[medium]` `[patch]` ECH: an invalid listed key crashes fetch — Grouped with the BH invalid-key finding.
+  - `[false]` `[reject]` ECH: head records saved by final segment can collide across days — The final segment is a UUIDv7 record ID, unique across days.
+  - `[low]` `[reject]` ECH: a manifest object path could overwrite manifest.json, report.json or heads/ — Only a forged manifest could list one, and stage 4's signature check refuses it.
+  - `[medium]` `[patch]` ECH: restore-openbao.sh `|| true` on listing secret-ID accessors can leave the old server's secret IDs valid — Patch: fail on a list error other than "no entries".
+  - `[medium]` `[patch]` ECH: restore-postgres.sh waits the full hour if the postmaster dies in recovery — Patch: check `pg_ctl status` inside the wait loop.
+  - `[low]` `[reject]` ECH: a failure after the completed alert doesn't say the alert was sent — It is reachable only when the gate row changes underneath, and a rerun alerting again is acceptable.
+  - `[medium]` `[patch]` ECH: the gate can clear while OpenBao is still in restore mode — Grouped with the BH restore-mode finding.
+  - `[low]` `[patch]` ECH: a missing backup-repo mount passes the empty check — Patch: `[ -d "$REPO" ]` first.
 
 ## Design Notes
 

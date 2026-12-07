@@ -135,7 +135,8 @@ public sealed record RestoreReport(
     DateTimeOffset FetchedAt,
     int MasterKeyGeneration,
     int SkippedManifests,
-    IReadOnlyList<ChainHead> Chains)
+    IReadOnlyList<ChainHead> Chains,
+    int SkippedKeys = 0)
 {
     public const string FileName = "report.json";
 
@@ -185,6 +186,11 @@ public sealed record RestoreReport(
             yield return string.Create(CultureInfo.InvariantCulture, $"Skipped {SkippedManifests} backup manifest record(s) that don't parse.");
         }
 
+        if (SkippedKeys > 0)
+        {
+            yield return string.Create(CultureInfo.InvariantCulture, $"Skipped {SkippedKeys} listed key(s) that aren't valid object keys.");
+        }
+
         yield return "Last shipped audit head per chain, since the backup:";
         foreach (var chain in Chains)
         {
@@ -224,6 +230,7 @@ public sealed record RestoreReport(
             },
             ["masterKey"] = MasterKeyName(MasterKeyGeneration),
             ["skippedManifests"] = SkippedManifests,
+            ["skippedKeys"] = SkippedKeys,
             ["chains"] = chains,
             ["signatures"] = Signatures,
         };

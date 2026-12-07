@@ -301,7 +301,15 @@ for role in $ROLES; do
 
     # The lost server's secret IDs end here.
     destroyed=0
-    LISTED="$(bao list -format=json "auth/approle/role/$role/secret-id" 2> /dev/null || true)"
+    # Only "no entries" may pass as nothing to destroy: any other list failure would leave them valid.
+    if ! LISTED="$(bao list -format=json "auth/approle/role/$role/secret-id" 2> /dev/null)"; then
+        WHY="$(bao list "auth/approle/role/$role/secret-id" 2>&1 || true)"
+        case "$WHY" in
+            *"No value found"*) LISTED="" ;;
+            *) fail "couldn't list the old secret IDs of $role, so they would stay valid. Wipe openbao-data and run this stage again." ;;
+        esac
+        unset WHY
+    fi
     for accessor in $(printf '%s\n' "$LISTED" | grep -o '"[A-Za-z0-9-]*"' | tr -d '"'); do
         [ "$accessor" = "$NEW_ACCESSOR" ] && continue
         bao write "auth/approle/role/$role/secret-id-accessor/destroy" secret_id_accessor="$accessor" > /dev/null 2>&1 \

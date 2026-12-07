@@ -45,7 +45,9 @@ public sealed class RestoreGate : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-        _source = new Lazy<NpgsqlDataSource>(() => NpgsqlDataSource.Create(connectionString()), LazyThreadSafetyMode.ExecutionAndPublication);
+        // PublicationOnly: a creation that throws (a connection string not yet readable) is tried again at the
+        // next check, rather than cached, which would refuse traffic until the host restarts.
+        _source = new Lazy<NpgsqlDataSource>(() => NpgsqlDataSource.Create(connectionString()), LazyThreadSafetyMode.PublicationOnly);
         _name = name;
         _logger = logger;
         _time = time ?? TimeProvider.System;

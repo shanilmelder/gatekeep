@@ -1,3 +1,4 @@
+using Gatekeep.Adapters.Hosting;
 using Gatekeep.Adapters.Postgres.Schema;
 using Gatekeep.Kernel.Audit;
 using Gatekeep.Kernel.Persistence;
@@ -161,6 +162,75 @@ public sealed class WorkerStartupTests(PostgresFixture postgres) : IDisposable
 
         Assert.Contains("Job runner started with key custody.", process.Output);
         Assert.DoesNotContain("without key custody", process.Output);
+    }
+
+    [Fact]
+    public async Task Worker_loops_claim_seal_and_ship_nothing_while_a_restore_is_pending_then_resume()
+    {
+        // Story 12.2, review pass 1: the real Host.Worker on a pending gate. A due job, an unsealed event and,
+        // once sealed, an unshipped one wait out the gate; within one recheck of it clearing, all three move.
+        var database = await postgres.NewMigratedDatabaseAsync();
+        var superuser = postgres.SuperuserConnection(database);
+        await PostgresFixture.ExecuteAsync(superuser, TestTenants.InsertSql(TenantId));
+        await PostgresFixture.ExecuteAsync(
+            superuser,
+            "UPDATE deployment_restore SET pending = true, label = '20261201-023000F', pending_since = now(), finished_at = NULL WHERE id = 1");
+        var job = Guid.NewGuid();
+        await PostgresFixture.ExecuteAsync(superuser, $"INSERT INTO job (id, type, deployment_wide) VALUES ('{job}', 'operations.job.purge', true)");
+        await using (var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Admin, database)))
+        await using (var scope = await TenantScope.BeginAsync(source, TenantId, Cancellation))
+        {
+            await AuditContract.CreateAppender().AppendAsync(
+                scope.CreateCommandContext(),
+                new AuditEvent(new AuditTypeCode("tenancy.settings.updated"), Actor.System, AuditTargetKind.Tenant, TenantId),
+                detail: null,
+                Cancellation);
+            await scope.CommitAsync(Cancellation);
+        }
+
+        var status = () => PostgresFixture.ScalarAsync<string>(superuser, $"SELECT status::text FROM job WHERE id = '{job}'");
+        var unsealed = () => PostgresFixture.ScalarAsync<long>(superuser, "SELECT count(*) FROM audit_event WHERE seq IS NULL");
+        const string ShipTried = "Audit ship stopped at chain";
+
+        using var process = HostProcess.Start("Worker", Configured(database));
+
+        // Every loop has read the gate as pending.
+        string[] loops = ["the job runner", "the job schedule", "the audit seal loop", "the audit ship loop"];
+        var deadline = DateTimeOffset.UtcNow + Timeout;
+        while (!loops.All(l => process.Output.Contains($"A restore is pending: {l}", StringComparison.Ordinal))
+            && !process.HasExited
+            && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Cancellation);
+        }
+
+        Assert.False(process.HasExited, "Host.Worker stopped instead of running.");
+        Assert.All(loops, l => Assert.Contains($"A restore is pending: {l}", process.Output));
+
+        // Past one recheck, and more than one pass of each loop: nothing moved.
+        await Task.Delay(RestoreGate.RecheckInterval + TimeSpan.FromSeconds(2), Cancellation);
+        Assert.Equal("pending", await status());
+        Assert.Equal(1L, await unsealed());
+        Assert.DoesNotContain(ShipTried, process.Output);
+        Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(superuser, "SELECT count(*) FROM job WHERE type = 'operations.job.purge' AND id <> '" + job + "'"));
+
+        await PostgresFixture.ExecuteAsync(superuser, "UPDATE deployment_restore SET pending = false, finished_at = now() WHERE id = 1");
+
+        // The runner claims and finishes the job, the seal loop seals, and the ship loop tries the bucket
+        // (objects.invalid, so it stops and says so): all three resumed.
+        deadline = DateTimeOffset.UtcNow + RestoreGate.RecheckInterval + TimeSpan.FromSeconds(15);
+        while ((await status() != "done" || await unsealed() != 0 || !process.Output.Contains(ShipTried, StringComparison.Ordinal))
+            && !process.HasExited
+            && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(250), Cancellation);
+        }
+
+        Assert.Equal("done", await status());
+        Assert.Equal(0L, await unsealed());
+        Assert.Contains(ShipTried, process.Output);
+        // The schedule ticks once a minute, so its own read of the cleared gate may come later.
+        Assert.All(loops.Where(l => l != "the job schedule"), l => Assert.Contains($"The restore finished: {l} resumes.", process.Output));
     }
 
     [Fact]

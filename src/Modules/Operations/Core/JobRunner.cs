@@ -115,6 +115,9 @@ internal sealed class JobRunner : IJobRunner
     private readonly IAuditAppender _appender = AuditContract.CreateAppender();
     private readonly NpgsqlDataSource _dispatch;
     private readonly RestorePending? _restorePending;
+
+    /// <summary>How soon the runner reads the restore gate again while it is set: the gate's own recheck interval.</summary>
+    private static readonly TimeSpan RestorePollInterval = TimeSpan.FromSeconds(5);
     private readonly Dictionary<string, NpgsqlDataSource> _runAs;
     private readonly SemaphoreSlim _roleCheck = new(1, 1);
     private bool _rolesChecked;
@@ -224,15 +227,19 @@ internal sealed class JobRunner : IJobRunner
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     // Story 12.2: no job is claimed while a restore is pending.
-                    if (_restorePending is null || !await _restorePending(cancellationToken))
+                    var pending = _restorePending is not null && await _restorePending(cancellationToken);
+                    if (!pending)
                     {
                         while (await RunOnceAsync(cancellationToken))
                         {
                         }
                     }
 
-                    // A notification wakes the runner at once; the timeout is the polling fallback.
-                    await listener.WaitAsync(_options.PollInterval, cancellationToken);
+                    // A notification wakes the runner at once; the timeout is the polling fallback. Clearing
+                    // the restore gate sends no notification, so while it is set the runner looks again sooner.
+                    await listener.WaitAsync(
+                        pending && RestorePollInterval < _options.PollInterval ? RestorePollInterval : _options.PollInterval,
+                        cancellationToken);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

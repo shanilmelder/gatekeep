@@ -24,6 +24,10 @@ public sealed class RestoreFetchException(string message) : Exception(message);
 /// <item>Lists <c>records/audit_segment/</c> for each UTC day from the backup's to today, saves each record
 /// under <c>heads/</c>, and writes <see cref="RestoreReport"/> as <c>report.json</c>.</item>
 /// <item>Only then renames the directory to <c>{label}/</c>: a fetch that fails at any point removes it.</item>
+/// <item>Since review pass 1, every manifest record and every object is read by version: a record from its
+/// oldest version, an object from its oldest version whose size and SHA-256 match the manifest. It prints
+/// every manifest record naming the chosen set, and <c>--manifest &lt;record key&gt;</c> picks one exactly.
+/// A listed key that isn't a valid object key is skipped and counted.</item>
 /// </list>
 /// Signatures aren't checked here: <c>dep-records</c> exists only inside the snapshot, so
 /// <c>gatekeep restore</c> checks them once OpenBao is restored.
@@ -40,7 +44,16 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
     public const long MaxRecordBytes = 16 * 1024 * 1024;
 
     /// <summary>Fetches the set named <paramref name="label"/>, or the newest. Throws <see cref="RestoreFetchException"/> on a refusal.</summary>
-    public async Task<RestoreReport> FetchAsync(string? label, CancellationToken cancellationToken)
+    public Task<RestoreReport> FetchAsync(string? label, CancellationToken cancellationToken) =>
+        FetchAsync(label, manifestKey: null, cancellationToken);
+
+    /// <summary>
+    /// Fetches the set the manifest record at <paramref name="manifestKey"/> lists, when given; otherwise the set
+    /// named <paramref name="label"/>, or the newest. Every manifest record and every object is read from its
+    /// oldest version that is valid (review pass 1): the server's upload-only credential can add versions and
+    /// records, never remove the ones shipped first. Throws <see cref="RestoreFetchException"/> on a refusal.
+    /// </summary>
+    public async Task<RestoreReport> FetchAsync(string? label, string? manifestKey, CancellationToken cancellationToken)
     {
         if (Directory.EnumerateFileSystemEntries(restoreDirectory).Any())
         {
@@ -51,10 +64,15 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
         var startedAt = time.GetUtcNow();
 
         // 1. The manifest.
-        var (manifest, record, skipped) = await ChooseAsync(label, cancellationToken);
+        var (manifest, record, skipped) = await ChooseAsync(label, manifestKey, cancellationToken);
         if (skipped > 0)
         {
             await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"Skipped {skipped} backup manifest record(s) that don't parse."));
+        }
+
+        if (_skippedKeys > 0)
+        {
+            await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"Skipped {_skippedKeys} listed key(s) that aren't valid object keys."));
         }
 
         // 2. The release.
@@ -91,7 +109,8 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
                 time.GetUtcNow(),
                 manifest.MasterKeyGeneration,
                 skipped,
-                RestoreReport.ChainsOf(heads, manifest.TakenAt));
+                RestoreReport.ChainsOf(heads, manifest.TakenAt),
+                _skippedKeys);
             await File.WriteAllBytesAsync(Path.Combine(partial, RestoreReport.FileName), report.ToJson(), cancellationToken);
 
             // 5. Complete.
@@ -108,20 +127,36 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
     public static string VersionRefusal(string backup, string running) =>
         $"The backup is release {backup} and this is release {running}: a restore runs only on the release that took the backup. Run this release's restore with the {backup} images.";
 
-    private async Task<(BackupManifest Manifest, byte[] Record, int Skipped)> ChooseAsync(string? label, CancellationToken cancellationToken)
+    private async Task<(BackupManifest Manifest, byte[] Record, int Skipped)> ChooseAsync(
+        string? label,
+        string? manifestKey,
+        CancellationToken cancellationToken)
     {
         var skipped = 0;
-        var manifests = new List<(BackupManifest Manifest, byte[] Record)>();
-        foreach (var listed in await reader.ListAsync(BackupManifest.RecordPrefix, cancellationToken))
+        var manifests = new List<(string Key, BackupManifest Manifest, byte[] Record)>();
+        foreach (var listed in await ListValidAsync(BackupManifest.RecordPrefix, cancellationToken))
         {
-            var bytes = await ReadRecordAsync(listed, cancellationToken);
+            // A record's oldest version: a later one at the same key is never the one the shipper wrote.
+            var versions = await reader.ListVersionsAsync(listed.Key, cancellationToken);
+            var bytes = versions.Count == 0 ? null : await ReadRecordAsync(versions[0], cancellationToken);
             if (bytes is null || BackupManifest.TryParse(bytes) is not { } manifest)
             {
                 skipped++;
                 continue;
             }
 
-            manifests.Add((manifest, bytes));
+            manifests.Add((listed.Key, manifest, bytes));
+        }
+
+        if (manifestKey is not null)
+        {
+            var named = manifests.Where(m => m.Key == manifestKey).ToList();
+            if (named.Count == 0)
+            {
+                throw new RestoreFetchException($"no backup manifest record {manifestKey}. Nothing was fetched.");
+            }
+
+            label = named[0].Manifest.Label;
         }
 
         var candidates = label is null ? manifests : [.. manifests.Where(m => m.Manifest.Label == label)];
@@ -132,17 +167,61 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
                 : $"no backup manifest for label {label}. Nothing was fetched.");
         }
 
-        var chosen = candidates
-            .OrderByDescending(m => m.Manifest.TakenAt)
-            .ThenByDescending(m => m.Manifest.WrittenAt)
-            .First();
+        var chosen = manifestKey is not null
+            ? candidates.First(m => m.Key == manifestKey)
+            : candidates
+                .OrderByDescending(m => m.Manifest.TakenAt)
+                .ThenByDescending(m => m.Manifest.WrittenAt)
+                .First();
+
+        // Every record naming the chosen set, so the Operator can pick another with --manifest if this one's
+        // signature fails in gatekeep restore.
+        var forLabel = manifests.Where(m => m.Manifest.Label == chosen.Manifest.Label).OrderBy(m => m.Key, StringComparer.Ordinal).ToList();
+        await output.WriteLineAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"Backup manifest records for {chosen.Manifest.Label}: {forLabel.Count}. Fetching {chosen.Key}."));
+        foreach (var candidate in forLabel)
+        {
+            await output.WriteLineAsync(string.Create(
+                CultureInfo.InvariantCulture,
+                $"  {candidate.Key} (written {RestoreTimes.Record(candidate.Manifest.WrittenAt)}){(candidate.Key == chosen.Key ? ", chosen" : string.Empty)}"));
+        }
+
         return (chosen.Manifest, chosen.Record, skipped);
     }
 
-    /// <summary>One record's bytes, or null when it is too large to be a record.</summary>
-    private async Task<byte[]?> ReadRecordAsync(OffServerObject listed, CancellationToken cancellationToken)
+    /// <summary>Every listed object under <paramref name="prefix"/> whose key is a valid object key; the others are counted as skipped.</summary>
+    private async Task<IReadOnlyList<OffServerObject>> ListValidAsync(string prefix, CancellationToken cancellationToken)
     {
-        if (listed.Size > MaxRecordBytes)
+        var valid = new List<OffServerObject>();
+        foreach (var listed in await reader.ListAsync(prefix, cancellationToken))
+        {
+            if (OffServerObjectKey.IsValid(listed.Key))
+            {
+                valid.Add(listed);
+            }
+            else
+            {
+                _skippedKeys++;
+            }
+        }
+
+        return valid;
+    }
+
+    private int _skippedKeys;
+
+    /// <summary>One record's bytes, read from the given version, or null when it is too large to be a record.</summary>
+    private Task<byte[]?> ReadRecordAsync(OffServerObjectVersion version, CancellationToken cancellationToken) =>
+        ReadRecordAsync(version.Size, (buffer, token) => reader.GetVersionAsync(version.Key, version.VersionId, buffer, token), cancellationToken);
+
+    /// <summary>One record's bytes, current version, or null when it is too large to be a record.</summary>
+    private Task<byte[]?> ReadRecordAsync(OffServerObject listed, CancellationToken cancellationToken) =>
+        ReadRecordAsync(listed.Size, (buffer, token) => reader.GetAsync(listed.Key, buffer, token), cancellationToken);
+
+    private static async Task<byte[]?> ReadRecordAsync(long size, Func<Stream, CancellationToken, Task<long>> get, CancellationToken cancellationToken)
+    {
+        if (size > MaxRecordBytes)
         {
             return null;
         }
@@ -150,7 +229,7 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
         await using var buffer = new BoundedBuffer(MaxRecordBytes);
         try
         {
-            await reader.GetAsync(listed.Key, buffer, cancellationToken);
+            await get(buffer, cancellationToken);
         }
         catch (IOException)
         {
@@ -173,28 +252,52 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        long written;
-        byte[] digest;
-        await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        {
-            await using var hashing = new HashingStream(file);
-            try
-            {
-                written = await reader.GetAsync(item.Key, hashing, cancellationToken);
-            }
-            catch (OffServerStoreException e) when (e.Failure == OffServerStoreFailure.Rejected)
-            {
-                throw new RestoreFetchException($"Backup object {item.Key} is missing from the bucket, or the restore credential can't read it. Nothing was kept.");
-            }
 
-            digest = hashing.Digest();
+        // The oldest version that matches the manifest (review pass 1): a newer one may be an intruder's,
+        // added with the server's upload-only credential, which can't remove the original inside retention.
+        IReadOnlyList<OffServerObjectVersion> versions;
+        try
+        {
+            versions = await reader.ListVersionsAsync(item.Key, cancellationToken);
+        }
+        catch (OffServerStoreException e) when (e.Failure == OffServerStoreFailure.Rejected)
+        {
+            throw new RestoreFetchException($"Backup object {item.Key} can't be listed: the restore credential needs s3:ListBucketVersions and s3:GetObjectVersion. Nothing was kept.");
         }
 
-        if (written != item.Size || Convert.ToHexStringLower(digest) != item.Sha256)
+        var tried = 0;
+        foreach (var version in versions.Where(v => v.Size == item.Size))
         {
-            throw new RestoreFetchException(
-                $"Backup object {item.Key} doesn't match the manifest's {(written != item.Size ? "size" : "SHA-256")}. Nothing was kept: the set can't be trusted.");
+            tried++;
+            long written;
+            byte[] digest;
+            await using (var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await using var hashing = new HashingStream(file);
+                try
+                {
+                    written = await reader.GetVersionAsync(item.Key, version.VersionId, hashing, cancellationToken);
+                }
+                catch (OffServerStoreException e) when (e.Failure == OffServerStoreFailure.Rejected)
+                {
+                    throw new RestoreFetchException($"Backup object {item.Key} can't be read: the restore credential needs s3:GetObjectVersion. Nothing was kept.");
+                }
+
+                digest = hashing.Digest();
+            }
+
+            if (written == item.Size && Convert.ToHexStringLower(digest) == item.Sha256)
+            {
+                return;
+            }
         }
+
+        File.Delete(path);
+        throw new RestoreFetchException(versions.Count == 0
+            ? $"Backup object {item.Key} is missing from the bucket. Nothing was kept."
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"Backup object {item.Key} doesn't match the manifest's size and SHA-256 in any of its {versions.Count} version(s) ({tried} of the right size). Nothing was kept: the set can't be trusted."));
     }
 
     /// <summary>Every <c>audit_segment</c> record written from the backup's UTC day to today, saved under <paramref name="directory"/>.</summary>
@@ -206,7 +309,7 @@ public sealed class RestoreFetcher(IOffServerReader reader, string restoreDirect
         for (var day = takenAt.UtcDateTime.Date; day <= today; day = day.AddDays(1))
         {
             var prefix = string.Create(CultureInfo.InvariantCulture, $"records/{HeadRecord.Kind}/{day:yyyy}/{day:MM}/{day:dd}/");
-            foreach (var listed in await reader.ListAsync(prefix, cancellationToken))
+            foreach (var listed in await ListValidAsync(prefix, cancellationToken))
             {
                 var bytes = await ReadRecordAsync(listed, cancellationToken);
                 if (bytes is null)
@@ -351,6 +454,12 @@ public static class RestoreFetchCommand
     /// <summary>How long one object may take to come down: a backup file is far bigger than a record.</summary>
     public static readonly TimeSpan DownloadTimeout = TimeSpan.FromHours(1);
 
+    /// <summary>A key under <see cref="BackupManifest.RecordPrefix"/> that is a valid object key: what <c>--manifest</c> takes.</summary>
+    public static bool IsManifestKey(string key) =>
+        key.StartsWith(BackupManifest.RecordPrefix, StringComparison.Ordinal)
+        && key.EndsWith(".json", StringComparison.Ordinal)
+        && OffServerObjectKey.IsValid(key);
+
     public const string Unavailable = "Off-server store unavailable: the fetch stopped and nothing was kept. Run it again.";
     public const string Rejected = "Off-server store refused the read: check that the restore credential may list and read the bucket. Nothing was kept.";
     public const string RefusedPrivate = "Off-server store refused: private address. Nothing was fetched.";
@@ -360,7 +469,7 @@ public static class RestoreFetchCommand
     private const int Success = 0;
     private const int Failure = 1;
 
-    public static async Task<int> RunAsync(string? label)
+    public static async Task<int> RunAsync(string? label, string? manifest = null)
     {
         var refused = new List<string>();
         var options = OffServerSettings.RestoreReader(Environment.GetEnvironmentVariable, refused);
@@ -395,7 +504,8 @@ public static class RestoreFetchCommand
             TimeProvider.System,
             Console.Out,
             Console.Error,
-            cancellation.Token);
+            cancellation.Token,
+            manifest);
     }
 
     /// <summary>The fetch itself, with the handler given: <see cref="EgressHttp"/>'s, or the isolation tests' permit.</summary>
@@ -408,12 +518,26 @@ public static class RestoreFetchCommand
         TimeProvider time,
         TextWriter output,
         TextWriter error,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? manifest = null)
     {
+        // Checked before anything is read, so a mistyped option says so rather than failing later.
+        if (label is not null && !BackupShipper.IsLabel(label))
+        {
+            await error.WriteLineAsync($"{label} isn't a backup label, such as 20261201-023000F. Nothing was fetched.");
+            return Failure;
+        }
+
+        if (manifest is not null && !IsManifestKey(manifest))
+        {
+            await error.WriteLineAsync($"{manifest} isn't a backup manifest record key, such as {BackupManifest.RecordPrefix}2026/12/01/<id>.json. Nothing was fetched.");
+            return Failure;
+        }
+
         using var reader = new S3ObjectLockReader(handler, options, time);
         try
         {
-            var report = await new RestoreFetcher(reader, restoreDirectory, version, time, output).FetchAsync(label, cancellationToken);
+            var report = await new RestoreFetcher(reader, restoreDirectory, version, time, output).FetchAsync(label, manifest, cancellationToken);
             foreach (var line in report.Lines())
             {
                 await output.WriteLineAsync(line);

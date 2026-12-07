@@ -154,6 +154,33 @@ public sealed class RestoreGateTests(PostgresFixture postgres) : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Failed_read_after_a_known_state_keeps_that_state(bool pending)
+    {
+        // Review pass 1: once a gate has read the row, a read that fails holds the last answer.
+        var database = await postgres.NewMigratedDatabaseAsync();
+        await SetPendingAsync(database, pending);
+        var logger = new ListLogger();
+        await using var gate = new RestoreGate(() => postgres.RoleConnection(TableRegistry.Worker, database), "the job schedule", logger);
+        Assert.Equal(pending, await gate.IsPendingAsync(Cancellation));
+
+        var superuser = postgres.SuperuserConnection(database);
+        await PostgresFixture.ExecuteAsync(superuser, $"REVOKE SELECT ON deployment_restore FROM {TableRegistry.Worker}");
+        try
+        {
+            await Task.Delay(RestoreGate.RecheckInterval + TimeSpan.FromMilliseconds(500), Cancellation);
+
+            Assert.Equal(pending, await gate.IsPendingAsync(Cancellation));
+            Assert.Contains(logger.Messages, m => m.StartsWith("the job schedule couldn't read the restore gate", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await PostgresFixture.ExecuteAsync(superuser, $"GRANT SELECT ON deployment_restore TO {TableRegistry.Worker}");
+        }
+    }
+
+    [Theory]
     [InlineData(TableRegistry.Hosted)]
     [InlineData(TableRegistry.Admin)]
     [InlineData(TableRegistry.Worker)]

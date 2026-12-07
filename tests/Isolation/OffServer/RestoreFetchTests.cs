@@ -267,9 +267,117 @@ public sealed class RestoreFetchTests(ObjectLockFixture bucket) : IDisposable
         Assert.Equal(2, (long)chains[1]!["head"]!["epoch"]!);
     }
 
+    [Fact]
+    public async Task Newer_tampered_version_of_an_object_is_skipped_for_the_original()
+    {
+        // Review pass 1: the server's upload-only credential can add a version, never remove the locked original.
+        var name = await bucket.NewBucketAsync();
+        var files = await ShipSetAsync(name, "20261201-023000F", TakenAt, generation: 3, writtenAt: TakenAt);
+        var (relative, original) = files[1];
+        var key = BackupShipper.Prefix("20261201-023000F") + relative;
+        var changed = (byte[])original.Clone();
+        changed[0] ^= 0xff;
+        await bucket.PutAsync(name, key, changed);
+        // And a record the reader can't take as a key is skipped and counted, not fatal.
+        await bucket.PutAsync(name, BackupManifest.RecordPrefix + "not a key.json", "{}"u8.ToArray());
+
+        var run = await FetchAsync(name, label: null, TakenAt.AddDays(1));
+
+        Assert.True(run.Exit == 0, run.Error);
+        var set = Path.Combine(_directory, "20261201-023000F");
+        Assert.Equal(original, await File.ReadAllBytesAsync(Path.Combine(set, relative.Replace('/', Path.DirectorySeparatorChar)), Cancellation));
+        Assert.Contains("Skipped 1 listed key(s) that aren't valid object keys.", run.Output, StringComparison.Ordinal);
+        var report = JsonNode.Parse(await File.ReadAllBytesAsync(Path.Combine(set, RestoreReport.FileName), Cancellation))!;
+        Assert.Equal(1, (int)report["skippedKeys"]!);
+    }
+
+    [Fact]
+    public async Task Manifest_option_picks_one_record_exactly_and_every_candidate_is_printed()
+    {
+        var name = await bucket.NewBucketAsync();
+        await ShipSetAsync(name, "20261201-023000F", TakenAt, generation: 3, writtenAt: TakenAt.AddMinutes(5));
+        var first = _lastManifestKey!;
+        await ShipSetAsync(name, "20261201-023000F", TakenAt, generation: 4, writtenAt: TakenAt.AddMinutes(9), upload: false);
+        var second = _lastManifestKey!;
+
+        var run = await FetchAsync(name, label: null, TakenAt.AddDays(1), manifest: first);
+
+        Assert.True(run.Exit == 0, run.Error);
+        Assert.Contains("Backup manifest records for 20261201-023000F: 2.", run.Output, StringComparison.Ordinal);
+        Assert.Contains($"  {first} (written ", run.Output, StringComparison.Ordinal);
+        Assert.Contains($"  {second} (written ", run.Output, StringComparison.Ordinal);
+        Assert.Contains(", chosen", run.Output, StringComparison.Ordinal);
+        var manifest = await File.ReadAllBytesAsync(Path.Combine(_directory, "20261201-023000F", RestoreFetcher.ManifestFile), Cancellation);
+        Assert.Equal(3, BackupManifest.TryParse(manifest)!.MasterKeyGeneration);
+
+        Directory.Delete(Path.Combine(_directory, "20261201-023000F"), recursive: true);
+        var unknown = await FetchAsync(name, label: null, TakenAt.AddDays(1), manifest: BackupManifest.RecordPrefix + "2026/12/01/missing.json");
+        Assert.Equal(1, unknown.Exit);
+        Assert.Contains("no backup manifest record", unknown.Error, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_directory));
+    }
+
+    [Fact]
+    public async Task As_a_process_label_and_manifest_options_reach_the_fetch()
+    {
+        // Review pass 1: the Cli's routing. Each option is checked before anything is read, so a malformed one
+        // is named; a well-formed one gets as far as the bucket (objects.invalid, never reached).
+        string Secret(string name)
+        {
+            var path = Path.Combine(_directory, name);
+            File.WriteAllText(path, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) + "\n");
+            return path;
+        }
+
+        var restore = Directory.CreateDirectory(Path.Combine(_directory, "restore-set")).FullName;
+        var environment = new Dictionary<string, string>
+        {
+            [OffServerSettings.RecordsEndpointVariable] = "https://objects.invalid",
+            [OffServerSettings.RecordsRegionVariable] = "us-east-1",
+            [OffServerSettings.RecordsBucketVariable] = "gatekeep-records",
+            [OffServerSettings.RestoreAccessKeyIdFileVariable] = Secret("access-key-id"),
+            [OffServerSettings.RestoreSecretAccessKeyFileVariable] = Secret("secret-access-key"),
+            [RestoreFetchCommand.RestoreDirectoryVariable] = restore,
+        };
+
+        var badLabel = await CliProcess.RunCapturedAsync(environment, "restore", "fetch", "--label", "latest");
+        Assert.Equal(1, badLabel.ExitCode);
+        Assert.Contains("latest isn't a backup label", badLabel.StandardError, StringComparison.Ordinal);
+
+        var badManifest = await CliProcess.RunCapturedAsync(environment, "restore", "fetch", "--manifest", "backups/x.json");
+        Assert.Equal(1, badManifest.ExitCode);
+        Assert.Contains("backups/x.json isn't a backup manifest record key", badManifest.StandardError, StringComparison.Ordinal);
+
+        foreach (var arguments in new[]
+        {
+            new[] { "restore", "fetch", "--label", "20261201-023000F" },
+            new[] { "restore", "fetch", "--manifest", BackupManifest.RecordPrefix + "2026/12/01/0193a2b4-0000-7000-8000-000000000001.json" },
+        })
+        {
+            var run = await CliProcess.RunCapturedAsync(environment, arguments);
+            Assert.Equal(1, run.ExitCode);
+            Assert.Contains("Off-server store", run.StandardError, StringComparison.Ordinal);
+            Assert.DoesNotContain("isn't a backup", run.StandardError, StringComparison.Ordinal);
+        }
+
+        // An option without its value, or both at once, is a usage error.
+        foreach (var arguments in new[]
+        {
+            new[] { "restore", "fetch", "--label" },
+            new[] { "restore", "fetch", "--label", "20261201-023000F", "--manifest", "x" },
+        })
+        {
+            Assert.Equal(2, (await CliProcess.RunCapturedAsync(environment, arguments)).ExitCode);
+        }
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(restore));
+    }
+
+    private string? _lastManifestKey;
+
     private sealed record Run(int Exit, string Output, string Error);
 
-    private async Task<Run> FetchAsync(string name, string? label, DateTimeOffset now)
+    private async Task<Run> FetchAsync(string name, string? label, DateTimeOffset now, string? manifest = null)
     {
         var output = new StringWriter();
         var error = new StringWriter();
@@ -282,7 +390,8 @@ public sealed class RestoreFetchTests(ObjectLockFixture bucket) : IDisposable
             new SetTime(now),
             output,
             error,
-            Cancellation);
+            Cancellation,
+            manifest);
         return new Run(exit, output.ToString(), error.ToString());
     }
 
@@ -359,6 +468,7 @@ public sealed class RestoreFetchTests(ObjectLockFixture bucket) : IDisposable
 
         var record = await WriteRecordAsync(BackupShipper.ManifestKind, payload, writtenAt);
         await bucket.PutAsync(name, record.Key, record.Content);
+        _lastManifestKey = record.Key;
         return files;
     }
 

@@ -155,6 +155,8 @@ Step 9 (Story 1.30). Gatekeep sends Security Alerts to a service outside the Dep
   }
   ```
 
+- **A read credential only for a restore**, made when you need one and never stored on the server (`docs/runbooks/restore.md`). It lists and reads, by version, and nothing else: `s3:ListBucket` and `s3:ListBucketVersions` on the bucket, and `s3:GetObject` and `s3:GetObjectVersion` on its objects. The restore reads each object's oldest version that matches its manifest, so versions added later can't steer it.
+
 - **Console logins kept off this host.** Whoever holds the provider's console can lift these protections from outside Gatekeep (`docs/threat-model.md`, provider console logins).
 
 ### Settings and secret files

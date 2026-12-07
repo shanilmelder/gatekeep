@@ -49,6 +49,7 @@ if [ -d "$PGDATA" ] && [ -n "$(ls -A "$PGDATA")" ]; then
 fi
 [ -z "$(find "$DATA_ROOT" -maxdepth 4 -name PG_VERSION -print 2> /dev/null | head -n 1)" ] \
     || fail "postgres-data already holds a cluster: restore only onto an empty postgres-data volume. Nothing was changed."
+[ -d "$REPO" ] || fail "backup-repo isn't mounted at $REPO. Nothing was changed."
 [ -z "$(ls -A "$REPO")" ] \
     || fail "backup-repo already holds a repository: restore only onto an empty backup-repo volume. Nothing was changed."
 
@@ -101,6 +102,9 @@ pg_ctl -D "$PGDATA" -l "$LOG" -w -t 3600 start \
 export PGHOST="$SOCKET" PGUSER=postgres
 waited=0
 until [ "$(psql --no-psqlrc -At -d postgres -c 'SELECT pg_is_in_recovery()' 2> /dev/null)" = f ]; do
+    # A postmaster that died in recovery never answers: fail now, not after the hour.
+    pg_ctl -D "$PGDATA" status > /dev/null 2>&1 \
+        || fail "PostgreSQL stopped during recovery (see $LOG). Remove postgres-data and backup-repo and run this stage again."
     waited=$((waited + 2))
     [ "$waited" -le 3600 ] || fail "recovery didn't end within an hour. Remove postgres-data and backup-repo and run this stage again."
     sleep 2

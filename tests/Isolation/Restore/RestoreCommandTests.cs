@@ -277,6 +277,72 @@ public sealed class RestoreCommandTests(PostgresFixture postgres, OpenBaoFixture
         Assert.Empty(RestoreSteps.Ordered);
     }
 
+    [Fact]
+    public async Task Open_generate_root_on_the_socket_is_refused_before_the_alert_and_the_gate_stays()
+    {
+        // Review pass 1: OpenBao still in restore mode never sees the gate clear.
+        var database = await PendingDatabaseAsync();
+        var custody = new SigningCustody();
+        var set = await WriteSetAsync(custody);
+        await using var sink = await AlertSinkFixture.StartAsync();
+
+        var run = await RestoreAsync(database, set, sink, custody, generateRootOpen: _ => Task.FromResult(true));
+
+        Assert.Equal(1, run.Exit);
+        Assert.Equal(RestoreCommand.GenerateRootOpen, run.Error.Trim());
+        Assert.Empty(sink.Requests);
+        Assert.Equal("true|20261201-023000F|false", await GateAsync(database));
+        Assert.Equal(0L, await CompletedEventsAsync(database));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    public async Task As_a_process_the_incomplete_bootstrap_flag_takes_the_restore_past_the_guard()
+    {
+        // Review pass 1: the Cli's routing. Without the flag the guard refuses; with it the restore goes on to
+        // the incomplete-bootstrap alert, whose channel (alerts.invalid) never answers. The gate stays either way.
+        var database = await PendingDatabaseAsync(bootstrapComplete: false);
+        using var custody = bao.Custody(OpenBaoFixture.Cli);
+        var directory = await WriteSetAsync(custody, version: BackupShipCommand.ReleaseVersion());
+        using var socket = new Gatekeep.Tests.Isolation.Bootstrap.OpenBaoSocketProxy(bao.Address);
+        var options = bao.Options(OpenBaoFixture.Cli);
+        string Secret(string text)
+        {
+            var path = Path.Combine(_directory, $"secret-{Guid.NewGuid():N}");
+            File.WriteAllText(path, text);
+            return path;
+        }
+
+        var environment = new Dictionary<string, string>
+        {
+            ["GATEKEEP_CLI_CONNECTION_FILE"] = Secret(
+                new Npgsql.NpgsqlConnectionStringBuilder(postgres.RoleConnection(TableRegistry.Cli, database)) { Password = null }.ConnectionString),
+            ["GATEKEEP_CLI_PASSWORD_FILE"] = Secret(PostgresFixture.Password + "\n"),
+            ["GATEKEEP_CUSTODY_SOCKET"] = socket.Path,
+            ["GATEKEEP_CUSTODY_ROLE_ID_FILE"] = options.RoleIdFile,
+            ["GATEKEEP_CUSTODY_SECRET_ID_FILE"] = options.SecretIdFile,
+            [OffServerSettings.AlertUrlVariable] = "https://alerts.invalid/gatekeep",
+            [OffServerSettings.AlertTokenFileVariable] = Secret("tok-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) + "\n"),
+            [OffServerSettings.AlertDeploymentVariable] = Deployment,
+            [RestoreFetchCommand.RestoreDirectoryVariable] = directory,
+        };
+
+        var refused = await CliProcess.RunCapturedAsync(environment, "restore");
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Contains(RestoreCommand.IncompleteBootstrap, refused.StandardError, StringComparison.Ordinal);
+
+        var flagged = await CliProcess.RunCapturedAsync(environment, "restore", RestoreCommand.AllowIncompleteBootstrapFlag);
+        Assert.Equal(1, flagged.ExitCode);
+        Assert.DoesNotContain(RestoreCommand.IncompleteBootstrap, flagged.StandardError, StringComparison.Ordinal);
+        Assert.Contains("Alert channel", flagged.StandardError, StringComparison.Ordinal);
+
+        Assert.Equal("true|20261201-023000F|false", await GateAsync(database));
+
+        // A flag it doesn't know is a usage error.
+        var usage = await CliProcess.RunCapturedAsync(environment, "restore", "--allow");
+        Assert.Equal(2, usage.ExitCode);
+    }
+
     private sealed record Run(int Exit, string Output, string Error);
 
     /// <summary>A step that counts its runs, checks no alert went before it, and fails while told to.</summary>
@@ -384,7 +450,8 @@ public sealed class RestoreCommandTests(PostgresFixture postgres, OpenBaoFixture
         AlertSinkFixture sink,
         IKeyCustody custody,
         bool allowIncompleteBootstrap = false,
-        IReadOnlyList<IRestoreStep>? steps = null)
+        IReadOnlyList<IRestoreStep>? steps = null,
+        Func<CancellationToken, Task<bool>>? generateRootOpen = null)
     {
         // A file beside the sets: the command takes only directories as sets.
         var token = Path.Combine(_directory, $"alert-token-{Guid.NewGuid():N}");
@@ -409,7 +476,8 @@ public sealed class RestoreCommandTests(PostgresFixture postgres, OpenBaoFixture
                 TimeProvider.System,
                 output,
                 error,
-                Cancellation);
+                Cancellation,
+                generateRootOpen);
             return new Run(exit, output.ToString(), error.ToString());
         }
         finally

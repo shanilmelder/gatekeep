@@ -46,7 +46,8 @@ public sealed record RestoreOptions
 /// <item>The bootstrap guard: a backup whose bootstrap isn't complete is refused, unless
 /// <c>--allow-incomplete-bootstrap</c> is given, which raises a Security Alert that must be answered 2xx.</item>
 /// <item>It runs <see cref="RestoreSteps.Ordered"/>.</item>
-/// <item>It raises the <c>deployment.restore.completed</c> Security Alert, which must be answered 2xx.</item>
+/// <item>It refuses while OpenBao's socket still answers unauthenticated generate-root (restore or rotation mode,
+/// review pass 1), then raises the <c>deployment.restore.completed</c> Security Alert, which must be answered 2xx.</item>
 /// <item>In one transaction it appends <c>deployment.restore.completed</c> to the Deployment Log and clears the gate.</item>
 /// <item>It prints how long the restore took since the fetch began.</item>
 /// </list>
@@ -62,6 +63,10 @@ public static class RestoreCommand
     public const string IncompleteBootstrap =
         "This backup was taken before bootstrap completed, so whoever claims the bootstrap token first becomes Deployment Owner. "
         + "Run gatekeep restore " + AllowIncompleteBootstrapFlag + " to restore it anyway, which raises a Security Alert. The restore gate stays set.";
+
+    public const string GenerateRootOpen =
+        "OpenBao still answers unauthenticated generate-root on its socket: it is in restore or rotation mode. "
+        + "Restart it without the overlay (docker compose -f deploy/compose.yaml up -d --wait openbao), then run gatekeep restore again. Nothing was changed, and the restore gate stays set.";
 
     public const string AlertRejected = "Alert channel rejected the Security Alert.";
     public const string AlertUnavailable = "Alert channel unavailable.";
@@ -138,7 +143,8 @@ public static class RestoreCommand
             TimeProvider.System,
             Console.Out,
             Console.Error,
-            cancellation.Token);
+            cancellation.Token,
+            token => OpenBaoGenerateRoot.IsOpenAsync(custody, token));
     }
 
     /// <summary>
@@ -155,7 +161,8 @@ public static class RestoreCommand
         TimeProvider time,
         TextWriter output,
         TextWriter error,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<bool>>? generateRootOpen = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(deployment);
@@ -311,6 +318,14 @@ public static class RestoreCommand
             }
 
             step = null;
+
+            // Review pass 1: the gate never clears while OpenBao's socket still answers unauthenticated
+            // generate-root, so nothing is alerted as complete either.
+            if (generateRootOpen is not null && await generateRootOpen(cancellationToken))
+            {
+                await error.WriteLineAsync(GenerateRootOpen);
+                return Failure;
+            }
 
             // 7. The completed alert, confirmed.
             var completed = SecurityAlert.Raise(SecurityAlertCode.RestoreCompleted, deployment, time);

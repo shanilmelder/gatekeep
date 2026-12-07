@@ -25,7 +25,7 @@ From stage 3 until stage 4 ends, Host.Hosted and Host.Admin answer every public 
   - the Master Key generation the backup was taken under, `master/master-key` and `master/master-key-id`. `restore fetch` names it, as `gatekeep-master-<N>`, so you can fetch first and fetch the key second;
   - the backup repository key, `backup/repo-key`;
   - the recovery shares, at least 3 of the 5 in `openbao-init.json`.
-- **A restore credential** for the bucket: made in the provider's console with the administrator's credential, holding `s3:ListBucket` and `s3:GetObject` only. The server's own records credential can't read the bucket, by design. Write it as two files, `access-key-id` and `secret-access-key`, in a directory outside the secrets directory, readable by uid `10008`, and set `GATEKEEP_RESTORE_CREDENTIAL_DIR` to that directory for every command below. Compose refuses the restore overlay without it.
+- **A restore credential** for the bucket: made in the provider's console with the administrator's credential, holding `s3:ListBucket`, `s3:ListBucketVersions`, `s3:GetObject` and `s3:GetObjectVersion` only (`docs/install.md`). The fetch reads by version, so it needs all four. The server's own records credential can't read the bucket, by design. Write it as two files, `access-key-id` and `secret-access-key`, in a directory outside the secrets directory, readable by uid `10008`, and set `GATEKEEP_RESTORE_CREDENTIAL_DIR` to that directory for every command below. Compose refuses the restore overlay without it.
 - **The same release** as the backup, its images built (or loaded from the signed release), as at install:
 
   ```sh
@@ -34,6 +34,7 @@ From stage 3 until stage 4 ends, Host.Hosted and Host.Admin answer every public 
 
   A Deployment installed from a signed release adds `-f deploy/compose.release.yaml --env-file deploy/release.env` after the other files in every command here, as `docs/install.md` shows.
 
+- **Volume names.** Compose names each volume `<project>_<volume>`, the project being `gatekeep` unless `COMPOSE_PROJECT_NAME` says otherwise; the commands here write it as `${COMPOSE_PROJECT_NAME:-gatekeep}`. Stop the service that holds a volume before removing it: `docker volume rm` refuses a volume a container still uses, stopped containers included, so remove those with `docker compose ... rm -sf <service>` first.
 - **A clean host**: no `openbao-data`, `postgres-data`, `backup-repo` or `restore-set` volume. Put the escrowed `master/` files and `backup/repo-key` into the secrets directory with the owners and modes `docs/install.md` gives them, then make this host's own secrets. Don't run `keygen`, `backup-keygen` or `openbao-setup`: they would make a new Deployment.
 
   ```sh
@@ -45,11 +46,12 @@ From stage 3 until stage 4 ends, Host.Hosted and Host.Admin answer every public 
 
 ## Steps
 
-1. **Fetch.** It takes the newest backup set, or the one `--label` names. It refuses a set of another release, naming both versions, and keeps nothing when any object is missing or differs from the manifest. It prints the backup's time, the lost-change window, the last audit head each chain shipped since the backup, the Master Key generation the snapshot needs and the release, and saves the same as `report.json` in the set.
+1. **Fetch.** It takes the newest backup set, or the one `--label` names, or the one whose manifest record `--manifest` names exactly. It reads every manifest record and object by version: each record from its oldest version, and each object from its oldest version whose size and SHA-256 match the manifest, so versions added after the backup can't steer it. It prints every manifest record naming the chosen set, with the one it chose. Keep that list: if stage 5 refuses the manifest's signature, fetch again with another record. It refuses a set of another release, naming both versions, and keeps nothing when any object is missing or differs from the manifest. It prints the backup's time, the lost-change window, the last audit head each chain shipped since the backup, the Master Key generation the snapshot needs and the release, and saves the same as `report.json` in the set.
 
    ```sh
    docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore-fetch
    docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore-fetch restore fetch --label <label>
+   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore-fetch restore fetch --manifest <record key>
    ```
 
    Then **delete the restore credential's two files**, and revoke the credential in the provider's console once the restore is done. Read the report: every change in its window is lost.
@@ -69,7 +71,7 @@ From stage 3 until stage 4 ends, Host.Hosted and Host.Admin answer every public 
    docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm postgres-restore
    ```
 
-4. **Start the stack.** This recreates OpenBao in base mode, which closes unauthenticated generate-root again. Every host is healthy, but Hosted and Admin answer `503 restore_in_progress`.
+4. **Start the stack.** This recreates OpenBao in base mode, which closes unauthenticated generate-root again. `gatekeep restore` refuses to clear the gate while OpenBao's socket still answers it, so don't skip this. Every host is healthy, but Hosted and Admin answer `503 restore_in_progress`.
 
    ```sh
    docker compose -f deploy/compose.yaml up -d --wait
@@ -91,22 +93,39 @@ From stage 3 until stage 4 ends, Host.Hosted and Host.Admin answer every public 
 
    ```sh
    docker compose -f deploy/compose.yaml run --rm cli audit verify
-   docker volume rm gatekeep_restore-set
+   docker volume rm "${COMPOSE_PROJECT_NAME:-gatekeep}_restore-set"
    ```
 
 ## If a stage fails
 
 - **`restore fetch` names a setting**: the restore credential or a `GATEKEEP_RECORDS_*` setting is missing or unsafe. Nothing was read.
-- **`restore fetch` says the restore directory already holds something**: a set was fetched before. Remove the `restore-set` volume and fetch again.
+- **`restore fetch` says the restore directory already holds something**: a set was fetched before. Remove the `restore-set` volume (`docker volume rm "${COMPOSE_PROJECT_NAME:-gatekeep}_restore-set"`) and fetch again.
+- **`restore fetch` says an object can't be listed or read**: the restore credential lacks `s3:ListBucketVersions` or `s3:GetObjectVersion`.
 - **`no backup manifest for label <label>`**: no signed manifest names that label. Run without `--label` for the newest.
-- **A backup object doesn't match the manifest**, or is missing: the set can't be trusted, and nothing was kept. Fetch an older set with `--label`.
+- **A backup object doesn't match the manifest in any version**, or is missing: the set can't be trusted, and nothing was kept. Fetch another manifest record of the set with `--manifest`, or an older set with `--label`.
 - **The release differs**: run the restore with the images of the release the backup names.
-- **`openbao-restore` refuses an initialized OpenBao**: remove the `openbao-data` volume and run stage 2 again.
-- **`openbao-restore` says OpenBao didn't unseal**, naming `gatekeep-master-<N>`: the Master Key in `master/` isn't that generation. Put the right one in place from escrow, remove `openbao-data`, and run stage 2 again.
-- **`openbao-restore` refuses a share**, or too few were given: run stage 2 again with the right shares, after removing `openbao-data` if the snapshot was already restored.
-- **`postgres-restore` fails**: remove `postgres-data` and `backup-repo`, check that `backup/repo-key` is the escrowed key for this set, and run stage 3 again.
+- **Wiping OpenBao** (each case below that says so): stop and remove it, remove its volume, then start it in restore mode again before rerunning stage 2:
+
+  ```sh
+  docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml rm -sf openbao
+  docker volume rm "${COMPOSE_PROJECT_NAME:-gatekeep}_openbao-data"
+  docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml up -d openbao
+  ```
+
+- **`openbao-restore` refuses an initialized OpenBao**: wipe OpenBao and run stage 2 again.
+- **`openbao-restore` says OpenBao didn't unseal**, naming `gatekeep-master-<N>`: the Master Key in `master/` isn't that generation. Put the right one in place from escrow, wipe OpenBao, and run stage 2 again.
+- **`openbao-restore` refuses a share**, or too few were given: run stage 2 again with the right shares, after wiping OpenBao if the snapshot was already restored.
+- **`postgres-restore` fails**: check that `backup/repo-key` is the escrowed key for this set, wipe PostgreSQL's volumes, and run stage 3 again:
+
+  ```sh
+  docker compose -f deploy/compose.yaml rm -sf postgres
+  docker volume rm "${COMPOSE_PROJECT_NAME:-gatekeep}_postgres-data" "${COMPOSE_PROJECT_NAME:-gatekeep}_backup-repo"
+  ```
+
+  If other services still hold `backup-repo` (`backup`, `backup-shipper`), remove them the same way first.
 - **`gatekeep restore` says no restore is pending**: stage 3 didn't run on this database, or the restore already finished.
-- **`gatekeep restore` says the manifest fails verification**: the restored `dep-records` didn't sign it. The set isn't this Deployment's, or OpenBao wasn't restored from it. Stop and investigate: the gate stays set.
+- **`gatekeep restore` refuses the manifest's signature, or refuses at the bootstrap guard and you won't override it**: the restored data can't be used. Start over: stop the stack (`docker compose -f deploy/compose.yaml down`, without `--volumes`, which would also remove `restore-set`), remove the `openbao-data`, `postgres-data` and `backup-repo` volumes, start OpenBao in restore mode again, and run stages 2 to 5. After a signature refusal, remove `restore-set` too and fetch first with another `--manifest` from stage 1's list: the record fetched wasn't signed by the Deployment's own `dep-records`, which may mean an intruder wrote it. Investigate before trusting any set.
+- **`gatekeep restore` says OpenBao still answers unauthenticated generate-root**: OpenBao is still in restore mode. Run step 4, then step 5 again.
 - **`gatekeep restore` fails at the alert**: the alert channel didn't answer 2xx. Fix the channel and run stage 5 again. Each failure names its phase, and the gate stays set until a run succeeds.
 
 ## Rehearsal record

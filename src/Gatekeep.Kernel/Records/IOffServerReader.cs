@@ -4,6 +4,12 @@ namespace Gatekeep.Kernel.Records;
 public sealed record OffServerObject(string Key, long Size);
 
 /// <summary>
+/// One version of one object (Story 12.2, review pass 1): its bucket-assigned version ID and size. A delete
+/// marker is never one.
+/// </summary>
+public sealed record OffServerObjectVersion(string Key, string VersionId, long Size);
+
+/// <summary>
 /// Reads the off-server bucket (Story 12.2), for a restore only. It is used with a credential the
 /// Operator hands to <c>gatekeep restore fetch</c> for the restore's length, never with the server's
 /// own, which stays write-only: nothing in a running Deployment holds a reader. It lists and reads,
@@ -27,6 +33,16 @@ public interface IOffServerReader
     /// against what it expected: the reader proves nothing about the bytes.
     /// </summary>
     Task<long> GetAsync(string key, Stream destination, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every version of the object at exactly <paramref name="key"/>, oldest first, paged to the end, delete
+    /// markers left out. The upload-only server credential can add versions but never remove one inside
+    /// retention, so the oldest version that matches what a manifest says is the one shipped first.
+    /// </summary>
+    Task<IReadOnlyList<OffServerObjectVersion>> ListVersionsAsync(string key, CancellationToken cancellationToken);
+
+    /// <summary>As <see cref="GetAsync"/>, but streams the version <paramref name="versionId"/> of the object at <paramref name="key"/>.</summary>
+    Task<long> GetVersionAsync(string key, string versionId, Stream destination, CancellationToken cancellationToken);
 }
 
 /// <summary>Key prefixes the reader may list: <see cref="OffServerObjectKey"/> segments, each ending in <c>/</c>.</summary>

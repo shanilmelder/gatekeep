@@ -8,8 +8,9 @@ namespace Gatekeep.Adapters.ObjectLock;
 
 /// <summary>
 /// <see cref="IOffServerReader"/> as SigV4-signed S3 requests, path-style, over <see cref="EgressHttp"/>
-/// (Story 12.2): <c>ListObjectsV2</c> (<c>list-type=2</c>, paged by <c>continuation-token</c> to the end)
-/// and <c>GET</c> of one object, streamed. It is given the restore's read credential through
+/// (Story 12.2): <c>ListObjectsV2</c> (<c>list-type=2</c>, paged by <c>continuation-token</c> to the end),
+/// <c>ListObjectVersions</c> of one key (<c>versions&amp;prefix</c>, paged by key and version-ID markers),
+/// and <c>GET</c> of one object or one version of it, streamed. It is given the restore's read credential through
 /// <see cref="ObjectLockOptions"/>, read again at each request, and never the server's. Failures map as
 /// <see cref="S3ObjectLockStore"/>'s do: an egress refusal or an unusable credential file is
 /// <see cref="OffServerStoreFailure.Refused"/>, any answer but 2xx (or a listing that isn't S3's XML) is
@@ -68,38 +69,84 @@ public sealed class S3ObjectLockReader : IOffServerReader, IDisposable
 
         return objects;
 
-        async Task<ListingPage> ReadPageAsync(HttpContent content, CancellationToken token)
-        {
-            await using var body = await content.ReadAsStreamAsync(token);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[81920];
-            int read;
-            while ((read = await body.ReadAsync(chunk, token)) > 0)
-            {
-                if (buffer.Length + read > MaxListingBytes)
-                {
-                    throw new OffServerStoreException(OffServerOperation.List, OffServerStoreFailure.Rejected);
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            buffer.Position = 0;
-            return ParsePage(buffer, prefix);
-        }
+        async Task<ListingPage> ReadPageAsync(HttpContent content, CancellationToken token) =>
+            ParsePage(await ReadListingAsync(content, token), prefix);
     }
 
-    public async Task<long> GetAsync(string key, Stream destination, CancellationToken cancellationToken)
+    /// <summary>A listing's body, refused past <see cref="MaxListingBytes"/>.</summary>
+    private static async Task<MemoryStream> ReadListingAsync(HttpContent content, CancellationToken token)
     {
-        ArgumentNullException.ThrowIfNull(destination);
+        await using var body = await content.ReadAsStreamAsync(token);
+        var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await body.ReadAsync(chunk, token)) > 0)
+        {
+            if (buffer.Length + read > MaxListingBytes)
+            {
+                throw new OffServerStoreException(OffServerOperation.List, OffServerStoreFailure.Rejected);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        buffer.Position = 0;
+        return buffer;
+    }
+
+    public async Task<IReadOnlyList<OffServerObjectVersion>> ListVersionsAsync(string key, CancellationToken cancellationToken)
+    {
+        CheckKey(key);
+
+        // S3 lists each key's versions newest first, so the page order reversed is oldest first.
+        var versions = new List<OffServerObjectVersion>();
+        (string Key, string Version)? marker = null;
+        do
+        {
+            var query = $"versions&prefix={SigV4.UriEncode(key, path: false)}"
+                + (marker is { } m
+                    ? $"&key-marker={SigV4.UriEncode(m.Key, path: false)}&version-id-marker={SigV4.UriEncode(m.Version, path: false)}"
+                    : string.Empty);
+            var page = await SendAsync(
+                OffServerOperation.List,
+                new Uri(_options.Endpoint, $"/{_options.Bucket}?{query}"),
+                async (content, token) => ParseVersionPage(await ReadListingAsync(content, token), key),
+                cancellationToken);
+            versions.AddRange(page.Versions);
+            marker = page.Next;
+        }
+        while (marker is not null);
+
+        versions.Reverse();
+        return versions;
+    }
+
+    public Task<long> GetAsync(string key, Stream destination, CancellationToken cancellationToken) =>
+        GetAsync(key, versionId: null, destination, cancellationToken);
+
+    public Task<long> GetVersionAsync(string key, string versionId, Stream destination, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(versionId);
+        return GetAsync(key, versionId, destination, cancellationToken);
+    }
+
+    private static void CheckKey(string key)
+    {
         if (!OffServerObjectKey.IsValid(key))
         {
             throw new ArgumentException("An object key is segments of letters, digits, '.', '_' and '-', joined by '/'.", nameof(key));
         }
+    }
 
+    private async Task<long> GetAsync(string key, string? versionId, Stream destination, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        CheckKey(key);
+
+        var query = versionId is null ? string.Empty : $"?versionId={SigV4.UriEncode(versionId, path: false)}";
         return await SendAsync(
             OffServerOperation.Get,
-            new Uri(_options.Endpoint, $"/{_options.Bucket}/{SigV4.UriEncode(key, path: true)}"),
+            new Uri(_options.Endpoint, $"/{_options.Bucket}/{SigV4.UriEncode(key, path: true)}{query}"),
             async (content, token) =>
             {
                 await using var body = await content.ReadAsStreamAsync(token);
@@ -181,25 +228,71 @@ public sealed class S3ObjectLockReader : IOffServerReader, IDisposable
         }
     }
 
-    /// <summary>One <c>ListBucketResult</c>: its objects under <paramref name="prefix"/>, and the next page's token when it is truncated.</summary>
-    private static ListingPage ParsePage(Stream body, string prefix)
+    /// <summary>The listing's root element, if it is <paramref name="name"/> in S3's namespace.</summary>
+    private static XElement ParseRoot(Stream body, string name)
     {
-        XDocument document;
-        try
+        using (body)
         {
-            using var reader = XmlReader.Create(body, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            document = XDocument.Load(reader);
+            XDocument document;
+            try
+            {
+                using var reader = XmlReader.Create(body, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+                document = XDocument.Load(reader);
+            }
+            catch (XmlException)
+            {
+                throw new OffServerStoreException(OffServerOperation.List, OffServerStoreFailure.Rejected);
+            }
+
+            var root = document.Root;
+            return root is not null && root.Name == S3 + name
+                ? root
+                : throw new OffServerStoreException(OffServerOperation.List, OffServerStoreFailure.Rejected);
         }
-        catch (XmlException)
+    }
+
+    /// <summary>
+    /// One <c>ListVersionsResult</c>: the versions of exactly <paramref name="key"/> (a prefix listing also names
+    /// longer keys), delete markers left out, and the next page's markers when it is truncated.
+    /// </summary>
+    private static VersionPage ParseVersionPage(Stream body, string key)
+    {
+        var root = ParseRoot(body, "ListVersionsResult");
+        var versions = new List<OffServerObjectVersion>();
+        foreach (var version in root.Elements(S3 + "Version"))
+        {
+            var listed = version.Element(S3 + "Key")?.Value;
+            var id = version.Element(S3 + "VersionId")?.Value;
+            var sizeText = version.Element(S3 + "Size")?.Value;
+            if (listed is null
+                || string.IsNullOrEmpty(id)
+                || !listed.StartsWith(key, StringComparison.Ordinal)
+                || !long.TryParse(sizeText, NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+            {
+                throw new OffServerStoreException(OffServerOperation.List, OffServerStoreFailure.Rejected);
+            }
+
+            if (listed == key)
+            {
+                versions.Add(new OffServerObjectVersion(listed, id, size));
+            }
+        }
+
+        var truncated = string.Equals(root.Element(S3 + "IsTruncated")?.Value, "true", StringComparison.OrdinalIgnoreCase);
+        var nextKey = root.Element(S3 + "NextKeyMarker")?.Value;
+        var nextVersion = root.Element(S3 + "NextVersionIdMarker")?.Value;
+        if (truncated && (string.IsNullOrEmpty(nextKey) || string.IsNullOrEmpty(nextVersion)))
         {
             throw new OffServerStoreException(OffServerOperation.List, OffServerStoreFailure.Rejected);
         }
 
-        var root = document.Root;
-        if (root is null || root.Name != S3 + "ListBucketResult")
-        {
-            throw new OffServerStoreException(OffServerOperation.List, OffServerStoreFailure.Rejected);
-        }
+        return new VersionPage(versions, truncated ? (nextKey!, nextVersion!) : null);
+    }
+
+    /// <summary>One <c>ListBucketResult</c>: its objects under <paramref name="prefix"/>, and the next page's token when it is truncated.</summary>
+    private static ListingPage ParsePage(Stream body, string prefix)
+    {
+        var root = ParseRoot(body, "ListBucketResult");
 
         var objects = new List<OffServerObject>();
         foreach (var contents in root.Elements(S3 + "Contents"))
@@ -228,6 +321,8 @@ public sealed class S3ObjectLockReader : IOffServerReader, IDisposable
     }
 
     private sealed record ListingPage(IReadOnlyList<OffServerObject> Objects, string? Next);
+
+    private sealed record VersionPage(IReadOnlyList<OffServerObjectVersion> Versions, (string Key, string Version)? Next);
 
     /// <summary>Carries a write failure of the destination past the mapping of the bucket's own failures.</summary>
     private sealed class DestinationFailedException(IOException inner) : Exception(null, inner);

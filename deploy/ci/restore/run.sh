@@ -91,7 +91,7 @@ random_file() {
 
 check() {
     # shellcheck disable=SC2086
-    docker run --rm $NAMES -v "$OUT:/out" -e NODE_TLS_REJECT_UNAUTHORIZED=0 "$TOOLS" node "/src/$HERE/check.mjs" "$1"
+    docker run --rm $NAMES -v "$OUT:/out" -e NODE_EXTRA_CA_CERTS=/out/ca/root.crt "$TOOLS" node "/src/$HERE/check.mjs" "$1"
 }
 
 save_logs() {
@@ -160,7 +160,7 @@ until_true 120 minio_ready || fail "MinIO didn't become ready."
 mc() { $O exec -T minio mc "$@" > /dev/null; }
 printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectRetention"],"Resource":["arn:aws:s3:::%s/*"]}]}' "$BUCKET" \
     | $O exec -T minio sh -c 'cat > /tmp/server.json'
-printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::%s"]}]}' "$BUCKET" "$BUCKET" \
+printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion"],"Resource":["arn:aws:s3:::%s/*"]},{"Effect":"Allow","Action":["s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::%s"]}]}' "$BUCKET" "$BUCKET" \
     | $O exec -T minio sh -c 'cat > /tmp/reader.json'
 mc mb --with-lock "local/$BUCKET" || fail "couldn't make the bucket."
 mc retention set --default GOVERNANCE 1d "local/$BUCKET" || fail "couldn't set the bucket's retention."
@@ -265,6 +265,8 @@ $R run --rm postgres-restore || fail "postgres-restore failed."
 
 say "the stack, started on the restored volumes: Hosted must refuse traffic until gatekeep restore ends."
 $C up -d --wait || fail "the restored stack didn't come up healthy."
+# The restored stack's caddy-data is new, and so is its internal CA: the checks trust that one.
+until_true 60 ca_written || fail "the restored caddy has no internal root and intermediate certificate."
 check gated || fail "Hosted didn't answer 503 restore_in_progress while the restore was pending."
 
 say "stage 4: gatekeep restore."
