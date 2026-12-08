@@ -70,11 +70,13 @@ internal sealed class SignInService(
         """;
 
     // Story 6.7a: a User the Tenant's MFA policy sends to a second-factor challenge records no authentication and no Session: the
-    // transaction holds the User, and stands at the challenge's first step (Story 6.7b: the strongest method held).
+    // transaction holds the User, and stands at the challenge's first step (Story 6.7b: the strongest method held). A challenge
+    // Login's Passkey sign-in left pending goes, so no assertion over it reaches the MFA step.
     private const string RecordMfa =
         """
         UPDATE signin_transaction
         SET completed_steps = array_append(completed_steps, @step), mfa_user_id = @user_id,
+            passkey_challenge_sha256 = NULL, passkey_challenge_expires_at = NULL,
             step_version = step_version + 1, expires_at = @expires_at
         WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND completed_steps = ARRAY[@identifier]::text[]
         RETURNING step_version

@@ -1,6 +1,8 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Text.Json;
+using Gatekeep.Adapters.Fido2;
+using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Protocol.Contracts;
 using Gatekeep.Tests.Isolation.Admins;
@@ -385,29 +387,36 @@ public sealed class MfaWebAuthnChallengeTests(PostgresFixture postgres, OpenBaoF
         }
 
         Assert.Equal((long)MfaChallenge.MaxFailures, await flow.EventsAsync(MfaFlow.FailedEvent));
+        var retired = await EnrolmentFlow.TransactionAsync(flow);
 
-        // The right key now is refused unchecked: no event, counter or Session.
+        // Options now ask for nothing: the step again with its exhausted error, no options, nothing written.
         using (var options = await MfaWebAuthnFlow.OptionsAsync(browser, security, ProtocolContract.MfaSecurityKeyOptionsPath))
+        {
+            MfaWebAuthnFlow.AssertError(options, StepNames.MfaSecurityKey, MfaSecurityKeyErrors.AttemptsExhausted);
+        }
+
+        // The right key is refused unchecked: no event, counter or Session.
         using (var right = await MfaWebAuthnFlow.AssertAsync(
-            browser, options, ProtocolContract.MfaSecurityKeyPath,
-            key.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { OmitUserHandle = true })))
+            browser, security, ProtocolContract.MfaSecurityKeyPath,
+            key.Assert(HostA, Base64Url.EncodeToString(new byte[32]), browser.Http.Origin, new AssertionTweaks { OmitUserHandle = true })))
         {
             MfaWebAuthnFlow.AssertError(right, StepNames.MfaSecurityKey, MfaSecurityKeyErrors.AttemptsExhausted);
         }
 
-        // And so is every other MFA step, the right code and the right Passkey too.
-        using var backToTotp = await MfaWebAuthnFlow.ChooseAsync(browser, security, "totp");
-        using (var rightCode = await MfaFlow.VerifyAsync(browser, backToTotp, Totp.Compute(seed, time.Step)))
+        // Nor does any other method open: "Try another method" and every row answer the step with its exhausted error.
+        foreach (var method in new[] { null, "totp", "passkey" })
         {
-            Assert.Equal(MfaTotpErrors.AttemptsExhausted, SignUpFlow.Data(rightCode).GetProperty("error").GetString());
+            using var stays = await MfaWebAuthnFlow.ChooseAsync(browser, security, method);
+            MfaWebAuthnFlow.AssertError(stays, StepNames.MfaSecurityKey, MfaSecurityKeyErrors.AttemptsExhausted);
         }
 
-        using var backToPasskey = await MfaWebAuthnFlow.ChooseAsync(browser, backToTotp, "passkey");
-        using (var options = await MfaWebAuthnFlow.OptionsAsync(browser, backToPasskey, ProtocolContract.MfaPasskeyOptionsPath))
-        using (var rightPasskey = await MfaWebAuthnFlow.AssertAsync(
-            browser, options, ProtocolContract.MfaPasskeyPath, passkey.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin)))
+        Assert.Equal(retired, await EnrolmentFlow.TransactionAsync(flow));
+
+        // The page shows the exhausted error too.
+        using (var page = await browser.PageAsync())
         {
-            MfaWebAuthnFlow.AssertError(rightPasskey, StepNames.MfaPasskey, MfaPasskeyErrors.AttemptsExhausted);
+            Assert.Equal(StepNames.MfaSecurityKey, SignUpFlow.Name(page));
+            Assert.Equal(MfaSecurityKeyErrors.AttemptsExhausted, SignUpFlow.Data(page).GetProperty("error").GetString());
         }
 
         Assert.Equal((long)MfaChallenge.MaxFailures, await flow.EventsAsync(MfaFlow.FailedEvent));
@@ -416,57 +425,91 @@ public sealed class MfaWebAuthnChallengeTests(PostgresFixture postgres, OpenBaoF
         Assert.Equal(1L, await flow.RowsAsync("totp_factor", $"user_id = '{user}' AND last_used_step IS NULL"));
     }
 
-    [Fact]
-    public async Task Over_limit_past_the_source_limit_any_assertion_answers_429_before_it_is_verified()
+    [Theory]
+    [InlineData("security_key", false)]
+    [InlineData("passkey", false)]
+    [InlineData("security_key", true)]
+    public async Task Over_limit_past_a_limit_any_assertion_answers_429_before_it_is_verified(string kind, bool tenantLimit)
     {
+        // Past the source limit (signin.mfa_security_key.source, signin.mfa_passkey.source), or the Tenant's from a fresh source.
         var (flow, user) = await SetUpAsync();
-        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
-        var limits = new MfaSecurityKeyLimits(
-            new("signin.mfa_security_key.tenant", 10_000, TimeSpan.FromMinutes(15)),
-            new("signin.mfa_security_key.source", 1, TimeSpan.FromMinutes(15)));
-        await using var host = await ProtocolHost.StartAsync(flow.Database.Hosted, flow.Flow.Bao, configure: services => services.AddSingleton(limits));
+        using var credential = await MfaWebAuthnFlow.AddAsync(flow, user, kind);
+        var passkey = kind == "passkey";
+        var policy = passkey ? "signin.mfa_passkey" : "signin.mfa_security_key";
+        Gatekeep.Kernel.RateLimiting.RateLimitPolicy perTenant = new($"{policy}.tenant", tenantLimit ? 1 : 10_000, TimeSpan.FromMinutes(15));
+        Gatekeep.Kernel.RateLimiting.RateLimitPolicy perSource = new($"{policy}.source", tenantLimit ? 10_000 : 1, TimeSpan.FromMinutes(15));
+        await using var host = await ProtocolHost.StartAsync(
+            flow.Database.Hosted,
+            flow.Flow.Bao,
+            configure: services =>
+            {
+                if (passkey)
+                {
+                    services.AddSingleton(new MfaPasskeyLimits(perTenant, perSource));
+                }
+                else
+                {
+                    services.AddSingleton(new MfaSecurityKeyLimits(perTenant, perSource));
+                }
+            });
+        var stepName = passkey ? StepNames.MfaPasskey : StepNames.MfaSecurityKey;
+        var optionsPath = passkey ? ProtocolContract.MfaPasskeyOptionsPath : ProtocolContract.MfaSecurityKeyOptionsPath;
+        var path = passkey ? ProtocolContract.MfaPasskeyPath : ProtocolContract.MfaSecurityKeyPath;
         var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA, source: "198.51.100.91");
         using var _ = step;
+        Assert.Equal(stepName, SignUpFlow.Name(step));
 
-        // The one refusal the source may have: answered and counted, and it puts the source at its limit.
-        using (var options = await MfaWebAuthnFlow.OptionsAsync(browser, step, ProtocolContract.MfaSecurityKeyOptionsPath))
+        // The one refusal the limit allows: answered and counted, and it puts the source (or the Tenant) at its limit.
+        using (var options = await MfaWebAuthnFlow.OptionsAsync(browser, step, optionsPath))
         using (var refused = await MfaWebAuthnFlow.AssertAsync(
-            browser, options, ProtocolContract.MfaSecurityKeyPath,
-            key.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { OtherKey = true })))
+            browser, options, path, credential.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { OtherKey = true })))
         {
-            MfaWebAuthnFlow.AssertError(refused, StepNames.MfaSecurityKey, MfaSecurityKeyErrors.Failed);
+            MfaWebAuthnFlow.AssertError(refused, stepName, passkey ? MfaPasskeyErrors.Failed : MfaSecurityKeyErrors.Failed);
         }
 
         Assert.Equal(1L, await flow.EventsAsync(MfaFlow.FailedEvent));
 
-        // Now even the right key is refused before anything is verified: nothing written.
-        using var again = await MfaWebAuthnFlow.OptionsAsync(browser, step, ProtocolContract.MfaSecurityKeyOptionsPath);
-        var before = await EnrolmentFlow.TransactionAsync(flow);
-        using var right = JsonDocument.Parse(key.Assert(MfaWebAuthnFlow.Options(again), browser.Http.Origin, new AssertionTweaks { OmitUserHandle = true }));
-        using (var limited = await browser.Http.PostAsync(
-            ProtocolContract.MfaSecurityKeyPath,
-            new { stepVersion = SignUpBrowser.Version(again), credential = right.RootElement },
-            SignUpBrowser.Csrf(again)))
+        // Past the Tenant's limit, a new sign-in from a source that never sent an assertion is refused too.
+        var (current, currentStep) = tenantLimit
+            ? await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA, source: "198.51.100.92")
+            : (browser, step);
+        using var __ = tenantLimit ? currentStep : null;
+
+        // Now even the right one is refused before anything is verified: nothing written.
+        using var again = await MfaWebAuthnFlow.OptionsAsync(current, currentStep, optionsPath);
+        var before = await PendingAsync(flow);
+        using var right = JsonDocument.Parse(
+            credential.Assert(MfaWebAuthnFlow.Options(again), current.Http.Origin, new AssertionTweaks { OmitUserHandle = !passkey }));
+        using (var limited = await current.Http.PostAsync(
+            path, new { stepVersion = SignUpBrowser.Version(again), credential = right.RootElement }, SignUpBrowser.Csrf(again)))
         {
             Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
             Assert.True(limited.Headers.RetryAfter is not null);
         }
 
-        Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+        Assert.Equal(before, await PendingAsync(flow));
         Assert.Equal(1L, await flow.EventsAsync(MfaFlow.FailedEvent));
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
         Assert.Equal(0L, await flow.RowsAsync("webauthn_credential", "sign_count <> 0"));
+
+        // The transaction whose challenge is pending, as text.
+        static Task<string> PendingAsync(SignUpFlow flow) =>
+            flow.Database.ScalarAsync<string>(
+                $"SELECT to_jsonb(t)::text FROM signin_transaction t WHERE tenant_id = '{flow.TenantA}' AND passkey_challenge_sha256 IS NOT NULL");
     }
 
-    [Fact]
-    public async Task Rotation_a_browser_holding_an_earlier_Session_gets_it_rotated_and_the_earlier_one_is_refused()
+    [Theory]
+    [InlineData("security_key")]
+    [InlineData("passkey")]
+    public async Task Rotation_a_browser_holding_an_earlier_Session_gets_it_rotated_and_the_earlier_one_is_refused(string kind)
     {
         var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
         var (user, _) = await flow.AddPasswordUserAsync(Email);
-        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, kind);
+        var passkey = kind == "passkey";
         await using var host = await flow.StartHostAsync();
 
-        // Never: the key holder signs in with the password alone, as before.
+        // Never: the holder signs in with the password alone, as before.
         var (browser, first) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
         using (first)
         {
@@ -477,7 +520,7 @@ public sealed class MfaWebAuthnChallengeTests(PostgresFixture postgres, OpenBaoF
         var earlier = browser.Http.Cookies[ProtocolContract.SessionCookie];
         var sessionId = await flow.Database.ScalarAsync<Guid>($"SELECT id FROM user_session WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}'");
 
-        // Always: the live pwd Session of a key holder isn't reused, and the request goes to Login.
+        // Always: the live pwd Session of a key or Passkey holder isn't reused, and the request goes to Login.
         await EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
         using (var refused = await browser.Http.GetAsync(CodeFlow.AuthorizeUrl(flow.Flow.ClientA.ClientId, CodeFlowSetup.Callback, Pkce.New())))
         {
@@ -486,11 +529,17 @@ public sealed class MfaWebAuthnChallengeTests(PostgresFixture postgres, OpenBaoF
 
         using var password = await browser.IdentifyAsync(Email);
         using var challenge = await browser.LogInAsync(password, SignUpFlow.Password);
-        Assert.Equal(StepNames.MfaSecurityKey, SignUpFlow.Name(challenge));
-        using var options = await MfaWebAuthnFlow.OptionsAsync(browser, challenge, ProtocolContract.MfaSecurityKeyOptionsPath);
+        Assert.Equal(passkey ? StepNames.MfaPasskey : StepNames.MfaSecurityKey, SignUpFlow.Name(challenge));
+        using var options = await MfaWebAuthnFlow.OptionsAsync(
+            browser, challenge, passkey ? ProtocolContract.MfaPasskeyOptionsPath : ProtocolContract.MfaSecurityKeyOptionsPath);
         using var redirect = await MfaWebAuthnFlow.AssertAsync(
-            browser, options, ProtocolContract.MfaSecurityKeyPath,
-            key.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { UserVerified = false, OmitUserHandle = true }));
+            browser,
+            options,
+            passkey ? ProtocolContract.MfaPasskeyPath : ProtocolContract.MfaSecurityKeyPath,
+            key.Assert(
+                MfaWebAuthnFlow.Options(options),
+                browser.Http.Origin,
+                passkey ? new AssertionTweaks() : new AssertionTweaks { UserVerified = false, OmitUserHandle = true }));
 
         // The same row, a new identifier, pwd mfa; the earlier cookie replaced and refused.
         Assert.Equal(StepNames.Redirect, SignUpFlow.Name(redirect));
@@ -526,6 +575,233 @@ public sealed class MfaWebAuthnChallengeTests(PostgresFixture postgres, OpenBaoF
         Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
         Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd']::text[]"));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "mfa_user_id IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task Passkey_at_Login_under_Always_a_Passkey_holders_discoverable_sign_in_needs_no_challenge()
+    {
+        var (flow, user) = await SetUpAsync();
+        using var passkey = await MfaWebAuthnFlow.AddAsync(flow, user, "passkey");
+        await using var host = await flow.StartHostAsync();
+        var browser = await flow.BeginAsync(host, HostA);
+        var login = await browser.Http.LoginStepAsync();
+        using var options = await browser.PostAsync(ProtocolContract.PasskeySignInOptionsPath, new { stepVersion = login.StepVersion }, login.Csrf);
+        Assert.Equal(StepNames.Login, SignUpFlow.Name(options));
+
+        using var parsed = JsonDocument.Parse(passkey.Assert(SignUpFlow.Data(options).GetProperty("passkeyOptions"), browser.Http.Origin));
+        using var redirect = await browser.PostAsync(
+            ProtocolContract.PasskeySignInPath, new { stepVersion = SignUpBrowser.Version(options), credential = parsed.RootElement.Clone() }, SignUpBrowser.Csrf(options));
+
+        // The Passkey alone is MFA: the Session starts at once, and no transaction holds the User for a challenge.
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(redirect));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND ended_at IS NULL AND amr = ARRAY['pop','user','mfa']::text[]"));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "mfa_user_id IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", $"'{SignInSteps.MfaPasskey}' = ANY (completed_steps)"));
+    }
+
+    [Fact]
+    public async Task Login_challenge_a_challenge_Login_stored_is_gone_at_the_MFA_step_and_an_assertion_over_it_counts_nothing()
+    {
+        var (flow, user) = await SetUpAsync();
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        await using var host = await flow.StartHostAsync();
+
+        // Login's Passkey sign-in options store a challenge on the transaction.
+        var browser = await flow.BeginAsync(host, HostA);
+        var login = await browser.Http.LoginStepAsync();
+        using var loginOptions = await browser.PostAsync(ProtocolContract.PasskeySignInOptionsPath, new { stepVersion = login.StepVersion }, login.Csrf);
+        Assert.Equal(StepNames.Login, SignUpFlow.Name(loginOptions));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", "passkey_challenge_sha256 IS NOT NULL"));
+        var stored = SignUpFlow.Data(loginOptions).GetProperty("passkeyOptions").Clone();
+
+        // The password leads to the key's challenge, with no challenge pending.
+        using var password = await browser.IdentifyAsync(Email);
+        using var step = await browser.LogInAsync(password, SignUpFlow.Password);
+        Assert.Equal(StepNames.MfaSecurityKey, SignUpFlow.Name(step));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "passkey_challenge_sha256 IS NOT NULL"));
+
+        // The User's own key over Login's challenge, with no MFA options asked for: refused, and nothing counted.
+        using var refused = await MfaWebAuthnFlow.AssertAsync(
+            browser, step, ProtocolContract.MfaSecurityKeyPath,
+            key.Assert(stored, browser.Http.Origin, new AssertionTweaks { UserVerified = false, OmitUserHandle = true }));
+
+        MfaWebAuthnFlow.AssertError(refused, StepNames.MfaSecurityKey, MfaSecurityKeyErrors.Failed);
+        await AssertCountedAsync(flow, user, 0);
+        Assert.Equal(0L, await flow.RowsAsync("webauthn_credential", "sign_count <> 0"));
+    }
+
+    [Fact]
+    public async Task Picker_hides_a_held_but_disallowed_security_key()
+    {
+        var (flow, user) = await SetUpAsync();
+        using var passkey = await MfaWebAuthnFlow.AddAsync(flow, user, "passkey");
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        await SecurityKeyFlow.AllowAsync(flow, flow.TenantA, allowed: false);
+        await using var host = await flow.StartHostAsync(time: new MidStepTime());
+        await MfaFlow.AddFactorAsync(flow, host, user);
+        var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
+        using var _ = step;
+        Assert.Equal(StepNames.MfaPasskey, SignUpFlow.Name(step));
+
+        using var choice = await MfaWebAuthnFlow.ChooseAsync(browser, step, null);
+
+        Assert.Equal(StepNames.MfaChoice, SignUpFlow.Name(choice));
+        Assert.Equal(["passkey", "totp"], MfaWebAuthnFlow.Methods(choice));
+    }
+
+    [Fact]
+    public async Task Disallowed_mid_challenge_a_key_the_Tenant_stops_allowing_moves_to_the_picker_and_counts_nothing()
+    {
+        var (flow, user) = await SetUpAsync();
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        await using var host = await flow.StartHostAsync(time: new MidStepTime());
+        await MfaFlow.AddFactorAsync(flow, host, user);
+        var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
+        using var _ = step;
+        Assert.Equal(StepNames.MfaSecurityKey, SignUpFlow.Name(step));
+        using var options = await MfaWebAuthnFlow.OptionsAsync(browser, step, ProtocolContract.MfaSecurityKeyOptionsPath);
+        var events = await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'");
+
+        // The Tenant disallows security keys between the options and the assertion.
+        await SecurityKeyFlow.AllowAsync(flow, flow.TenantA, allowed: false);
+        using var moved = await MfaWebAuthnFlow.AssertAsync(
+            browser, options, ProtocolContract.MfaSecurityKeyPath,
+            key.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { UserVerified = false, OmitUserHandle = true }));
+
+        // The picker, listing what is left; nothing verified, counted or logged, and the pending challenge gone.
+        Assert.Equal(StepNames.MfaChoice, SignUpFlow.Name(moved));
+        Assert.Equal(["totp"], MfaWebAuthnFlow.Methods(moved));
+        await AssertCountedAsync(flow, user, 0);
+        Assert.Equal(events, await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'"));
+        Assert.Equal(0L, await flow.RowsAsync("webauthn_credential", "sign_count <> 0"));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND completed_steps[cardinality(completed_steps)] = 'mfa_choice'"));
+    }
+
+    [Fact]
+    public async Task Removed_mid_challenge_a_User_whose_only_key_is_deleted_is_refused_back_to_Login()
+    {
+        var (flow, user) = await SetUpAsync();
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        await using var host = await flow.StartHostAsync();
+        var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
+        using var _ = step;
+        using var options = await MfaWebAuthnFlow.OptionsAsync(browser, step, ProtocolContract.MfaSecurityKeyOptionsPath);
+        using var assertion = JsonDocument.Parse(
+            key.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { UserVerified = false, OmitUserHandle = true }));
+        await flow.Database.ExecuteAsync($"DELETE FROM webauthn_credential WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}'");
+
+        using var refused = await browser.Http.PostAsync(
+            ProtocolContract.MfaSecurityKeyPath,
+            new { stepVersion = SignUpBrowser.Version(options), credential = assertion.RootElement },
+            SignUpBrowser.Csrf(options));
+
+        // The transaction is refused and its cookie cleared: the User signs in again. Nothing counted, no Session.
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using (var answered = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)))
+        {
+            Assert.Equal(StepNames.GenericError, SignUpFlow.Name(answered));
+            Assert.Equal("invalid_transaction", SignUpFlow.Data(answered).GetProperty("code").GetString());
+        }
+
+        Assert.Contains(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.TransactionCookie + "=;", StringComparison.Ordinal));
+        Assert.Equal(0L, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = 0"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+    }
+
+    [Fact]
+    public async Task Owner_and_kind_filters_refuse_and_count_another_Users_key_and_a_Passkey_even_when_the_ceremony_would_pass()
+    {
+        var (flow, user) = await SetUpAsync();
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        using var passkey = await MfaWebAuthnFlow.AddAsync(flow, user, "passkey");
+        var (other, _) = await flow.AddPasswordUserAsync(OtherEmail);
+        using var othersKey = await MfaWebAuthnFlow.AddAsync(flow, other, "security_key");
+
+        // A verifier that passes every assertion: only the challenge's own owner and kind filters stand.
+        await using var host = await ProtocolHost.StartAsync(
+            flow.Database.Hosted, flow.Flow.Bao, configure: services => services.AddSingleton<IWebAuthnVerifier>(new AlwaysVerifies(Fido2WebAuthn.Create())));
+        var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
+        using var _ = step;
+        using var security = await MfaWebAuthnFlow.ChooseAsync(browser, step, "security_key");
+        Assert.Equal(StepNames.MfaSecurityKey, SignUpFlow.Name(security));
+
+        var failures = 0;
+        foreach (var wrong in new[] { othersKey, passkey })
+        {
+            using var options = await MfaWebAuthnFlow.OptionsAsync(browser, security, ProtocolContract.MfaSecurityKeyOptionsPath);
+            using var refused = await MfaWebAuthnFlow.AssertAsync(
+                browser, options, ProtocolContract.MfaSecurityKeyPath,
+                wrong.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { OmitUserHandle = true }));
+            MfaWebAuthnFlow.AssertError(refused, StepNames.MfaSecurityKey, MfaSecurityKeyErrors.Failed);
+            await AssertCountedAsync(flow, user, ++failures);
+        }
+
+        Assert.Equal(0L, await flow.RowsAsync("webauthn_credential", "sign_count <> 0"));
+
+        // The same verifier lets the User's own key through.
+        using var ownOptions = await MfaWebAuthnFlow.OptionsAsync(browser, security, ProtocolContract.MfaSecurityKeyOptionsPath);
+        using var redirect = await MfaWebAuthnFlow.AssertAsync(
+            browser, ownOptions, ProtocolContract.MfaSecurityKeyPath,
+            key.Assert(MfaWebAuthnFlow.Options(ownOptions), browser.Http.Origin, new AssertionTweaks { OmitUserHandle = true }));
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(redirect));
+    }
+
+    [Fact]
+    public async Task Blocked_between_the_options_and_the_assertion_gets_Blocked_account_and_nothing_is_kept()
+    {
+        var (flow, user) = await SetUpAsync();
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        await using var host = await flow.StartHostAsync();
+        var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
+        using var _ = step;
+        using var options = await MfaWebAuthnFlow.OptionsAsync(browser, step, ProtocolContract.MfaSecurityKeyOptionsPath);
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET blocked_at = now() WHERE tenant_id = '{flow.TenantA}' AND id = '{user}'");
+
+        using var blocked = await MfaWebAuthnFlow.AssertAsync(
+            browser, options, ProtocolContract.MfaSecurityKeyPath,
+            key.Assert(MfaWebAuthnFlow.Options(options), browser.Http.Origin, new AssertionTweaks { UserVerified = false, OmitUserHandle = true }));
+
+        Assert.Equal(StepNames.Blocked, SignUpFlow.Name(blocked));
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(0L, await flow.EventsAsync("authentication.signin.succeeded"));
+        Assert.Equal(1L, await flow.RowsAsync("webauthn_credential", $"user_id = '{user}' AND sign_count = 0"));
+    }
+
+    [Theory]
+    [InlineData("passkey", StepNames.MfaPasskey)]
+    [InlineData("security_key", StepNames.MfaSecurityKey)]
+    public async Task Sign_up_a_verified_sign_ups_continue_for_a_WebAuthn_holder_is_held_at_its_challenge_with_no_Session(string kind, string challenged)
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await using var host = await flow.StartHostAsync();
+        var (browser, verifyStep) = await flow.SignUpAsync(host, HostA, Email);
+        using var verify = verifyStep;
+        var user = await flow.UserAsync(Email);
+        var link = Assert.Single(host.Jobs.LinksFor(user));
+
+        // Verified in another browser; meanwhile the Tenant moved to Always and the User holds a key or a Passkey.
+        var other = new SignUpBrowser(new HostedBrowser(host, HostA), Pkce.New());
+        using (var verified = await other.OpenLinkAsync(link))
+        {
+            Assert.Equal(StepNames.EmailVerified, SignUpFlow.Name(verified));
+        }
+
+        await EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+        using var credential = await MfaWebAuthnFlow.AddAsync(flow, user, kind);
+
+        using var continued = await browser.ContinueAsync(verify);
+
+        Assert.Equal(challenged, SignUpFlow.Name(continued));
+        Assert.False(SignUpFlow.Data(continued).GetProperty("otherMethods").GetBoolean());
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(1L, await flow.RowsAsync(
+            "signin_transaction",
+            $"mfa_user_id = '{user}' AND completed_steps[cardinality(completed_steps)] = '{challenged}' AND NOT ('authenticated' = ANY (completed_steps))"));
+        using var page = await browser.PageAsync();
+        Assert.Equal(challenged, SignUpFlow.Name(page));
     }
 
     [Fact]
@@ -612,6 +888,23 @@ public sealed class MfaWebAuthnChallengeTests(PostgresFixture postgres, OpenBaoF
         Assert.Equal((long)failures, await flow.EventsAsync(MfaFlow.FailedEvent));
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
         Assert.Equal(0L, await flow.EventsAsync("authentication.signin.succeeded"));
+    }
+
+    /// <summary>
+    /// A verifier whose assertions always pass, advancing the stored counter by one; everything else is the Fido2 adapter's. It
+    /// proves the challenge's own owner and kind filters refuse a credential whatever the ceremony says.
+    /// </summary>
+    private sealed class AlwaysVerifies(IWebAuthnVerifier inner) : IWebAuthnVerifier
+    {
+        public WebAuthnCreationOptions BeginRegistration(WebAuthnRegistrationBegin request) => inner.BeginRegistration(request);
+
+        public Task<WebAuthnRegistrationResult> FinishRegistrationAsync(WebAuthnRegistrationFinish request, CancellationToken cancellationToken) =>
+            inner.FinishRegistrationAsync(request, cancellationToken);
+
+        public WebAuthnRequestOptions BeginAssertion(WebAuthnAssertionBegin request) => inner.BeginAssertion(request);
+
+        public Task<WebAuthnAssertionResult> FinishAssertionAsync(WebAuthnAssertionFinish request, CancellationToken cancellationToken) =>
+            Task.FromResult(WebAuthnAssertionResult.Asserted(request.Credential.SignCount + 1, userVerified: true, backupEligible: false, backedUp: false));
     }
 }
 

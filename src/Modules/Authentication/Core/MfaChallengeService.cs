@@ -94,13 +94,13 @@ internal sealed class MfaChallengeService(
         """;
 
     // Story 6.7b: "Try another method" or a choice, from any MFA step: the new step moves to the end, so it is the one the
-    // transaction stands at, and any pending assertion challenge goes.
+    // transaction stands at, and any pending assertion challenge goes. The expiry stays as it is: choosing never extends it.
     private const string RecordChoice =
         """
         UPDATE signin_transaction
         SET completed_steps = array_append(array_remove(completed_steps, @step), @step),
             passkey_challenge_sha256 = NULL, passkey_challenge_expires_at = NULL,
-            step_version = step_version + 1, expires_at = @expires_at
+            step_version = step_version + 1
         WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND mfa_user_id = @user_id
           AND NOT (@authenticated = ANY (completed_steps)) AND completed_steps[cardinality(completed_steps)] = ANY (@mfa_steps)
         RETURNING step_version
@@ -122,11 +122,11 @@ internal sealed class MfaChallengeService(
         RETURNING step_version
         """;
 
-    // The transaction at the challenge, still holding its User, locked; and its failures so far.
+    // The transaction at the challenge's step, still holding its User, locked; and its failures so far.
     private const string LockFailures =
-        """
+        $"""
         SELECT mfa_failures FROM signin_transaction
-        WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND mfa_user_id = @user_id
+        WHERE {AtStep}
         FOR UPDATE
         """;
 
@@ -168,7 +168,20 @@ internal sealed class MfaChallengeService(
         CommandContext context, SignInTransaction transaction, string? method, CancellationToken cancellationToken)
     {
         var (tenantId, userId, _) = Require(context, transaction, SignInSteps.MfaSteps);
-        var unavailable = new MfaChoiceResult(MfaChoiceStatus.Unavailable, transaction.StepVersion, transaction.ExpiresAt);
+        var refused = new MfaChoiceResult(MfaChoiceStatus.Unavailable, transaction.StepVersion, transaction.ExpiresAt);
+
+        // A retired challenge moves nowhere: every MFA step answers its exhausted error.
+        if (transaction.MfaFailures >= MfaChallenge.MaxFailures)
+        {
+            return refused with { Status = MfaChoiceStatus.Exhausted };
+        }
+
+        // Never a picker with nothing on it: a User holding no allowed method any more is refused.
+        var methods = await _gate.MethodsAsync(context, tenantId, userId, cancellationToken);
+        if (methods.Count == 0)
+        {
+            return refused with { Status = MfaChoiceStatus.NoMethods };
+        }
 
         // Only a method the User holds and the Tenant allows; never one it would list to nobody.
         string step;
@@ -176,33 +189,21 @@ internal sealed class MfaChallengeService(
         {
             step = SignInSteps.MfaChoice;
         }
-        else if (MfaMethods.StepOf(method) is { } chosen
-                 && (await _gate.MethodsAsync(context, tenantId, userId, cancellationToken)).Contains(method, StringComparer.Ordinal))
+        else if (MfaMethods.StepOf(method) is { } chosen && methods.Contains(method, StringComparer.Ordinal))
         {
             step = chosen;
         }
         else
         {
-            return unavailable;
+            return refused;
         }
 
-        var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
-        await using var command = context.CreateCommand();
-        command.CommandText = RecordChoice;
-        Add(command, "tenant_id", tenantId);
-        Add(command, "id", transaction.Id);
-        Add(command, "user_id", userId);
-        Add(command, "authenticated", SignInSteps.Authenticated);
-        Add(command, "step", step);
-        Add(command, "mfa_steps", SignInSteps.MfaSteps.ToArray());
-        Add(command, "expires_at", expiresAt);
-        var stepVersion = await command.ExecuteScalarAsync(cancellationToken) is int version
-            ? version
-            : throw new InvalidOperationException("The sign-in transaction isn't at an MFA step.");
-        return new MfaChoiceResult(MfaChoiceStatus.Moved, stepVersion, expiresAt);
+        return await RecordChoiceAsync(context, tenantId, transaction.Id, userId, step, cancellationToken) is { } stepVersion
+            ? new MfaChoiceResult(MfaChoiceStatus.Moved, stepVersion, transaction.ExpiresAt)
+            : refused with { Status = MfaChoiceStatus.NotAtStep };
     }
 
-    public async Task<WebAuthnRequestOptions?> BeginWebAuthnAsync(
+    public async Task<MfaOptionsResult> BeginWebAuthnAsync(
         CommandContext context, SignInTransaction transaction, WebAuthnRelyingParty relyingParty, CancellationToken cancellationToken)
     {
         var (tenantId, userId, step) = Require(context, transaction, WebAuthnSteps);
@@ -210,17 +211,33 @@ internal sealed class MfaChallengeService(
         var verifier = _verifier ?? throw new InvalidOperationException("No WebAuthn verifier was given.");
         var kind = KindOf(step);
 
-        // Only the held User's own credentials of this kind are listed; with none left, nothing is asked.
-        var allowed = await _passkeys.CredentialsAsync(context, userId, kind, cancellationToken);
+        // A retired challenge asks for nothing more.
+        if (transaction.MfaFailures >= MfaChallenge.MaxFailures)
+        {
+            return new MfaOptionsResult(MfaOptionsStatus.Exhausted);
+        }
+
+        // The step's method must still be one the User holds and the Tenant allows, and only the held User's own credentials of
+        // this kind are listed; with none left, the User picks another method, or with no method at all is refused.
+        var methods = await _gate.MethodsAsync(context, tenantId, userId, cancellationToken);
+        IReadOnlyList<WebAuthnCredentialDescriptor> allowed = methods.Contains(MethodOf(step), StringComparer.Ordinal)
+            ? await _passkeys.CredentialsAsync(context, userId, kind, cancellationToken)
+            : [];
         if (allowed.Count == 0)
         {
-            return null;
+            return new MfaOptionsResult(
+                await WithdrawAsync(context, tenantId, transaction.Id, userId, methods, cancellationToken) switch
+                {
+                    MfaChallengeStatus.Withdrawn => MfaOptionsStatus.Withdrawn,
+                    MfaChallengeStatus.NoMethods => MfaOptionsStatus.NoMethods,
+                    _ => MfaOptionsStatus.NotAtStep,
+                });
         }
 
         var challenge = RandomNumberGenerator.GetBytes(ChallengeBytes);
         var options = verifier.BeginAssertion(
             new WebAuthnAssertionBegin(relyingParty, challenge, WebAuthnAssertionScope.SecondFactor(kind, allowed)));
-        await StepAsync(
+        var stored = await StepAsync(
             context,
             StoreChallenge,
             tenantId,
@@ -230,7 +247,7 @@ internal sealed class MfaChallengeService(
             cancellationToken,
             ("challenge", SHA256.HashData(challenge)),
             ("challenge_expires_at", _time.GetUtcNow() + SecurityLimits.WebAuthnChallengeLifetime));
-        return options;
+        return stored is null ? new MfaOptionsResult(MfaOptionsStatus.NotAtStep) : new MfaOptionsResult(MfaOptionsStatus.Issued, options);
     }
 
     public async Task<MfaChallengeResult> FinishWebAuthnAsync(
@@ -247,12 +264,12 @@ internal sealed class MfaChallengeService(
         var kind = KindOf(step);
         var failed = new MfaChallengeResult(MfaChallengeStatus.Incorrect, transaction.StepVersion, transaction.ExpiresAt);
 
-        // The transaction's row, locked to the end of the command, and its failures so far. Gone from the challenge meanwhile:
+        // The transaction's row, locked to the end of the command, and its failures so far. Gone from the step meanwhile:
         // nothing is checked, written or counted. Retired: refused unchecked, the challenge left as it is.
-        var failures = await LockFailuresAsync(context, tenantId, transaction.Id, userId, cancellationToken);
+        var failures = await LockFailuresAsync(context, tenantId, transaction.Id, userId, step, cancellationToken);
         if (failures is null)
         {
-            return failed with { Counted = false };
+            return failed with { Status = MfaChallengeStatus.NotAtStep, Counted = false };
         }
 
         if (failures >= MfaChallenge.MaxFailures)
@@ -260,9 +277,19 @@ internal sealed class MfaChallengeService(
             return failed with { Status = MfaChallengeStatus.Exhausted, Counted = false };
         }
 
+        // The step's method must still be one the User holds and the Tenant allows; otherwise nothing is checked or counted.
+        if (await StillHeldAsync(context, tenantId, transaction.Id, userId, step, cancellationToken) is { } withdrawn)
+        {
+            return failed with { Status = withdrawn, Counted = false };
+        }
+
         // The challenge is consumed first: a second answer to it is refused. None, an expired one, or no readable assertion
         // counts nothing.
-        var stepVersion = await StepAsync(context, ClearChallenge, tenantId, transaction.Id, userId, step, cancellationToken);
+        if (await StepAsync(context, ClearChallenge, tenantId, transaction.Id, userId, step, cancellationToken) is not { } stepVersion)
+        {
+            return failed with { Status = MfaChallengeStatus.NotAtStep, Counted = false };
+        }
+
         failed = failed with { StepVersion = stepVersion };
         if (assertion is null
             || transaction.PasskeyChallengeSha256 is not { } challengeSha256
@@ -321,15 +348,21 @@ internal sealed class MfaChallengeService(
         // The transaction's row, locked to the end of the command so its codes are checked one at a time, and its wrong codes so
         // far. Gone from the challenge meanwhile (another request completed it): nothing is checked, written or counted. Retired
         // by its last wrong code: every code is refused unchecked, as a spent email code is.
-        var failures = await LockFailuresAsync(context, tenantId, transaction.Id, userId, cancellationToken);
+        var failures = await LockFailuresAsync(context, tenantId, transaction.Id, userId, SignInSteps.MfaTotp, cancellationToken);
         if (failures is null)
         {
-            return incorrect with { Counted = false };
+            return incorrect with { Status = MfaChallengeStatus.NotAtStep, Counted = false };
         }
 
         if (failures >= MfaChallenge.MaxFailures)
         {
             return incorrect with { Status = MfaChallengeStatus.Exhausted, Counted = false };
+        }
+
+        // The authenticator app must still be one the User holds and the Tenant allows; otherwise nothing is checked or counted.
+        if (await StillHeldAsync(context, tenantId, transaction.Id, userId, SignInSteps.MfaTotp, cancellationToken) is { } withdrawn)
+        {
+            return incorrect with { Status = withdrawn, Counted = false };
         }
 
         // Input that isn't six digits once whitespace is gone is no code: nothing is checked, written or counted.
@@ -429,15 +462,71 @@ internal sealed class MfaChallengeService(
         Add(command, "authenticated", SignInSteps.Authenticated);
         Add(command, "session_id", session.SessionId);
         Add(command, "expires_at", expiresAt);
-        var stepVersion = await command.ExecuteScalarAsync(cancellationToken) is int version
-            ? version
-            : throw new InvalidOperationException("The sign-in transaction can't record its MFA challenge.");
-        return new MfaChallengeResult(MfaChallengeStatus.Authenticated, stepVersion, expiresAt, session);
+        // Moved off the step meanwhile: the caller keeps nothing, the Session started here included.
+        return await command.ExecuteScalarAsync(cancellationToken) is int stepVersion
+            ? new MfaChallengeResult(MfaChallengeStatus.Authenticated, stepVersion, expiresAt, session)
+            : incorrect with { Status = MfaChallengeStatus.NotAtStep, Counted = false };
+    }
+
+    /// <summary>
+    /// Null while <paramref name="step"/>'s method is one the User holds and the Tenant allows (Story 6.7b). Otherwise the
+    /// transaction moves to the picker (<see cref="MfaChallengeStatus.Withdrawn"/>), or with no method left at all nothing is
+    /// written (<see cref="MfaChallengeStatus.NoMethods"/>). Nothing is counted or logged either way.
+    /// </summary>
+    private async Task<MfaChallengeStatus?> StillHeldAsync(
+        CommandContext context, Guid tenantId, Guid transactionId, Guid userId, string step, CancellationToken cancellationToken)
+    {
+        var methods = await _gate.MethodsAsync(context, tenantId, userId, cancellationToken);
+        return methods.Contains(MethodOf(step), StringComparer.Ordinal)
+            ? null
+            : await WithdrawAsync(context, tenantId, transactionId, userId, methods, cancellationToken);
+    }
+
+    /// <summary>
+    /// A step whose method went (Story 6.7b): with <paramref name="methods"/> left, the transaction moves to the picker
+    /// (<see cref="MfaChallengeStatus.Withdrawn"/>), any pending assertion challenge dropped; with none,
+    /// <see cref="MfaChallengeStatus.NoMethods"/> and nothing written. <see cref="MfaChallengeStatus.NotAtStep"/> if it moved meanwhile.
+    /// </summary>
+    private static async Task<MfaChallengeStatus> WithdrawAsync(
+        CommandContext context, Guid tenantId, Guid transactionId, Guid userId, IReadOnlyList<string> methods, CancellationToken cancellationToken)
+    {
+        if (methods.Count == 0)
+        {
+            return MfaChallengeStatus.NoMethods;
+        }
+
+        return await RecordChoiceAsync(context, tenantId, transactionId, userId, SignInSteps.MfaChoice, cancellationToken) is null
+            ? MfaChallengeStatus.NotAtStep
+            : MfaChallengeStatus.Withdrawn;
+    }
+
+    /// <summary>Moves the transaction to <paramref name="step"/> from any MFA step; its new step version, or null if it is at none.</summary>
+    private static async Task<int?> RecordChoiceAsync(
+        CommandContext context, Guid tenantId, Guid transactionId, Guid userId, string step, CancellationToken cancellationToken)
+    {
+        await using var command = context.CreateCommand();
+        command.CommandText = RecordChoice;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", transactionId);
+        Add(command, "user_id", userId);
+        Add(command, "authenticated", SignInSteps.Authenticated);
+        Add(command, "step", step);
+        Add(command, "mfa_steps", SignInSteps.MfaSteps.ToArray());
+        return await command.ExecuteScalarAsync(cancellationToken) is int version ? version : null;
     }
 
     /// <summary>The kind of credential a WebAuthn challenge's step asks for.</summary>
     private static WebAuthnCredentialUse KindOf(string step) =>
         step == SignInSteps.MfaPasskey ? WebAuthnCredentialUse.Passkey : WebAuthnCredentialUse.SecurityKey;
+
+    /// <summary>The method a challenge's step asks for.</summary>
+    private static string MethodOf(string step) => step switch
+    {
+        SignInSteps.MfaPasskey => MfaMethods.Passkey,
+        SignInSteps.MfaSecurityKey => MfaMethods.SecurityKey,
+        SignInSteps.MfaTotp => MfaMethods.Totp,
+        _ => throw new ArgumentException("Only a challenge's step asks for a method.", nameof(step)),
+    };
 
     /// <summary>The context's Tenant, the held User, and the MFA step the transaction stands at, which must be one of <paramref name="steps"/>.</summary>
     private static (Guid TenantId, Guid UserId, string Step) Require(
@@ -455,7 +544,8 @@ internal sealed class MfaChallengeService(
         return (tenantId, userId, step);
     }
 
-    private static async Task<int> StepAsync(
+    /// <summary>Runs a guarded statement at <paramref name="step"/>; the step version it returns, or null when the transaction isn't there.</summary>
+    private static async Task<int?> StepAsync(
         CommandContext context,
         string sql,
         Guid tenantId,
@@ -477,19 +567,20 @@ internal sealed class MfaChallengeService(
             Add(command, name, value);
         }
 
-        return await command.ExecuteScalarAsync(cancellationToken) is int version
-            ? version
-            : throw new InvalidOperationException("The sign-in transaction isn't at that MFA step.");
+        return await command.ExecuteScalarAsync(cancellationToken) is int version ? version : null;
     }
 
+    /// <summary>The transaction's failures, its row locked, or null when it no longer stands at <paramref name="step"/>.</summary>
     private static async Task<int?> LockFailuresAsync(
-        CommandContext context, Guid tenantId, Guid transactionId, Guid userId, CancellationToken cancellationToken)
+        CommandContext context, Guid tenantId, Guid transactionId, Guid userId, string step, CancellationToken cancellationToken)
     {
         await using var command = context.CreateCommand();
         command.CommandText = LockFailures;
         Add(command, "tenant_id", tenantId);
         Add(command, "id", transactionId);
         Add(command, "user_id", userId);
+        Add(command, "mfa", step);
+        Add(command, "authenticated", SignInSteps.Authenticated);
         return await command.ExecuteScalarAsync(cancellationToken) is short failures ? failures : null;
     }
 

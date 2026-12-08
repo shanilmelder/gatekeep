@@ -240,8 +240,8 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
         }
 
         // A discoverable credential returns its user handle; it must be its owner's. A second factor's (Story 6.7b) may omit it,
-        // as a security key with no resident key does, but one it gives must be the owner's.
-        var handle = assertion.UserHandle;
+        // as a security key with no resident key does, but one it gives must be the owner's. A zero-length handle is none.
+        var handle = assertion.UserHandle is { Length: > 0 } given ? given : null;
         if (handle is null ? !scope.IsSecondFactor : !SameHandle(handle, stored.UserHandle))
         {
             return WebAuthnAssertionResult.Refused(WebAuthnRefusal.UserHandleMismatch);

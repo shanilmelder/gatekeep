@@ -822,7 +822,7 @@ export function App({ initial }: { initial: Step }) {
 
   /** Story 6.7b: a row at "Choose another method": that method's challenge. */
   function onMfaChoose(method: MfaMethod) {
-    if (step.step !== 'mfa_choice' || step.csrfToken === null) return;
+    if (step.step !== 'mfa_choice' || step.csrfToken === null || inFlight.current) return;
     const { stepVersion, csrfToken } = step;
     void send(() => postMfaChoose(stepVersion, method, csrfToken, step.data.tenant));
   }

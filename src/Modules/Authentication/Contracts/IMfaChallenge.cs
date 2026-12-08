@@ -37,6 +37,24 @@ public enum MfaChallengeStatus
     /// <c>temporarily_unavailable</c>.
     /// </summary>
     Unavailable,
+
+    /// <summary>
+    /// (Story 6.7b) The step's method is no longer one the User holds and the Tenant allows: nothing was checked, counted or
+    /// logged, and the transaction moved to <see cref="SignInSteps.MfaChoice"/>, which the caller keeps and answers.
+    /// </summary>
+    Withdrawn,
+
+    /// <summary>
+    /// (Story 6.7b) The User holds no method the Tenant allows any more: nothing was checked or written, and the caller refuses
+    /// the transaction, so the User signs in again.
+    /// </summary>
+    NoMethods,
+
+    /// <summary>
+    /// (Story 6.7b) The transaction no longer stands at the step (another request moved it): the caller keeps nothing and answers
+    /// the step it stands at now.
+    /// </summary>
+    NotAtStep,
 }
 
 /// <summary>The MFA challenge's fixed limits (Story 6.7a).</summary>
@@ -107,10 +125,47 @@ public enum MfaChoiceStatus
 
     /// <summary>The User doesn't hold the method, or the Tenant doesn't allow it: nothing was written.</summary>
     Unavailable,
+
+    /// <summary>The challenge is retired (<see cref="MfaChallenge.MaxFailures"/> failures): nothing was written; the caller answers the step with the exhausted error.</summary>
+    Exhausted,
+
+    /// <summary>The User holds no method the Tenant allows any more: nothing was written, and the caller refuses the transaction.</summary>
+    NoMethods,
+
+    /// <summary>The transaction no longer stands at an MFA step: nothing was written; the caller answers the step it stands at now.</summary>
+    NotAtStep,
 }
 
-/// <summary>A choice's result (Story 6.7b): its status, and the transaction's step version and expiry after it.</summary>
+/// <summary>
+/// A choice's result (Story 6.7b): its status, and the transaction's step version and expiry after it. A choice never extends
+/// the expiry.
+/// </summary>
 public sealed record MfaChoiceResult(MfaChoiceStatus Status, int StepVersion, DateTimeOffset ExpiresAt);
+
+/// <summary>How "Use security key" or "Use passkey" ended (Story 6.7b).</summary>
+public enum MfaOptionsStatus
+{
+    /// <summary>A fresh challenge was stored and the request options are returned.</summary>
+    Issued,
+
+    /// <summary>The challenge is retired: nothing was written; the caller answers the step with the exhausted error.</summary>
+    Exhausted,
+
+    /// <summary>
+    /// The step's method is no longer one the User holds and the Tenant allows: the transaction moved to
+    /// <see cref="SignInSteps.MfaChoice"/>, which the caller keeps and answers.
+    /// </summary>
+    Withdrawn,
+
+    /// <summary>The User holds no method the Tenant allows any more: nothing was written, and the caller refuses the transaction.</summary>
+    NoMethods,
+
+    /// <summary>The transaction no longer stands at the step: nothing was written; the caller answers the step it stands at now.</summary>
+    NotAtStep,
+}
+
+/// <summary>A WebAuthn challenge's options result (Story 6.7b): its status, and the request options when <see cref="MfaOptionsStatus.Issued"/>.</summary>
+public sealed record MfaOptionsResult(MfaOptionsStatus Status, WebAuthnRequestOptions? Options = null);
 
 /// <summary>
 /// A challenge code's result (Story 6.7a): its status, the transaction's step version and expiry after it, and the Session it
@@ -149,7 +204,9 @@ public interface IMfaChallenge
     /// "Try another method" (<paramref name="method"/> null) or a row at "Choose another method" (Story 6.7b), from the MFA step
     /// the transaction stands at: null moves to <see cref="SignInSteps.MfaChoice"/>, and a method the User holds and the Tenant
     /// allows to its step (<see cref="MfaMethods.StepOf"/>), any pending assertion challenge dropped. Any other name is
-    /// <see cref="MfaChoiceStatus.Unavailable"/>, with nothing written. The failures so far stand.
+    /// <see cref="MfaChoiceStatus.Unavailable"/>, with nothing written. The failures so far stand, and the expiry isn't extended.
+    /// A retired challenge is <see cref="MfaChoiceStatus.Exhausted"/>, and a User holding no allowed method any more
+    /// <see cref="MfaChoiceStatus.NoMethods"/>, each with nothing written.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at an MFA step. Nothing is written.</exception>
     [StateChanging]
@@ -159,12 +216,14 @@ public interface IMfaChallenge
     /// "Use security key" or "Use passkey" (Story 6.7b): a fresh 32-byte challenge, stored as its SHA-256 for
     /// 5 minutes in the Passkey offer's columns and replacing any earlier one, and the request options for a second factor's
     /// assertion at <paramref name="relyingParty"/>: <c>allowCredentials</c> the held User's credentials of the step's kind, with
-    /// their transports, and user verification discouraged for a security key, required for a Passkey. Null, with nothing
-    /// written, when the User holds none of that kind any more.
+    /// their transports, and user verification discouraged for a security key, required for a Passkey. A retired challenge is
+    /// <see cref="MfaOptionsStatus.Exhausted"/> with nothing written. When the step's method is no longer one the User holds and
+    /// the Tenant allows, the transaction moves to the picker (<see cref="MfaOptionsStatus.Withdrawn"/>), or with no method left
+    /// at all nothing is written (<see cref="MfaOptionsStatus.NoMethods"/>).
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at a security key or Passkey challenge. Nothing is written.</exception>
     [StateChanging]
-    Task<WebAuthnRequestOptions?> BeginWebAuthnAsync(
+    Task<MfaOptionsResult> BeginWebAuthnAsync(
         CommandContext context, SignInTransaction transaction, WebAuthnRelyingParty relyingParty, CancellationToken cancellationToken);
 
     /// <summary>
@@ -177,6 +236,9 @@ public interface IMfaChallenge
     /// compare-and-set. Any refusal there (another User's credential, the other kind, a failed ceremony) writes
     /// <see cref="AuthenticationEvents.MfaFailed"/> and is counted, the <see cref="MfaChallenge.MaxFailures"/>th
     /// <see cref="MfaChallengeStatus.Exhausted"/>. Verified, it completes as <see cref="VerifyTotpAsync"/>'s right code does.
+    /// Before anything is checked, a step whose method is no longer held and allowed is <see cref="MfaChallengeStatus.Withdrawn"/>
+    /// or <see cref="MfaChallengeStatus.NoMethods"/>, uncounted, and a transaction no longer at the step
+    /// <see cref="MfaChallengeStatus.NotAtStep"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at a security key or Passkey challenge. Nothing is written.</exception>
     [StateChanging]
@@ -200,6 +262,9 @@ public interface IMfaChallenge
     /// (<c>mfa_failures</c>), its step unchanged; the <see cref="MfaChallenge.MaxFailures"/>th is
     /// <see cref="MfaChallengeStatus.Exhausted"/>, and from then on every code is, unchecked, with nothing written. Not six
     /// digits, nothing is written or counted. The transaction's row is locked first, so concurrent codes are checked one at a time.
+    /// (Story 6.7b) With the authenticator app no longer held and allowed, the code is unchecked and uncounted:
+    /// <see cref="MfaChallengeStatus.Withdrawn"/> or <see cref="MfaChallengeStatus.NoMethods"/>; a transaction no longer at the
+    /// step is <see cref="MfaChallengeStatus.NotAtStep"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the challenge. Nothing is written.</exception>
     /// <exception cref="KeyCustodyException">The seed couldn't be decrypted. Nothing is kept.</exception>

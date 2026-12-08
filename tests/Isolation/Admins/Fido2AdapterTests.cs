@@ -515,6 +515,28 @@ public sealed class Fido2AdapterTests
         Assert.Equal(WebAuthnRefusal.UserHandleMismatch, discoverable.Refusal);
     }
 
+    [Theory]
+    [InlineData(WebAuthnCredentialUse.SecurityKey)]
+    [InlineData(WebAuthnCredentialUse.Passkey)]
+    public async Task A_second_factors_empty_user_handle_is_taken_as_none_and_a_discoverable_ones_is_refused(WebAuthnCredentialUse use)
+    {
+        var verifier = Fido2WebAuthn.Create();
+        using var authenticator = new SoftwareAuthenticator { UserHandle = User.Handle };
+        var stored = await RegisteredAsync(verifier, Admin, authenticator);
+
+        // A zero-length handle is the same as none for a second factor.
+        var empty = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored, Admin.Id, Admin.Origin,
+            new AssertionTweaks { UserHandle = [] }, SecondFactor(use, authenticator));
+        Assert.True(empty.Verified, empty.Refusal?.ToString());
+
+        // A discoverable assertion still requires a real one.
+        var discoverable = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored with { SignCount = authenticator.Counter }, Admin.Id, Admin.Origin,
+            new AssertionTweaks { UserHandle = [] });
+        Assert.Equal(WebAuthnRefusal.UserHandleMismatch, discoverable.Refusal);
+    }
+
     [Fact]
     public async Task A_credential_outside_a_second_factors_set_is_refused()
     {

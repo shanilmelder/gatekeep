@@ -204,18 +204,26 @@ internal static class SignInStepResponses
 
         // Story 6.7a: a second-factor challenge holds its User with no Session: its step until passed, never the redirect. Story
         // 6.7b: the latest MFA step recorded, a challenge or the picker, which lists the User's methods; "Try another method"
-        // shows only with two or more.
+        // shows only with two or more. A User left with no method sees no step to pass (nor an empty picker): the transaction
+        // can't be used. A retired challenge shows its exhausted error on every step.
         if (transaction.MfaPending)
         {
-            var otherMethods = methods is { Count: > 1 };
+            if (methods is not { Count: > 0 })
+            {
+                return StepResponse.GenericError(tenant.Name, InvalidTransaction, traceId);
+            }
+
+            var otherMethods = methods.Count > 1;
+            error ??= transaction.MfaExhausted ? MfaTotpErrors.AttemptsExhausted : null;
             return transaction.MfaStep switch
             {
-                SignInSteps.MfaChoice => StepResponse.MfaChoice(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), methods ?? []),
+                SignInSteps.MfaChoice => StepResponse.MfaChoice(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), methods),
                 SignInSteps.MfaSecurityKey => StepResponse.MfaSecurityKey(
                     tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
                 SignInSteps.MfaPasskey => StepResponse.MfaPasskey(
                     tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
-                _ => StepResponse.MfaTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
+                SignInSteps.MfaTotp => StepResponse.MfaTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
+                _ => StepResponse.GenericError(tenant.Name, InvalidTransaction, traceId),
             };
         }
 

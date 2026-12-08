@@ -149,7 +149,8 @@ export async function getWithSheet(options: PasskeyRequestOptions, signal: Abort
       clientDataJSON: toBase64Url(response.clientDataJSON),
       authenticatorData: toBase64Url(response.authenticatorData),
       signature: toBase64Url(response.signature),
-      userHandle: response.userHandle ? toBase64Url(response.userHandle) : null,
+      // An empty user handle (a security key with no resident key may give one) is sent as none.
+      userHandle: response.userHandle && response.userHandle.byteLength > 0 ? toBase64Url(response.userHandle) : null,
     },
   };
 }

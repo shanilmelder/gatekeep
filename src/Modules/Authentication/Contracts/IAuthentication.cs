@@ -164,6 +164,10 @@ public static class SignInSteps
 /// The User whose second-factor challenge the transaction holds in place of a Session (Story 6.7a), until a correct code starts
 /// one; null otherwise. Apart from <paramref name="EnrollingUserId"/>, so a challenged User never reaches an enrolment step.
 /// </param>
+/// <param name="MfaFailures">
+/// The failures its MFA challenge has counted, across methods (Stories 6.7a and 6.7b); the
+/// <see cref="MfaChallenge.MaxFailures"/>th retires the challenge (<see cref="MfaExhausted"/>).
+/// </param>
 public sealed record SignInTransaction(
     Guid Id,
     Guid ApplicationId,
@@ -181,7 +185,8 @@ public sealed record SignInTransaction(
     KeyCiphertext? RecoveryCodesCiphertext = null,
     Guid? EnrollingUserId = null,
     KeyCiphertext? TotpSeedCiphertext = null,
-    Guid? MfaUserId = null)
+    Guid? MfaUserId = null,
+    int MfaFailures = 0)
 {
     /// <summary>Whether <paramref name="step"/> has passed.</summary>
     public bool HasPassed(string step) => CompletedSteps.Contains(step, StringComparer.Ordinal);
@@ -238,6 +243,12 @@ public sealed record SignInTransaction(
     /// </summary>
     public string? MfaStep =>
         MfaPending && CompletedSteps.Count > 0 && SignInSteps.IsMfa(CompletedSteps[^1]) ? CompletedSteps[^1] : null;
+
+    /// <summary>
+    /// Whether its MFA challenge is retired (Story 6.7b): pending, with <see cref="MfaChallenge.MaxFailures"/> failures counted.
+    /// Every MFA step then answers the exhausted error, and nothing moves it.
+    /// </summary>
+    public bool MfaExhausted => MfaPending && MfaFailures >= MfaChallenge.MaxFailures;
 
     /// <summary>
     /// Whether it stands at "Save your recovery codes" (Story 6.2): authenticated, with Recovery Codes issued and not yet

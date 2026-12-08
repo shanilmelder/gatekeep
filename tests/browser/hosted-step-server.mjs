@@ -149,7 +149,10 @@
 // Story 6.7b: the security key and Passkey challenges and "Choose another method". mfa_security_key is "Use your security key"
 // for a User holding all three methods (with "Try another method"); mfa_security_key_only for one holding only a key (without
 // it); mfa_totp_other is "Enter your code" with "Try another method"; mfa_choice lists passkey, security_key and totp (and a
-// method this client has no row for, which it leaves out); mfa_passkey is "Use your passkey".
+// method this client has no row for, which it leaves out); mfa_passkey is "Use your passkey"; mfa_security_key_exhausted is
+// "Use your security key" with code_attempts_exhausted, as a retired challenge renders it.
+// - POST /login/api/mfa/totp from mfa_totp_other: MFA_CODE gets the redirect; any other code that step with code_incorrect,
+//   keeping its CSRF token and "Try another method".
 // - POST /login/api/mfa/choose from any of them: a null method gets mfa_choice; passkey, security_key or totp that method's
 //   challenge, with "Try another method"; anything else 400 Generic error method_unavailable.
 // - POST /login/api/mfa/security-key/options: the step carrying request options for RP localhost with MFA_KEY_CHALLENGE, user
@@ -724,6 +727,7 @@ const fixtures = {
   mfa_totp_other: JSON.stringify(mfaTotpOther()),
   mfa_security_key: JSON.stringify(mfaSecurityKey()),
   mfa_security_key_only: JSON.stringify(mfaSecurityKey(null, null, MFA_SECURITY_KEY_ONLY_CSRF)),
+  mfa_security_key_exhausted: JSON.stringify(mfaSecurityKey('code_attempts_exhausted')),
   mfa_passkey: JSON.stringify(mfaPasskey()),
   mfa_choice: JSON.stringify(mfaChoice()),
   enrolment_security_key_registered: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REGISTERED_CSRF)),
@@ -884,10 +888,11 @@ function answer(pathname, body, csrf, origin) {
         ? recoveryCodes()
         : enrolmentSecurityKey('security_key_failed', null, csrf);
     case '/login/api/mfa/totp':
-      if (csrf !== MFA_TOTP_CSRF) return login();
-      return body.code === MFA_CODE
-        ? { step: 'redirect', stepVersion: 4, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
-        : mfaTotp('code_incorrect');
+      if (csrf !== MFA_TOTP_CSRF && csrf !== MFA_TOTP_OTHER_CSRF) return login();
+      if (body.code === MFA_CODE) {
+        return { step: 'redirect', stepVersion: 4, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null };
+      }
+      return csrf === MFA_TOTP_OTHER_CSRF ? mfaTotpOther('code_incorrect') : mfaTotp('code_incorrect');
     case '/login/api/mfa/security-key/options':
       return csrf === MFA_SECURITY_KEY_CSRF || csrf === MFA_SECURITY_KEY_ONLY_CSRF ? mfaSecurityKey(null, mfaKeyOptions, csrf) : login();
     case '/login/api/mfa/security-key':
@@ -972,7 +977,7 @@ const OK_FIXTURES = new Set([
   'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed', 'login_passkey_refusing',
   'enrolment_code', 'enrolment_choice', 'passkey_required', 'enrolment_totp', 'enrolment_totp_reveal_failing',
   'enrolment_totp_reveal_malformed', 'enrolment_security_key', 'enrolment_security_key_registered', 'enrolment_security_key_refusing',
-  'mfa_totp', 'mfa_totp_other', 'mfa_security_key', 'mfa_security_key_only', 'mfa_passkey', 'mfa_choice',
+  'mfa_totp', 'mfa_totp_other', 'mfa_security_key', 'mfa_security_key_only', 'mfa_security_key_exhausted', 'mfa_passkey', 'mfa_choice',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };

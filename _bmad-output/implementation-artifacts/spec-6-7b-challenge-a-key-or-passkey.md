@@ -158,6 +158,11 @@ deferred: []
 
 ## Spec Change Log
 
+- **Review patch (exhaustion everywhere):** at 5 failures the challenge also refuses "Try another method", a choice and both options endpoints: each answers the current step with `code_attempts_exhausted` and writes nothing, and the step's view shows that error whenever it is rendered at the cap.
+- **Review patch (method gone mid-challenge):** a security key, Passkey or authenticator app step re-checks at use that its method is still held and allowed. If not, nothing is verified, counted or logged and the transaction moves to `mfa_choice`; with no method left at all, the transaction is refused (cookie cleared, back to Login) instead of showing an empty picker.
+- **Review patch (stale Login challenge):** entering MFA (sign-in or sign-up) clears any pending `passkey_challenge_*`, so an assertion over Login's Passkey sign-in challenge can't reach the MFA step.
+- **Review patch (smaller):** a choice no longer extends the transaction's expiry; a transaction moved off the step mid-request answers its current step instead of failing; an empty user handle counts as none for a second factor.
+
 ## Review Triage Log
 
 ## Design Notes

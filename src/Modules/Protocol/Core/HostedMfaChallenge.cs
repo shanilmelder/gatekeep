@@ -77,6 +77,11 @@ internal static partial class LoginEndpoints
             return;
         }
 
+        if (await AnswerMovedAsync(login, scope, context, binding, result.Status))
+        {
+            return;
+        }
+
         switch (result.Status)
         {
             // A User blocked or deleted meanwhile, or a disabled Connection, keeps nothing and answers what a sign-in would.
@@ -158,12 +163,23 @@ internal static partial class LoginEndpoints
         }
 
         var chosen = await login.Services.MfaChallenge.ChooseAsync(context, transaction, method, login.Cancellation);
-        if (chosen.Status == MfaChoiceStatus.Unavailable)
+        switch (chosen.Status)
         {
-            // Never a method it wouldn't list: nothing is kept.
-            await login.AnswerAsync(
-                StatusCodes.Status400BadRequest, StepResponse.GenericError(login.Tenant.Name, MfaChoiceErrors.MethodUnavailable, login.TraceId));
-            return;
+            case MfaChoiceStatus.Unavailable:
+                // Never a method it wouldn't list: nothing is kept.
+                await login.AnswerAsync(
+                    StatusCodes.Status400BadRequest, StepResponse.GenericError(login.Tenant.Name, MfaChoiceErrors.MethodUnavailable, login.TraceId));
+                return;
+            case MfaChoiceStatus.Exhausted:
+                // A retired challenge moves nowhere: the step again, with its exhausted error.
+                await login.AnswerCurrentAsync(context, transaction, binding);
+                return;
+            case MfaChoiceStatus.NoMethods:
+                await AnswerMovedAsync(login, scope, context, binding, MfaChallengeStatus.NoMethods);
+                return;
+            case MfaChoiceStatus.NotAtStep:
+                await AnswerMovedAsync(login, scope, context, binding, MfaChallengeStatus.NotAtStep);
+                return;
         }
 
         var next = await login.CurrentAsync(
@@ -186,8 +202,9 @@ internal static partial class LoginEndpoints
 
     /// <summary>
     /// A WebAuthn challenge's options (Story 6.7b): a fresh challenge, replacing any earlier one, and request options listing only
-    /// the User's own credentials of the step's kind. Not rate limited, as Passkey sign-in's options aren't. With none of that kind
-    /// left, the step again with its failed error, nothing written.
+    /// the User's own credentials of the step's kind. Not rate limited, as Passkey sign-in's options aren't. A retired challenge
+    /// answers the step with its exhausted error, nothing written. With the step's method no longer held and allowed, the
+    /// picker; with no method left at all, the transaction is refused.
     /// </summary>
     private static async Task MfaWebAuthnOptionsAsync(HttpContext http, string step)
     {
@@ -217,12 +234,25 @@ internal static partial class LoginEndpoints
             return;
         }
 
-        if (await login.Services.MfaChallenge.BeginWebAuthnAsync(context, transaction, relyingParty, login.Cancellation) is not { } options)
+        var begun = await login.Services.MfaChallenge.BeginWebAuthnAsync(context, transaction, relyingParty, login.Cancellation);
+        switch (begun.Status)
         {
-            await login.AnswerCurrentAsync(context, transaction, binding, FailedError(step));
-            return;
+            case MfaOptionsStatus.Exhausted:
+                // A retired challenge asks for nothing more: the step again, with its exhausted error, nothing written.
+                await login.AnswerCurrentAsync(context, transaction, binding);
+                return;
+            case MfaOptionsStatus.Withdrawn:
+                await AnswerMovedAsync(login, scope, context, binding, MfaChallengeStatus.Withdrawn);
+                return;
+            case MfaOptionsStatus.NoMethods:
+                await AnswerMovedAsync(login, scope, context, binding, MfaChallengeStatus.NoMethods);
+                return;
+            case MfaOptionsStatus.NotAtStep:
+                await AnswerMovedAsync(login, scope, context, binding, MfaChallengeStatus.NotAtStep);
+                return;
         }
 
+        var options = begun.Options ?? throw new InvalidOperationException("Issued options carry their request options.");
         var current = await login.CurrentAsync(context, transaction, binding);
         await scope.CommitAsync(login.Cancellation);
         await login.AnswerAsync(
@@ -283,6 +313,11 @@ internal static partial class LoginEndpoints
             SignInCookies.Read(http, ProtocolContract.SessionCookie),
             login.Cancellation);
 
+        if (await AnswerMovedAsync(login, scope, context, binding, result.Status))
+        {
+            return;
+        }
+
         switch (result.Status)
         {
             // A User blocked or deleted meanwhile, or a disabled Connection, keeps nothing and answers what a sign-in would.
@@ -327,6 +362,40 @@ internal static partial class LoginEndpoints
                 result.StepVersion,
                 SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
                 SignInStepResponses.ResumeLocation(transaction.Parameters)));
+    }
+
+    /// <summary>
+    /// A request the challenge didn't take (Story 6.7b), answered; false for any other status. Its method went: the move to the
+    /// picker is kept and the picker answered. No method left: the transaction is refused, its cookie cleared, so the User signs
+    /// in again. Moved off the step meanwhile: nothing is kept, and the step it stands at now is answered.
+    /// </summary>
+    private static async Task<bool> AnswerMovedAsync(
+        Login login, TenantScope scope, CommandContext context, Secret<string> binding, MfaChallengeStatus status)
+    {
+        switch (status)
+        {
+            case MfaChallengeStatus.Withdrawn:
+            {
+                var picker = await login.HeldCurrentAsync(context, binding);
+                await scope.CommitAsync(login.Cancellation);
+                await login.AnswerAsync(StatusCodes.Status200OK, picker);
+                return true;
+            }
+
+            case MfaChallengeStatus.NoMethods:
+                await login.RefuseAsync(scope, StatusCodes.Status400BadRequest, SignInStepResponses.InvalidTransaction, page: false);
+                return true;
+            case MfaChallengeStatus.NotAtStep:
+            {
+                // Not committed: disposing the scope undoes anything this request wrote.
+                var current = await login.HeldCurrentAsync(context, binding);
+                await login.AnswerAsync(StatusCodes.Status200OK, current);
+                return true;
+            }
+
+            default:
+                return false;
+        }
     }
 
     /// <summary>The failed error a WebAuthn challenge's step shows (Story 6.7b).</summary>

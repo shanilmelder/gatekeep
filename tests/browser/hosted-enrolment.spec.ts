@@ -19,7 +19,8 @@
 // holding it asserting with no user verification and following the redirect, a cancelled sheet staying with no error and any
 // other failure "That key didn't work. Try again."; "Try another method" only for a User holding another method, leading to
 // "Choose another method" with the held methods in order (one the client has no row for left out), and a row leading to that
-// method's challenge; and "Use your passkey"'s copy.
+// method's challenge; a retired challenge's "Too many attempts." on the key's card; and "Use your passkey"'s copy, with a failed
+// sheet showing "That passkey didn't work. Try again or use another method.".
 
 import { generateKeyPairSync } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
@@ -827,6 +828,26 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(heading(page)).toHaveText(text.mfaSecurityKeyTitle);
       await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toHaveCount(0);
       await expect(page.getByTestId('mfa-try-another')).toHaveCount(0);
+      await expectAxe(page);
+    });
+
+    test('A retired challenge shows "Too many attempts. Try again later, or use another method." on the key\'s card', async ({ page }) => {
+      await open(page, 'mfa_security_key_exhausted');
+      await expect(heading(page)).toHaveText(text.mfaSecurityKeyTitle);
+      await expect(page.getByTestId('mfa-security-key-error')).toHaveText(text.exhausted);
+      await expect(page).toHaveTitle(`Error: ${text.mfaSecurityKeyTitle} – ${TENANT}`);
+      await expectAxe(page);
+    });
+
+    test('A failed Passkey sheet shows "That passkey didn\'t work. Try again or use another method."', async ({ page }) => {
+      await assertionEndsWith(page, 'SecurityError');
+      const options = page.waitForResponse((response) => isApi('/login/api/mfa/passkey/options')(response.request()));
+      await open(page, 'mfa_passkey');
+      await options;
+      await card(page).getByRole('button', { name: text.mfaPasskeyUse }).click();
+      await expect(page.getByTestId('mfa-passkey-error')).toHaveText(text.failed);
+      await expect(page).toHaveTitle(`Error: ${text.mfaPasskeyTitle} – ${TENANT}`);
+      await expectAxe(page);
     });
 
     test('The User\'s key asserts with no user verification and the redirect is followed', async ({ page }) => {
