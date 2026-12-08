@@ -1,0 +1,161 @@
+---
+title: 'Story 6.8b: Use a Recovery Code from Login (Passkey-only accounts)'
+type: 'feature'
+created: '2026-12-08'
+status: 'ready-for-dev'
+review_loop_iteration: 0
+followup_review_recommended: false
+context:
+  - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
+  - '{project-root}/_bmad-output/implementation-artifacts/spec-6-8a-recovery-code-at-the-challenge.md'
+  - '{project-root}/_bmad-output/implementation-artifacts/spec-6-5a-require-first-factor-enrolment.md'
+warnings: ['oversized']
+deferred: []
+---
+
+<intent-contract>
+
+## Intent
+
+**Problem:** A User whose only credential is a Passkey (no password; FR-27) and who has lost the device can't reach the MFA step, so 6.8a's picker never helps them.
+
+**Approach:**
+- **Entry:** Login gains "Use a recovery code" (UX-DR32) on every Login page. It leads to an email-plus-code screen.
+- **Passkey-only account with a valid code:** the code replaces sign-in. It is used once, every Session of the User ends, the security notification is sent, and the User must enrol a new Passkey before any Session is issued.
+- **Any other account, or an unknown one:** the same "That code isn't valid.", the same work, and nothing consumed.
+
+## Boundaries & Constraints
+
+**Always:**
+- **Entry step:** `POST /login/api/recovery-login/start {stepVersion}`, accepted only at the Login step (`completed_steps` empty), moves to step `recovery_login`. Back returns to Login, like the password step's Back.
+- **Endpoint** `POST /login/api/recovery-login` with `{stepVersion, email, code}`, at `recovery_login` only:
+  - **Order:** Origin and CSRF, then the step and version checks.
+  - **Limits:** new `signin.recovery_login.source` (10 / 15 min) and `signin.recovery_login.tenant` (300 / 15 min), modelled on the password limits (`ProtocolContract.cs`). Over a limit gives 429 before any lookup. Every refused attempt is counted, whatever the reason, so the counting can't reveal anything.
+  - **Malformed input** (the email fails the Login email validation, or `UserRecoveryCode.Normalize` returns null) answers `recovery_code_invalid`. It is counted, but makes no lookup.
+- **Passkey-only:**
+  - **Definition:** the account exists (`IIdentity.FindSignInAccountAsync`) with no password credential, holds at least one `kind='passkey'` credential, and is not blocked or deleted. Put the read in Identity, e.g. `IPasskeys.IsPasskeyOnlyAsync` or a field on the sign-in account.
+  - **Code lookup:** only for a Passkey-only User does `IRecoveryCodes.UseAsync` (6.8a) run against that User.
+  - **Otherwise** (unknown email, an account with a password, or no Passkey):
+    - compute the same keyed HMAC;
+    - run the same `UPDATE`, with a User id that can't match (e.g. `Guid.Empty`), so the database work and the timing match;
+    - consume nothing and answer `recovery_code_invalid`.
+
+    The answer, status, headers, cookies and step are byte-identical to a wrong code for a Passkey-only account (NFR-20).
+- **On a refusal:**
+  - append `authentication.recovery_login.failed` (Failure; anonymous actor; no target; no detail; one line of 200 characters or fewer);
+  - nothing is written for the account.
+- **Success, in one command:**
+  - **Code and Sessions:**
+    - mark the code used (`identity.recovery_code.used`);
+    - `RevokeAccessAsync(RevocationScope.User, exceptSessionId: null, RevocationReason.CredentialChange, Actor.User)`, so every Session and Token Family of the User ends now, before the new Passkey;
+    - enqueue the security notification (`SecurityNotificationTemplate`).
+  - **Transaction:**
+    - set `enrolling_user_id` = the User;
+    - record the identifier;
+    - move to the **required** Passkey creation, the existing 6.5a `PasskeyRequired` step: "Scan with your app"/Passkey offer with no "Not now".
+    - No Session is started and no session cookie is set.
+  - **Then:** a Passkey created there completes through the existing `EnrolmentCompletion`. That gives the Session, `RevokeAccess` except the new Session, the notification, and Recovery Codes when none are unused (6.8a re-issue).
+  - **Hold checks:** a User blocked between the code and its use gets the uniform `recovery_code_invalid` and nothing is consumed. The check runs inside the same command.
+- **Abandoning:** a User who leaves the required Passkey creation has used a code and keeps no Session. They can start again with another code. Every other path into the transaction stays refused while `EnrolmentPending`, as for 6.5a.
+- **Policy:** this works under both Never and Always. A Passkey-only User needs no second factor: the new Passkey carries `pop,user,mfa`, as 6.5a does.
+- **UI:**
+  - **Login:** `LoginScreen` gains the link "Use a recovery code" near "Sign up", shown always (EXPERIENCE.md :49).
+  - **New `RecoveryLoginScreen`:**
+    - heading "Use a recovery code"
+    - email field, prefilled if Login had one typed
+    - the code field, per `code-input-recovery` (as 6.8a's field)
+    - primary "Continue", and Back
+  - **Error:** "That code isn't valid." on the code field.
+  - **Wiring:** copy in `messages.tsx`; screens wired in `step.ts`, `api.ts`, `App.tsx` and `StepScreen.tsx`.
+- **Pins:**
+  - **Routes and stubs:**
+    - both routes in RouteRegistry and cross-Tenant (re-carry the cookie per path);
+    - `screens-props-only` paths;
+    - step-server stubs, fixtures and the global CSRF allowlist.
+  - **Audit and canary:**
+    - the audit catalogue, `docs/audit-events.md` and `LogCatalogue.Generated.cs`;
+    - a canary flow proving the code and the email reach no log, and that the email reaches no audit detail.
+  - **Docs:** threat model T-11, and the NFR-20 row if there is one.
+  - **Sprint status:** mark `6-8` done only in the finalize step.
+
+**Never:**
+- "No codes? Recover by email" (6.9). Leave the line out.
+- Revealing whether an email exists, has a password, or holds a Passkey. That rules out any difference in answer, timing class or limit counting.
+- Recovery Codes from Login for accounts with a password.
+- Changing 6.8a's MFA-step path, or the Passkey sign-in at Login.
+
+## I/O & Edge-Case Matrix
+
+| Scenario | Input / State | Expected Output / Behavior | Error Handling |
+|----------|--------------|---------------------------|----------------|
+| Link | Login page | "Use a recovery code" shown; start → `recovery_login` | — |
+| Valid, Passkey-only | Passkey-only User, unused confirmed code | Code used; all Sessions and Families revoked; notification job; step = required Passkey creation; no Session or cookie | — |
+| Then enrol | Passkey created at that step | Session (amr `pop,user,mfa`), Redirect; new codes if none unused | — |
+| Wrong code, Passkey-only | Wrong code | `recovery_code_invalid`; nothing consumed; `recovery_login.failed`; counted | "That code isn't valid." |
+| Used code | The same code again | Same as wrong | Same |
+| Password account | Valid code of a User with a password | Same as wrong; code NOT consumed | Same |
+| Unknown email | No such account | Same as wrong | Same |
+| Identical answers | The four refusals above | Same status, body, headers and step | — |
+| Malformed | Bad email or code shape | Same as wrong; counted; no lookup | Same |
+| Over limit | Source over `signin.recovery_login.source` | 429 before any lookup | Limited answer |
+| Blocked | Passkey-only User blocked | Same as wrong; nothing consumed | Same |
+| Other Sessions | Passkey-only User with 2 live Sessions | Both revoked at code use | — |
+| Abandon | Leave after a valid code; authorize again | Login; no Session | — |
+| Not at Login | Start posted after the identifier | `AnswerCurrentAsync`; nothing written | — |
+| Cross-Tenant | A's transaction at B's routes; A's code at B | Refused, or invalid; nothing consumed in A | — |
+
+</intent-contract>
+
+## Code Map
+
+- **Recovery Codes (6.8a):** `IRecoveryCodes.UseAsync`/`HoldsUnusedAsync`; `RecoveryCodes.cs` (HMAC, `UPDATE ... RETURNING`); `identity.recovery_code.used`.
+- **Accounts:** `IIdentity.FindSignInAccountAsync` (`IIdentity.cs:44,256`; `SignInAccount` with `CredentialId`/`PasswordHash`); `IPasskeys` (`MethodsAsync`/`HeldMethods`).
+- **Timing pattern:** `SignInService.cs:19-21,143,316` (`DummyHashAsync`).
+- **Required Passkey creation:** `IAuthentication.cs:204,210` (`PasskeyRequired`, `EnrolmentPending`); `PasskeyOfferService.cs:180`; `HostedPasskeyOffer.cs:18,70,146,189`; `StepResponse.Passkey(..., required)` (`StepResponse.cs:196`); `HostedSignIn.cs:264`; `EnrolmentCompletion.cs:113-135`.
+- **Revoke and notify:** `ISessions.cs:153`; `Revocation.cs:64-73`; `NotificationsContract.cs:80-95`.
+- **Login:** `packages/hosted-screens/src/LoginScreen.tsx:46,80-99`; `HostedSignIn.cs:962` (`PageAsync`), `:1011` (`IdentifierAsync`), `:1332` (`PasswordAsync`, Back), the routes block; `StepResponse.Login` (`:39`), `LoginData` (`:559`).
+- **Limits:** the password limits and their registration in `ProtocolContract.cs` and `ProtocolServer.cs`; `SecurityLimits.cs`.
+- **6.8a screen to copy:** `packages/hosted-screens/src/MfaRecoveryCodeScreen.tsx`.
+- **Events:** `AuthenticationEvents.cs` (`signin.failed` is anonymous: the model to follow).
+- **Tests to model:**
+  - `MfaRecoveryCodeTests.cs` (seeding codes);
+  - `PasskeySignInTests.cs` and `EnrolmentGateTests.cs` (a Passkey-only User, the required offer);
+  - `SignInNeutralityTests`/`SignUpNeutralityTests` (identical answers);
+  - `RouteRegistry.cs`, `CrossTenantRouteTests.cs`, `CanaryFlows.cs`;
+  - `tests/browser/hosted-step-server.mjs`, and the Login browser spec.
+
+## Tasks & Acceptance
+
+**Execution:**
+- **Identity:** the Passkey-only read, and a no-match consume for uniform work.
+- **Authentication:** the recovery-login service (start, verify, success into the required Passkey enrolment), and the event.
+- **Protocol:** routes, limits, the step and its rendering, errors.
+- **Frontend:** the Login link, `RecoveryLoginScreen`, wiring, copy.
+- **Tests:**
+  - a new `tests/Isolation/Identity/RecoveryLoginTests.cs` covering every matrix row;
+  - a neutrality test that compares the four refusal answers byte for byte;
+  - browser cases: the link, the screen in light and dark, the error, axe;
+  - every pin.
+
+**Acceptance Criteria:**
+- **Passkey-only success:** given a valid code from Login for a Passkey-only account, the code replaces sign-in, required Passkey enrolment follows, and every other Session has ended.
+- **Other accounts:** given a code for any other account, "That code isn't valid." shows, identical to an unknown account, and no code is consumed.
+- **Limits:** given repeated attempts past the limit, refusals happen before any lookup, per Tenant and per source.
+- **The link:** given Login, "Use a recovery code" appears.
+
+## Spec Change Log
+
+## Review Triage Log
+
+## Design Notes
+
+- **Revoking at code use** (not only at Passkey completion): someone holding a stolen device loses their Sessions at once, even if the User abandons enrolment.
+- **Tighter limits than at the MFA step** (10 rather than 30 per source): the email-plus-code form is a pre-authentication surface.
+- **Counting every refusal,** including malformed ones: otherwise counting would distinguish cases.
+
+## Verification
+
+**Commands:**
+- None locally: CI is the only test run.
+- Build in Docker: `dotnet build Gatekeep.slnx` (test projects included), then `pnpm -r build`.
+- Regenerate the audit catalogue.
