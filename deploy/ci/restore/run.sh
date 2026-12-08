@@ -286,7 +286,7 @@ grep -q '^Signing Key rotation: Tenants: [0-9,]*, keys rotated: [0-9,]*' "$OUT/l
 grep -q '^Access ended: Sessions: [0-9,]*' "$OUT/logs/restore.txt" || fail "gatekeep restore printed no count of ended access."
 # Story 12.3: the restore's own rerun marker. The gate keeps pending_since once cleared, and each purpose the
 # restore rotated has a previous key rotated since then, signing and management alike.
-unrotated="$($C exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -At -c "
+unrotated="$($C exec -T postgres psql -U postgres -d gatekeep -v ON_ERROR_STOP=1 -At -c "
     SELECT count(*) FROM tenant t, deployment_restore r
     WHERE r.id = 1 AND t.status IN ('creating', 'active') AND (
         SELECT count(DISTINCT k.purpose) FROM signing_key k
