@@ -25,7 +25,7 @@ public sealed class MigrateCommandTests(PostgresFixture postgres) : IDisposable
 
         var applied = await PostgresFixture.ScalarAsync<long>(
             postgres.SuperuserConnection(database), $"SELECT count(*) FROM {GatekeepMigrator.HistoryTable}");
-        Assert.Equal(61, applied);
+        Assert.Equal(62, applied);
     }
 
     [Fact]

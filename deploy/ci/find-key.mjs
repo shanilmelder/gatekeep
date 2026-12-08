@@ -63,12 +63,34 @@ if (target === '-') {
   const form = await search(process.stdin);
   if (form) found.push(`stdin (${form})`);
 } else {
+  // A live volume (Postgres's data directory) drops files such as pg_internal.init between the listing and the read.
+  // A file that is gone holds nothing, so it is skipped; every other error still fails the scan.
+  const gone = (error) => error?.code === 'ENOENT';
   const walk = async (path) => {
-    const stat = lstatSync(path);
+    let stat;
+    try {
+      stat = lstatSync(path);
+    } catch (error) {
+      if (gone(error)) return;
+      throw error;
+    }
     if (stat.isDirectory()) {
-      for (const entry of readdirSync(path)) await walk(join(path, entry));
+      let entries;
+      try {
+        entries = readdirSync(path);
+      } catch (error) {
+        if (gone(error)) return;
+        throw error;
+      }
+      for (const entry of entries) await walk(join(path, entry));
     } else if (stat.isFile()) {
-      const form = await search(createReadStream(path));
+      let form;
+      try {
+        form = await search(createReadStream(path));
+      } catch (error) {
+        if (gone(error)) return;
+        throw error;
+      }
       if (form) found.push(`${path} (${form})`);
     }
   };

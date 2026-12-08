@@ -176,7 +176,14 @@ public sealed class WorkerStartupTests(PostgresFixture postgres) : IDisposable
             superuser,
             "UPDATE deployment_restore SET pending = true, label = '20261201-023000F', pending_since = now(), finished_at = NULL WHERE id = 1");
         var job = Guid.NewGuid();
-        await PostgresFixture.ExecuteAsync(superuser, $"INSERT INTO job (id, type, deployment_wide) VALUES ('{job}', 'operations.job.purge', true)");
+        // Only gk_worker may enqueue the purge, so the guard is off for this one seeded row.
+        await PostgresFixture.ExecuteAsync(
+            superuser,
+            $"""
+            ALTER TABLE job DISABLE TRIGGER job_guard_insert;
+            INSERT INTO job (id, type, deployment_wide) VALUES ('{job}', 'operations.job.purge', true);
+            ALTER TABLE job ENABLE TRIGGER job_guard_insert;
+            """);
         await using (var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Admin, database)))
         await using (var scope = await TenantScope.BeginAsync(source, TenantId, Cancellation))
         {
