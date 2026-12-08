@@ -3,9 +3,9 @@ title: 'Story 6.8a: Use a Recovery Code at the MFA challenge'
 type: 'feature'
 created: '2026-12-08'
 baseline_revision: '2d66a3297dfd594daddfed4846bdb118928417d3'
-status: 'in-progress'
-review_loop_iteration: 0
-followup_review_recommended: false
+status: 'done'
+review_loop_iteration: 1
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-7b-challenge-a-key-or-passkey.md'
@@ -209,3 +209,36 @@ Four reviewers (Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignme
 - None locally: CI is the only test run.
 - Build in Docker (`dotnet build Gatekeep.slnx` including the test projects, then `pnpm -r build`).
 - Regenerate the audit catalogue.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:**
+- **Where codes appear:** at the MFA challenge, a User who holds a confirmed, unused Recovery Code and an allowed Factor sees "Recovery code", always last, in "Choose another method". The challenge never starts on it.
+- **The endpoint:** `POST /login/api/mfa/recovery-code` checks Origin and CSRF, then the step, then the limits (`signin.recovery_code.source` 30, `.tenant` 1200 per 15 minutes; over the limit answers 429 before any check), then exhaustion, then that codes are still held.
+- **Lookup:** the code is normalised and looked up by keyed HMAC. One guarded `UPDATE` marks it used, so it works once, even concurrently, and appends `identity.recovery_code.used`.
+- **Refused codes:** a wrong, used, another User's or another Tenant's code all answer "That code isn't valid." (`recovery_code_invalid`) and count toward the shared five-failure cap and the limits. Malformed input is not counted.
+- **Accepted code:** the Session starts with amr `["pwd","mfa"]` and the presented cookie rotates. `RevokeAccess` ends every other Session of the User, and the security notification is queued, all in one command.
+- **Replacement codes:** a User with no unused codes left gets a new set at their next enrolment.
+- **Registries:** the Recovery Code cross-Tenant artifact and the FR-48 trigger "Recovery Code used" now point at real tests instead of Pending("6-8").
+- **Database:** no migration.
+
+**Files changed:**
+- `src/Modules/Identity/**`: `IRecoveryCodes.UseAsync`/`HoldsUnusedAsync` and the new event.
+- `src/Modules/Authentication/**`: the `recovery_code` method and step, `VerifyRecoveryCodeAsync`, completion with revoke and notify, and re-issue in `EnrolmentCompletion`.
+- `src/Modules/Protocol/**`: the route, `RecoveryCodeLimits`, rendering and errors.
+- Frontend: `MfaRecoveryCodeScreen`, the picker row, the wiring and the copy.
+- Tests:
+  - `MfaRecoveryCodeTests`;
+  - the registry flips;
+  - the canary `protocol.mfa_recovery_code`;
+  - the browser cases;
+  - the pins.
+- Docs: `docs/audit-events.md`.
+
+**CI:**
+- Run 48080610748 failed one unrelated test, `UsersApiTests`: the host couldn't bind its port ("address already in use"), the known flake.
+- Run 48088124855 passed every job.
+
+**Follow-up review recommended:** this path replaces a second factor and ends Sessions. Several items are deferred: HMAC key versions, binding the confirmed set to the one shown, and the Token Families of the kept Session.
