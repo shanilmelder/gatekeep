@@ -231,7 +231,7 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
     /// <summary>
     /// "Enter your code" (Story 6.7a): sign-in's authenticator app challenge after the first factor under Always, at
     /// <paramref name="stepVersion"/> with the transaction's CSRF token. <paramref name="error"/> is <see cref="MfaTotpErrors.Incorrect"/>
-    /// after a wrong, reused or malformed code, alike.
+    /// after a wrong, reused or malformed code, alike, and <see cref="MfaTotpErrors.AttemptsExhausted"/> once the challenge is retired.
     /// </summary>
     public static StepResponse MfaTotp(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null) =>
         new(StepNames.MfaTotp, stepVersion, expiresInSeconds, new MfaTotpData(tenant, error), csrfToken);
@@ -450,6 +450,12 @@ public static class MfaTotpErrors
 {
     /// <summary>"That code is incorrect.": a wrong code, one already used, or input that isn't six digits, alike.</summary>
     public const string Incorrect = EnrolmentCodeErrors.Incorrect;
+
+    /// <summary>
+    /// "Too many attempts. Try again later, or use another method.": the transaction's challenge took its last wrong code, and no
+    /// code completes it now. The User signs in again.
+    /// </summary>
+    public const string AttemptsExhausted = EnrolmentCodeErrors.AttemptsExhausted;
 }
 
 /// <summary>The code "Save your recovery codes"'s error is sent as (Story 6.2).</summary>

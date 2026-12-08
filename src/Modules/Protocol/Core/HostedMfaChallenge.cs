@@ -18,7 +18,9 @@ internal static partial class LoginEndpoints
     /// "Verify" at "Enter your code": the right, unused code (the current step or one either side, above the factor's last used
     /// one) sets the Session cookie, rotating a Session the browser presented, and answers the redirect; a wrong or reused code
     /// answers the step again with <see cref="MfaTotpErrors.Incorrect"/>, alike, and is then counted under <see cref="TotpLimits"/>,
-    /// past either limit 429. A source or Tenant already past a limit gets 429 for any code before it is checked. Input that isn't
+    /// past either limit 429. The transaction's <see cref="MfaChallenge.MaxFailures"/>th wrong code retires the challenge: it and
+    /// every later code answer <see cref="MfaTotpErrors.AttemptsExhausted"/>, the later ones unchecked, and the User signs in
+    /// again. A source or Tenant already past a limit gets 429 for any code before it is checked. Input that isn't
     /// six digits gets <see cref="MfaTotpErrors.Incorrect"/> with nothing written or counted.
     /// </summary>
     private static async Task MfaTotpAsync(HttpContext http)
@@ -81,10 +83,12 @@ internal static partial class LoginEndpoints
                 await login.AnswerAsync(
                     StatusCodes.Status200OK, StepResponse.GenericError(login.Tenant.Name, SignInStepResponses.TemporarilyUnavailable, login.TraceId));
                 return;
-            case MfaChallengeStatus.Incorrect:
+            case MfaChallengeStatus.Incorrect or MfaChallengeStatus.Exhausted:
             {
-                // A wrong or reused code's event is kept; the transaction is unchanged. Only then is it counted, in its own scope.
-                var again = await login.CurrentAsync(context, transaction, binding, MfaTotpErrors.Incorrect);
+                // A wrong or reused code's event and the transaction's count of it are kept, its step unchanged; the last one the
+                // challenge takes retires it. Only then is it counted under the limits, in its own scope.
+                var error = result.Status == MfaChallengeStatus.Exhausted ? MfaTotpErrors.AttemptsExhausted : MfaTotpErrors.Incorrect;
+                var again = await login.CurrentAsync(context, transaction, binding, error);
                 await scope.CommitAsync(login.Cancellation);
                 if (result.Counted
                     && await login.LimitAsync(login.Services.TotpLimits.Tenant, login.Services.TotpLimits.Source) is { } retryAfter)

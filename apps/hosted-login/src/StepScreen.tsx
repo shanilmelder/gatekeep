@@ -437,7 +437,13 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           code={controls.code}
           onCodeChange={controls.onCodeChange}
           onVerify={controls.onMfaTotpVerify}
-          error={step.data.error === 'code_incorrect' ? messages.enrolmentTotpIncorrect : undefined}
+          error={
+            step.data.error === 'code_incorrect'
+              ? messages.enrolmentTotpIncorrect
+              : step.data.error === 'code_attempts_exhausted'
+                ? messages.enrolmentCodeExhausted
+                : undefined
+          }
           pending={controls.pending}
         />
       );

@@ -354,15 +354,15 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         }
 
         // A reusable Session: live, fresh enough for prompt=login and max_age, and (Story 4.12) started through a Connection
-        // enabled for this Application, or through none. Story 6.7a: under an MFA policy of Always, only a Session whose
-        // authentication included a second factor (amr "mfa"). Its idle expiry is touched, unaudited. Otherwise Login, as
+        // enabled for this Application, or through none. Story 6.7a: a Session whose authentication included no second factor
+        // (amr "mfa") only for a User the MFA challenge wouldn't hold. Its idle expiry is touched, unaudited. Otherwise Login, as
         // prompt=login asks: the Session isn't revoked, and the new sign-in rotates it.
         if (SignInCookies.Read(http, ProtocolContract.SessionCookie) is { } presented
             && await services.Sessions.FindLiveAsync(context, presented, cancellationToken) is { } live
             && AuthorizeEndpoint.IsFreshEnough(live.AuthTime, request.AuthenticatedSince, request.ExactFreshness)
             && (live.ConnectionId is not { } connectionId
                 || await services.Directory.IsConnectionEnabledForApplicationAsync(context, request.ApplicationId, connectionId, cancellationToken))
-            && await SatisfiesMfaPolicyAsync(context, live.Amr, cancellationToken)
+            && await SatisfiesMfaPolicyAsync(context, live.UserId, live.Amr, cancellationToken)
             && await services.Sessions.TouchAsync(context, live.SessionId, cancellationToken))
         {
             return new AuthorizationSignInOutcome(
@@ -376,14 +376,16 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
     }
 
     /// <summary>
-    /// Whether a Session authenticated by <paramref name="amr"/> may be reused under the context Tenant's MFA policy (Story 6.7a):
-    /// always under Never; under Always only when its methods include a second factor (<see cref="MfaAmr"/>), as a challenge,
-    /// an enrolment or a Passkey sign-in records.
+    /// Whether <paramref name="userId"/>'s Session, authenticated by <paramref name="amr"/>, may be reused under the context
+    /// Tenant's MFA policy (Story 6.7a): when its methods include a second factor (<see cref="MfaAmr"/>), as a challenge, an
+    /// enrolment or a Passkey sign-in records, or when the MFA challenge wouldn't hold the User (under Never, or under Always
+    /// for a User holding no authenticator app the Tenant allows), the same question sign-in asks. Never with no Tenant.
     /// </summary>
-    private async Task<bool> SatisfiesMfaPolicyAsync(CommandContext context, IReadOnlyList<string> amr, CancellationToken cancellationToken) =>
-        amr.Contains(MfaAmr, StringComparer.Ordinal)
-        || context.TenantId is not { } tenantId
-        || await services.Tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is not { Policy: MfaPolicy.Always };
+    private async Task<bool> SatisfiesMfaPolicyAsync(
+        CommandContext context, Guid userId, IReadOnlyList<string> amr, CancellationToken cancellationToken) =>
+        context.TenantId is not null
+        && (amr.Contains(MfaAmr, StringComparer.Ordinal)
+            || !await services.MfaChallenge.ChallengesAsync(context, userId, cancellationToken));
 
     /// <summary>The RFC 8176 method a Session's authentication records when it included a second factor.</summary>
     private const string MfaAmr = "mfa";

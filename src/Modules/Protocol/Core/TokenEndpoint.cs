@@ -40,6 +40,7 @@ internal sealed class TokenEndpointServices(
     Gatekeep.Modules.Sessions.Contracts.ISessions sessions,
     TimeProvider time,
     ISignUp signUp,
+    IMfaChallenge mfaChallenge,
     ILoggerFactory? loggers = null,
     SignUpLimits? signUpLimits = null,
     ISignIn? signIn = null,
@@ -56,8 +57,7 @@ internal sealed class TokenEndpointServices(
     IEnrolment? enrolment = null,
     EmailCodeLimits? emailCodeLimits = null,
     TotpLimits? totpLimits = null,
-    ISecurityKeyEnrolment? securityKeyEnrolment = null,
-    IMfaChallenge? mfaChallenge = null)
+    ISecurityKeyEnrolment? securityKeyEnrolment = null)
 {
     /// <summary>Sign-in's authenticator app challenge at "Enter your code" (Story 6.7a).</summary>
     public IMfaChallenge MfaChallenge { get; } = mfaChallenge ?? throw new ArgumentNullException(nameof(mfaChallenge));

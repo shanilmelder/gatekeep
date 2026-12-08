@@ -175,7 +175,8 @@ public static class AuthenticationContract
             SessionsContract.CreateSessions(audit, time),
             IdentityContract.CreatePasskeys(audit),
             IdentityContract.CreateTotpFactors(audit, custody),
-            CreateEnrolmentCompletion(audit, time, enqueuer, custody));
+            CreateEnrolmentCompletion(audit, time, enqueuer, custody),
+            CreateMfaChallengeGate(audit, custody));
 
     /// <summary>Story 6.7a's gate: whether the Tenant's policy sends a User holding an allowed authenticator app to its challenge.</summary>
     private static MfaChallengeGate CreateMfaChallengeGate(IAuditAppender audit, IKeyCustody? custody) =>

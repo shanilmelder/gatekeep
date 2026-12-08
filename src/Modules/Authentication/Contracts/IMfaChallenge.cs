@@ -19,6 +19,13 @@ public enum MfaChallengeStatus
     /// </summary>
     Incorrect,
 
+    /// <summary>
+    /// The challenge is retired: this code was its <see cref="MfaChallenge.MaxFailures"/>th wrong one (written and counted as
+    /// <see cref="Incorrect"/> is), or an earlier one was and nothing was checked, written or counted. No code completes this
+    /// transaction any more; the User starts signing in again.
+    /// </summary>
+    Exhausted,
+
     /// <summary>The User was blocked or deleted meanwhile: the caller keeps nothing and answers Blocked account.</summary>
     Blocked,
 
@@ -27,6 +34,16 @@ public enum MfaChallengeStatus
     /// <c>temporarily_unavailable</c>.
     /// </summary>
     Unavailable,
+}
+
+/// <summary>The MFA challenge's fixed limits (Story 6.7a).</summary>
+public static class MfaChallenge
+{
+    /// <summary>
+    /// The wrong codes one transaction's challenge takes: the fifth retires it, as the fifth wrong email code spends that code,
+    /// so a guesser must sign in with the password again for each five guesses. Input that isn't six digits isn't counted.
+    /// </summary>
+    public const int MaxFailures = 5;
 }
 
 /// <summary>
@@ -45,6 +62,14 @@ public sealed record MfaChallengeResult(
 public interface IMfaChallenge
 {
     /// <summary>
+    /// Whether the context Tenant's MFA policy would send <paramref name="userId"/> to this challenge after a first factor: the
+    /// policy is Always, it allows TOTP, and the User holds an authenticator app. The same question sign-in and sign-up ask, so
+    /// Session reuse refuses a Session without <c>mfa</c> only for a User who would be challenged. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<bool> ChallengesAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// "Verify" at "Enter your code" (<see cref="SignInTransaction.MfaPending"/>): <paramref name="code"/>, whitespace removed,
     /// checked against the held User's authenticator app for the current RFC 6238 step or one either side, never one at or below
     /// the factor's last used step. Right, in the caller's one command: the factor's last used step recorded (an operational
@@ -52,8 +77,10 @@ public interface IMfaChallenge
     /// <c>amr</c> <c>["pwd","mfa"]</c>, rotating the live one <paramref name="presentedSession"/> names for the same User,
     /// <see cref="AuthenticationEvents.SignInSucceeded"/> written, and the transaction records <see cref="SignInSteps.Authenticated"/>
     /// with the Session in place of its held User. No credential changed, so nothing is revoked or sent and no Recovery Code is
-    /// issued. Wrong or reused, <see cref="AuthenticationEvents.MfaFailed"/> is written and the transaction is unchanged. Not six
-    /// digits, nothing is written.
+    /// issued. Wrong or reused, <see cref="AuthenticationEvents.MfaFailed"/> is written and the transaction counts it
+    /// (<c>mfa_failures</c>), its step unchanged; the <see cref="MfaChallenge.MaxFailures"/>th is
+    /// <see cref="MfaChallengeStatus.Exhausted"/>, and from then on every code is, unchecked, with nothing written. Not six
+    /// digits, nothing is written or counted. The transaction's row is locked first, so concurrent codes are checked one at a time.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the challenge. Nothing is written.</exception>
     /// <exception cref="KeyCustodyException">The seed couldn't be decrypted. Nothing is kept.</exception>

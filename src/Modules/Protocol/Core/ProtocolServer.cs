@@ -77,6 +77,12 @@ internal static class ProtocolServer
                 provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetRequiredService<IPasswordHashGate>(),
                 provider.GetService<IKeyCustody>()),
+            // Story 6.7a: sign-in's authenticator app challenge, decrypting the stored seed through the host's custody.
+            AuthenticationContract.CreateMfaChallenge(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IJobEnqueuer>(),
+                provider.GetService<IKeyCustody>()),
             provider.GetService<ILoggerFactory>(),
             provider.GetRequiredService<SignUpLimits>(),
             // Story 4.9: password sign-in, through the same gate, and its limits. Story 6.5a: an enrolment's email code through
@@ -137,12 +143,6 @@ internal static class ProtocolServer
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetRequiredService<IWebAuthnVerifier>(),
-                provider.GetService<IKeyCustody>()),
-            // Story 6.7a: sign-in's authenticator app challenge, decrypting the stored seed through the host's custody.
-            AuthenticationContract.CreateMfaChallenge(
-                provider.GetRequiredService<IAuditAppender>(),
-                provider.GetRequiredService<TimeProvider>(),
-                provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetService<IKeyCustody>())));
         services.AddScoped<TokenRequestTransaction>();
 

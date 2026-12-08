@@ -126,6 +126,10 @@ deferred: []
 
 ## Spec Change Log
 
+- **`authentication.mfa.failed` carries no `{method}` detail.** AD-16's audit detail has no free-form field, and an architecture test enforces that, so the event is written with no detail (the User as Actor and target). The method is implicit until 6.7b adds others.
+- **Per-transaction wrong-code cap (added in review).** The `signin.totp.*` limits alone let one sign-in guess up to the source limit. `signin_transaction.mfa_failures smallint NOT NULL DEFAULT 0` (same migration, covered by `gk_hosted`'s table grants) counts each counted wrong or reused code in the same command, under the transaction's locked row; malformed input counts nothing. The fifth (`MfaChallenge.MaxFailures = 5`) answers `mfa_totp` with `code_attempts_exhausted`, as the fifth wrong email code does (Story 6.5a), and retires the challenge: every later code, the right one included, gets the same answer unchecked and writes nothing, so the User starts a new sign-in and gives the password again. The migration also adds a partial index on `(tenant_id, mfa_user_id) WHERE mfa_user_id IS NOT NULL` for the purge.
+- **Session reuse kept for Users the gate doesn't challenge.** Refusing every Session without `mfa` under Always also sent Users the challenge would never hold (no allowed authenticator app, e.g. WebAuthn-only until 6.7b) back to Login on every request, where the password signs them in again without `mfa`: a regression with no security gain. A Session without `mfa` is now refused only when `IMfaChallenge.ChallengesAsync` (the gate sign-in uses) says the User would be challenged, and never reused with no Tenant in context.
+
 ## Review Triage Log
 
 ## Design Notes

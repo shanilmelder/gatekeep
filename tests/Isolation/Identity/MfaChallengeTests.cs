@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Gatekeep.Kernel.Secrets;
+using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Protocol.Contracts;
 using Gatekeep.Tests.Isolation.Custody;
 using Gatekeep.Tests.Isolation.Protocol;
@@ -102,12 +103,18 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
             + $"VALUES ('{flow.TenantA}', gen_random_uuid(), '{user}', '{kind}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), decode('01', 'hex'), 0, gen_random_uuid(), false, false)");
         await using var host = await flow.StartHostAsync(time: new MidStepTime());
 
-        var (_, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
+        var (browser, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
         using var _ = step;
 
         Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
         Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd']::text[]"));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "mfa_user_id IS NOT NULL"));
+
+        // The challenge wouldn't hold this User, so a new authorization request reuses the pwd Session, as before Story 6.7a.
+        using var reused = await browser.Http.GetAsync(CodeFlow.AuthorizeUrl(flow.Flow.ClientA.ClientId, CodeFlowSetup.Callback, Pkce.New()));
+        Assert.Equal(HttpStatusCode.Found, reused.StatusCode);
+        Assert.Contains("code=", reused.Headers.Location!.Query, StringComparison.Ordinal);
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}'"));
     }
 
     [Fact]
@@ -269,13 +276,15 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
         var seed = await MfaFlow.AddFactorAsync(flow, host, user);
         var (browser, step) = await MfaFlow.ToChallengeAsync(flow, host, Email, source: "198.51.100.81");
         using var _ = step;
-        var before = await EnrolmentFlow.TransactionAsync(flow);
+        var before = await MfaFlow.TransactionExceptFailuresAsync(flow);
 
         using var wrong = await MfaFlow.VerifyAsync(browser, step, TotpFlow.Wrong(seed, time.Step));
 
+        // The step again; the transaction only counts the wrong code.
         Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(wrong));
         Assert.Equal(MfaTotpErrors.Incorrect, SignUpFlow.Data(wrong).GetProperty("error").GetString());
-        Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+        Assert.Equal(before, await MfaFlow.TransactionExceptFailuresAsync(flow));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = 1"));
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
         Assert.Equal(1L, await flow.RowsAsync("totp_factor", $"user_id = '{user}' AND last_used_step IS NULL"));
 
@@ -368,11 +377,15 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
         // Another User, from a source that never sent a code, is refused: the Tenant is past its limit.
         var (otherBrowser, otherStep) = await MfaFlow.ToChallengeAsync(flow, host, OtherEmail, source: "198.51.100.85");
         using var __ = otherStep;
+        var decrypts = host.Custody.Calls(KeyOperation.Decrypt);
         using var limited = await otherBrowser.Http.PostAsync(
             ProtocolContract.MfaTotpPath,
             new { stepVersion = SignUpBrowser.Version(otherStep), code = Totp.Compute(otherSeed, time.Step) },
             SignUpBrowser.Csrf(otherStep));
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+
+        // Refused before the code was checked: the seed was never decrypted.
+        Assert.Equal(decrypts, host.Custody.Calls(KeyOperation.Decrypt));
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
     }
 
@@ -385,11 +398,11 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
         var (browser, step) = await MfaFlow.ToChallengeAsync(flow, host, Email);
         using var _ = step;
 
-        // The resume goes back to Login, which shows the challenge again.
+        // The resume goes back to Login itself (a relative location, no code), which shows the challenge again.
         using (var resumed = await browser.FollowAsync(await MfaFlow.ResumeLocationAsync(flow)))
         {
             Assert.True(HostedBrowser.IsLoginRedirect(resumed), $"The resume answered {(int)resumed.StatusCode}.");
-            Assert.DoesNotContain("code=", resumed.Headers.Location?.Query ?? string.Empty, StringComparison.Ordinal);
+            Assert.Equal(ProtocolContract.LoginPath, resumed.Headers.Location!.OriginalString);
         }
 
         using (var page = await browser.PageAsync())
@@ -399,6 +412,7 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
 
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "completed_at IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("authorization"));
 
         // A new authorization request starts over from Login, with no Session to reuse.
         using (var again = await browser.Http.GetAsync(CodeFlow.AuthorizeUrl(flow.Flow.ClientA.ClientId, CodeFlowSetup.Callback, Pkce.New())))
@@ -407,6 +421,7 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
         }
 
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(0L, await flow.RowsAsync("authorization"));
     }
 
     [Fact]
@@ -577,7 +592,8 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
     public async Task A_verified_sign_ups_continue_for_a_User_with_an_authenticator_app_is_challenged_with_no_Session()
     {
         var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
-        await using var host = await flow.StartHostAsync(time: new MidStepTime());
+        var time = new MidStepTime();
+        await using var host = await flow.StartHostAsync(time: time);
         var (browser, verifyStep) = await flow.SignUpAsync(host, HostA, Email);
         using var verify = verifyStep;
         var user = await flow.UserAsync(Email);
@@ -591,7 +607,7 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
         }
 
         await EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
-        await MfaFlow.AddFactorAsync(flow, host, user);
+        var seed = await MfaFlow.AddFactorAsync(flow, host, user);
 
         using var continued = await browser.ContinueAsync(verify);
 
@@ -602,6 +618,130 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
             "signin_transaction", $"mfa_user_id = '{user}' AND 'mfa_totp' = ANY (completed_steps) AND NOT ('authenticated' = ANY (completed_steps))"));
         using var page = await browser.PageAsync();
         Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(page));
+
+        // The right code completes the challenge: a pwd mfa Session, and the resume completes the request with a code.
+        using var redirect = await MfaFlow.VerifyAsync(browser, continued, Totp.Compute(seed, time.Step));
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(redirect));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND ended_at IS NULL AND amr = ARRAY['pwd','mfa']::text[]"));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id IS NULL AND 'authenticated' = ANY (completed_steps)"));
+        using var resumed = await browser.FollowAsync(SignUpFlow.Data(redirect).GetProperty("location").GetString()!);
+        Assert.Equal(HttpStatusCode.Found, resumed.StatusCode);
+        Assert.Contains("code=", resumed.Headers.Location!.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_link_verified_in_the_same_browser_under_Always_holds_a_User_with_an_authenticator_app_at_the_challenge()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        await EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+        await using var host = await flow.StartHostAsync(time: new MidStepTime());
+        var (browser, verifyStep) = await flow.SignUpAsync(host, HostA, Email);
+        verifyStep.Dispose();
+        var user = await flow.UserAsync(Email);
+        await MfaFlow.AddFactorAsync(flow, host, user);
+
+        using var verified = await browser.OpenLinkAsync(Assert.Single(host.Jobs.LinksFor(user)));
+
+        // Email verified continues to Login, which shows the challenge; no Session, the transaction holding the User.
+        Assert.Equal(StepNames.EmailVerified, SignUpFlow.Name(verified));
+        Assert.Equal(ProtocolContract.LoginPath, SignUpFlow.Data(verified).GetProperty("location").GetString());
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(1L, await flow.RowsAsync(
+            "signin_transaction",
+            $"mfa_user_id = '{user}' AND enrolling_user_id IS NULL AND 'mfa_totp' = ANY (completed_steps) AND NOT ('authenticated' = ANY (completed_steps))"));
+        Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
+
+        using var page = await browser.PageAsync();
+        Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(page));
+    }
+
+    [Fact]
+    public async Task The_fifth_wrong_code_retires_the_challenge_and_then_even_the_right_code_completes_nothing()
+    {
+        var (flow, user) = await SetUpAsync();
+        var time = new MidStepTime();
+        await using var host = await flow.StartHostAsync(time: time);
+        var seed = await MfaFlow.AddFactorAsync(flow, host, user);
+        var (browser, step) = await MfaFlow.ToChallengeAsync(flow, host, Email);
+        using var _ = step;
+
+        for (var failure = 1; failure < MfaChallenge.MaxFailures; failure++)
+        {
+            using var wrong = await MfaFlow.VerifyAsync(browser, step, TotpFlow.Wrong(seed, time.Step));
+            Assert.Equal(MfaTotpErrors.Incorrect, SignUpFlow.Data(wrong).GetProperty("error").GetString());
+        }
+
+        // The last wrong code the challenge takes is logged and counted as the others, and retires it.
+        using (var last = await MfaFlow.VerifyAsync(browser, step, TotpFlow.Wrong(seed, time.Step)))
+        {
+            Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(last));
+            Assert.Equal(MfaTotpErrors.AttemptsExhausted, SignUpFlow.Data(last).GetProperty("error").GetString());
+        }
+
+        Assert.Equal((long)MfaChallenge.MaxFailures, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = {MfaChallenge.MaxFailures}"));
+
+        // The right code now is refused unchecked: no decrypt, event, step used, Session or cookie.
+        var decrypts = host.Custody.Calls(KeyOperation.Decrypt);
+        var retired = await EnrolmentFlow.TransactionAsync(flow);
+        using (var right = await MfaFlow.VerifyAsync(browser, step, Totp.Compute(seed, time.Step)))
+        {
+            Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(right));
+            Assert.Equal(MfaTotpErrors.AttemptsExhausted, SignUpFlow.Data(right).GetProperty("error").GetString());
+        }
+
+        Assert.Equal(decrypts, host.Custody.Calls(KeyOperation.Decrypt));
+        Assert.Equal(retired, await EnrolmentFlow.TransactionAsync(flow));
+        Assert.Equal((long)MfaChallenge.MaxFailures, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
+        Assert.Equal(1L, await flow.RowsAsync("totp_factor", $"user_id = '{user}' AND last_used_step IS NULL"));
+        Assert.Equal(0L, await flow.EventsAsync("authentication.signin.succeeded"));
+
+        // Only a new sign-in, with the password again, reaches a challenge that takes the code.
+        var (fresh, again) = await MfaFlow.ToChallengeAsync(flow, host, Email);
+        using var __ = again;
+        using var redirect = await MfaFlow.VerifyAsync(fresh, again, Totp.Compute(seed, time.Step));
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(redirect));
+    }
+
+    [Fact]
+    public async Task Two_challenges_racing_with_the_same_right_code_start_exactly_one_Session()
+    {
+        var (flow, user) = await SetUpAsync();
+        var time = new MidStepTime();
+        await using var host = await flow.StartHostAsync(time: time);
+        var seed = await MfaFlow.AddFactorAsync(flow, host, user);
+        var (first, firstStep) = await MfaFlow.ToChallengeAsync(flow, host, Email);
+        using var _ = firstStep;
+        var (second, secondStep) = await MfaFlow.ToChallengeAsync(flow, host, Email);
+        using var __ = secondStep;
+        var code = Totp.Compute(seed, time.Step);
+
+        var answers = await Task.WhenAll(MfaFlow.VerifyAsync(first, firstStep, code), MfaFlow.VerifyAsync(second, secondStep, code));
+        try
+        {
+            // The factor's compare-and-set lets one through; the other is answered as a reused code is.
+            Assert.Single(answers, a => SignUpFlow.Name(a) == StepNames.Redirect);
+            Assert.Single(
+                answers,
+                a => SignUpFlow.Name(a) == StepNames.MfaTotp
+                    && SignUpFlow.Data(a).GetProperty("error").GetString() == MfaTotpErrors.Incorrect);
+        }
+        finally
+        {
+            foreach (var answer in answers)
+            {
+                answer.Dispose();
+            }
+        }
+
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}'"));
+        Assert.Equal(1L, await flow.EventsAsync("authentication.signin.succeeded"));
+        Assert.Equal(1L, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = 1"));
+        Assert.Equal(1L, await flow.RowsAsync("totp_factor", $"user_id = '{user}' AND last_used_step = {time.Step}"));
     }
 
     private async Task<(SignUpFlow Flow, Guid User)> SetUpAsync()
@@ -649,6 +789,10 @@ internal static class MfaFlow
         Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(step));
         return (browser, step);
     }
+
+    /// <summary>Tenant A's one sign-in transaction, as JSON, but for the wrong codes its challenge counted.</summary>
+    public static Task<string> TransactionExceptFailuresAsync(SignUpFlow flow) =>
+        flow.Database.ScalarAsync<string>($"SELECT (to_jsonb(t) - 'mfa_failures')::text FROM signin_transaction t WHERE tenant_id = '{flow.TenantA}'");
 
     public static Task<JsonDocument> VerifyAsync(SignUpBrowser browser, JsonDocument step, string code) =>
         browser.PostAsync(ProtocolContract.MfaTotpPath, new { stepVersion = SignUpBrowser.Version(step), code }, SignUpBrowser.Csrf(step));

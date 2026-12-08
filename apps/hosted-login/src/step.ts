@@ -382,8 +382,8 @@ export const ENROLMENT_METHODS: readonly EnrolmentMethod[] = Object.freeze(['pas
 /** "Scan with your app"'s error codes (Story 6.5b): a wrong code. */
 export const ENROLMENT_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect']);
 
-/** "Enter your code"'s error codes (Story 6.7a): a wrong, reused or malformed code, alike. */
-export const MFA_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect']);
+/** "Enter your code"'s error codes (Story 6.7a): a wrong, reused or malformed code, alike, or the challenge's last wrong code. */
+export const MFA_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect', 'code_attempts_exhausted']);
 
 /** "Use your security key"'s error codes (Story 6.6): a key already set up, or any other refusal. */
 export const ENROLMENT_SECURITY_KEY_ERRORS: readonly string[] = Object.freeze(['security_key_registered', 'security_key_failed']);
