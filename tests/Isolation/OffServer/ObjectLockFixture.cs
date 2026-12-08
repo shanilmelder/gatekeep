@@ -181,6 +181,18 @@ public sealed class ObjectLockFixture : IAsyncLifetime
         return status == HttpStatusCode.OK ? body : throw new InvalidOperationException($"Reading failed with {(int)status}.");
     }
 
+    /// <summary>One version's content as bytes, read as root (Story 12.1: backup objects are binary).</summary>
+    public async Task<byte[]> ReadBytesAsync(ObjectVersion version)
+    {
+        using var http = new HttpClient(Permitted());
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Endpoint, VersionPath(version)));
+        SigV4.Sign(request, [], RootUser, RootPassword, Region, DateTimeOffset.UtcNow, SigV4.S3);
+        using var response = await http.SendAsync(request);
+        return response.StatusCode == HttpStatusCode.OK
+            ? await response.Content.ReadAsByteArrayAsync()
+            : throw new InvalidOperationException($"Reading failed with {(int)response.StatusCode}.");
+    }
+
     /// <summary>One version's lock and type, from a HEAD as root.</summary>
     public async Task<ObjectLock> LockAsync(ObjectVersion version)
     {

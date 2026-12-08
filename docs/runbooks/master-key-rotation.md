@@ -48,9 +48,10 @@ The hosts keep running throughout. Each OpenBao restart makes `/healthz` answer 
 
 ## Steps
 
-1. **Prepare.** It refuses while `master/previous/` holds anything, so a rotation can't start over one that hasn't finished. It prints the two generation numbers and the escrow label.
+1. **Stop the backup shipper, then prepare.** From `prepare` to `finish` the ID file and the generation OpenBao runs on can disagree, so no backup manifest may be written then (`docs/runbooks/backup.md`). Sets stay in the outbox and ship after step 6. `prepare` refuses while `master/previous/` holds anything, so a rotation can't start over one that hasn't finished. It prints the two generation numbers and the escrow label.
 
    ```sh
+   docker compose -f deploy/compose.yaml stop backup-shipper
    docker compose -f deploy/compose.yaml -f deploy/compose.rotate.yaml run --rm master-key-rotate prepare
    ```
 
@@ -80,6 +81,12 @@ The hosts keep running throughout. Each OpenBao restart makes `/healthz` answer 
 
    ```sh
    docker compose -f deploy/compose.yaml -f deploy/compose.rotate.yaml run --rm master-key-rotate finish
+   ```
+
+   Then start the backup shipper again, recreated, so it reads the new generation's ID file:
+
+   ```sh
+   docker compose -f deploy/compose.yaml up -d --force-recreate --no-deps backup-shipper
    ```
 
 7. **Rotate the Transit keys.** It prints counts only. A key that doesn't exist is skipped; any other failure names the key and stops. Running it again only adds another version.

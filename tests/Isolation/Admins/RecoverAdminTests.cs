@@ -770,5 +770,11 @@ public sealed class RecoverAdminTests(PostgresFixture postgres, OpenBaoFixture b
             await before();
             await inner.PutAsync(key, content, contentType, cancellationToken);
         }
+
+        public async Task PutAsync(string key, Stream content, OffServerDigest digest, string contentType, CancellationToken cancellationToken)
+        {
+            await before();
+            await inner.PutAsync(key, content, digest, contentType, cancellationToken);
+        }
     }
 }

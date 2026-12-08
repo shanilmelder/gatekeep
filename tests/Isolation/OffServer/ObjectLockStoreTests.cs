@@ -252,6 +252,75 @@ public sealed class ObjectLockStoreTests(ObjectLockFixture bucket) : IDisposable
         Assert.Matches(@"SignedHeaders=[^,]*\bcontent-md5\b[^,]*\bx-amz-object-lock-mode;x-amz-object-lock-retain-until-date\b", headers["authorization"]);
     }
 
+    /// <summary>Story 12.1: the streamed write sends the same signed, locked PUT, its length, MD5 and payload hash from the digest.</summary>
+    [Fact]
+    public async Task Streamed_put_carries_the_lock_the_length_the_Content_MD5_and_the_payload_hash()
+    {
+        var now = new DateTimeOffset(2026, 12, 6, 2, 30, 15, 0, TimeSpan.Zero);
+        var handler = new CapturingHandler();
+        var body = System.Security.Cryptography.RandomNumberGenerator.GetBytes(200_000);
+        using var content = new MemoryStream(body);
+        var digest = await OffServerDigest.OfAsync(content, Cancellation);
+        content.Position = 0;
+        using (var store = new S3ObjectLockStore(handler, bucket.Options(endpoint: new Uri("https://s3.example.com")), new SetTime(now)))
+        {
+            await store.PutAsync("backups/20261206-023000F/openbao.snap", content, digest, "application/octet-stream", Cancellation);
+        }
+
+        var (request, headers, sent) = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Put, request.Method);
+        Assert.Equal(body, sent);
+        Assert.Equal(body.Length.ToString(CultureInfo.InvariantCulture), headers["content-length"]);
+        Assert.Equal("COMPLIANCE", headers["x-amz-object-lock-mode"]);
+        Assert.Equal(Convert.ToBase64String(System.Security.Cryptography.MD5.HashData(body)), headers["content-md5"]);
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body)), headers["x-amz-content-sha256"]);
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body)), digest.Sha256Hex);
+        Assert.Matches(@"SignedHeaders=[^,]*\bcontent-md5\b[^,]*\bx-amz-object-lock-mode;x-amz-object-lock-retain-until-date\b", headers["authorization"]);
+        // The caller owns the stream: the request leaves it open.
+        Assert.True(content.CanRead);
+    }
+
+    /// <summary>Story 12.1: a 32 MiB file streams up whole, lands locked and reads back the same.</summary>
+    [Fact]
+    public async Task Streamed_32_MiB_file_lands_locked_and_reads_back_the_same()
+    {
+        var key = $"tests/store/{Guid.CreateVersion7():D}.bin";
+        var path = Path.Combine(_directory, "large.bin");
+        var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32 * 1024 * 1024);
+        await File.WriteAllBytesAsync(path, bytes, Cancellation);
+        var before = DateTimeOffset.UtcNow;
+        using var store = bucket.Store();
+
+        await using (var file = File.OpenRead(path))
+        {
+            var digest = await OffServerDigest.OfAsync(file, Cancellation);
+            file.Position = 0;
+            await store.PutAsync(key, file, digest, "application/octet-stream", Cancellation);
+        }
+
+        var version = Assert.Single(await bucket.VersionsAsync(key));
+        var locked = await bucket.LockAsync(version);
+        Assert.Equal(S3ObjectLockStore.ComplianceMode, locked.Mode);
+        Assert.True(locked.RetainUntil >= before.AddDays(RetentionPeriods.LogDays));
+        Assert.Equal(System.Security.Cryptography.SHA256.HashData(bytes), System.Security.Cryptography.SHA256.HashData(await bucket.ReadBytesAsync(version)));
+    }
+
+    /// <summary>Story 12.1: content that isn't what the digest says is refused by the bucket, and nothing lands.</summary>
+    [Fact]
+    public async Task Streamed_content_that_differs_from_its_digest_lands_nothing()
+    {
+        var key = $"tests/store/{Guid.CreateVersion7():D}.bin";
+        var digest = OffServerDigest.Of("the hashed bytes"u8);
+        using var store = bucket.Store();
+        using var content = new MemoryStream("other  bytes now"u8.ToArray());
+
+        var failure = await Assert.ThrowsAsync<OffServerStoreException>(() =>
+            store.PutAsync(key, content, digest, "application/octet-stream", Cancellation));
+
+        Assert.Equal(OffServerStoreFailure.Rejected, failure.Failure);
+        Assert.Empty(await bucket.VersionsAsync(key));
+    }
+
     [Fact]
     public async Task Bucket_answering_500_is_Rejected_after_exactly_one_request()
     {

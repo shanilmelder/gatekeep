@@ -23,6 +23,19 @@ x-release-image: &release-image
   pull_policy: missing
 
 services:
+  # PostgreSQL with pgBackRest (Story 12.1): postgres, postgres-passwords and backup all run it.
+  postgres:
+    <<: *release-image
+    image: ${GATEKEEP_POSTGRES_IMAGE:?missing, pass --env-file deploy/release.env}
+
+  postgres-passwords:
+    <<: *release-image
+    image: ${GATEKEEP_POSTGRES_IMAGE:?missing, pass --env-file deploy/release.env}
+
+  backup:
+    <<: *release-image
+    image: ${GATEKEEP_POSTGRES_IMAGE:?missing, pass --env-file deploy/release.env}
+
   openbao:
     <<: *release-image
     image: ${GATEKEEP_OPENBAO_IMAGE:?missing, pass --env-file deploy/release.env}
@@ -52,6 +65,11 @@ services:
     <<: *release-image
     image: ${GATEKEEP_CLI_IMAGE:?missing, pass --env-file deploy/release.env}
 
+  # The backup shipper runs the cli image too (Story 12.1).
+  backup-shipper:
+    <<: *release-image
+    image: ${GATEKEEP_CLI_IMAGE:?missing, pass --env-file deploy/release.env}
+
   # The setup tools run from the OpenBao image, so they take its digest too.
   keygen:
     pull_policy: missing
@@ -60,6 +78,11 @@ services:
   openbao-setup:
     pull_policy: missing
     image: ${GATEKEEP_OPENBAO_IMAGE:?missing, pass --env-file deploy/release.env}
+
+  # The repository key's generator runs from the postgres image (Story 12.1).
+  backup-keygen:
+    pull_policy: missing
+    image: ${GATEKEEP_POSTGRES_IMAGE:?missing, pass --env-file deploy/release.env}
 
   # Checks every image in release.env before anything is deployed (deploy/release/verify.sh).
   release-verify:
@@ -81,6 +104,7 @@ services:
     entrypoint: ["sh", "/opt/gatekeep/release/verify.sh"]
     environment:
       GATEKEEP_OPENBAO_IMAGE: ${GATEKEEP_OPENBAO_IMAGE:?missing, pass --env-file deploy/release.env}
+      GATEKEEP_POSTGRES_IMAGE: ${GATEKEEP_POSTGRES_IMAGE:?missing, pass --env-file deploy/release.env}
       GATEKEEP_HOSTED_IMAGE: ${GATEKEEP_HOSTED_IMAGE:?missing, pass --env-file deploy/release.env}
       GATEKEEP_ADMIN_IMAGE: ${GATEKEEP_ADMIN_IMAGE:?missing, pass --env-file deploy/release.env}
       GATEKEEP_WORKER_IMAGE: ${GATEKEEP_WORKER_IMAGE:?missing, pass --env-file deploy/release.env}
