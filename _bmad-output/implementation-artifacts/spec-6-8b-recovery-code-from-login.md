@@ -2,7 +2,8 @@
 title: 'Story 6.8b: Use a Recovery Code from Login (Passkey-only accounts)'
 type: 'feature'
 created: '2026-12-08'
-status: 'ready-for-dev'
+baseline_revision: '88ee7d96275ef595f56422464c1131d5469f86c0'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
