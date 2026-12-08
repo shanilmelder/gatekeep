@@ -133,7 +133,23 @@ public static class AuthenticationContract
             IdentityContract.CreateTotpFactors(audit, custody),
             CreateEnrolmentCompletion(audit, time, enqueuer, custody));
 
-    /// <summary>The one completion a new second method finishes by (Stories 6.1, 6.5a and 6.5b).</summary>
+    /// <summary>
+    /// A WebAuthn security key as a first Factor at Hosted Login (Story 6.6) over the Kernel audit port: a second factor's
+    /// registration verified by <paramref name="verifier"/>, the host's stateless WebAuthn adapter, the challenge expiring by
+    /// <paramref name="time"/>, the key stored by Identity as a security key, and the enrolment completed by the path a Passkey's
+    /// and an authenticator app's complete by: its notice through <paramref name="enqueuer"/>, and a first enrolment's Recovery
+    /// Codes through <paramref name="custody"/>, the host's.
+    /// </summary>
+    public static ISecurityKeyEnrolment CreateSecurityKeyEnrolment(
+        IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IWebAuthnVerifier verifier, IKeyCustody? custody) =>
+        new SecurityKeyEnrolmentService(
+            time,
+            IdentityContract.CreatePasskeys(audit),
+            verifier ?? throw new ArgumentNullException(nameof(verifier)),
+            CreateEnrolment(audit, time, enqueuer, custody),
+            CreateEnrolmentCompletion(audit, time, enqueuer, custody));
+
+    /// <summary>The one completion a new second method finishes by (Stories 6.1, 6.5a, 6.5b and 6.6).</summary>
     private static EnrolmentCompletion CreateEnrolmentCompletion(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
         new(
             audit,

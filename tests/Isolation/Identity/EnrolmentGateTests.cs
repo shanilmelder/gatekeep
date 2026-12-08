@@ -61,6 +61,41 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
         Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Under_Always_a_User_whose_only_authenticator_app_the_Tenant_disallows_enrols_a_replacement(bool totpAllowed)
+    {
+        // Story 6.6: the gate counts a Factor only while the Tenant allows it.
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        var (user, _) = await flow.AddPasswordUserAsync(Email);
+        await flow.Database.ExecuteAsync(
+            "INSERT INTO totp_factor (tenant_id, id, user_id, seed_ciphertext, key_version) "
+            + $"VALUES ('{flow.TenantA}', gen_random_uuid(), '{user}', 'vault:v1:c2VlZGVk', 1)");
+        await EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+        await flow.Database.ExecuteAsync(
+            $"UPDATE tenant_settings SET mfa_totp_allowed = {(totpAllowed ? "true" : "false")} WHERE tenant_id = '{flow.TenantA}'");
+        await using var host = await flow.StartHostAsync();
+
+        var (browser, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email);
+        using var _ = step;
+
+        if (totpAllowed)
+        {
+            Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
+            Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
+            return;
+        }
+
+        // The email check, then a choice without the disallowed method.
+        Assert.Equal(StepNames.EnrolmentCode, SignUpFlow.Name(step));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(1L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
+        using var choice = await EnrolmentFlow.SubmitCodeAsync(browser, step, EnrolmentFlow.CodeFor(host, user));
+        Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(choice));
+        Assert.Equal(["passkey", "security_key"], SignUpFlow.Data(choice).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
+    }
+
     [Fact]
     public async Task Under_Always_a_correct_password_holds_the_User_with_no_Session_and_emails_a_code()
     {
@@ -130,9 +165,10 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
         using var _ = codeStep;
         using var choice = await EnrolmentFlow.SubmitCodeAsync(browser, codeStep, EnrolmentFlow.CodeFor(host, user));
 
-        // "Secure your account", listing a Passkey and (Story 6.5b, allowed by default) an authenticator app; the code is spent.
+        // "Secure your account", listing a Passkey, (Story 6.6) a security key and (Story 6.5b) an authenticator app, each allowed by
+        // default; the code is spent.
         Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(choice));
-        Assert.Equal(["passkey", "totp"], SignUpFlow.Data(choice).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
+        Assert.Equal(["passkey", "security_key", "totp"], SignUpFlow.Data(choice).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
         Assert.Equal(1L, await flow.RowsAsync("email_code", $"user_id = '{user}' AND consumed_at IS NOT NULL AND attempts = 0"));
 
         using var offer = await EnrolmentFlow.ChooseAsync(browser, choice, "passkey");
@@ -214,7 +250,7 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
 
         using var page = await browser.PageAsync();
         Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(page));
-        Assert.Equal(["passkey", "totp"], SignUpFlow.Data(page).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
+        Assert.Equal(["passkey", "security_key", "totp"], SignUpFlow.Data(page).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
     }
 
     [Fact]

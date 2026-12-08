@@ -35,3 +35,5 @@ export { EnrolmentChoiceScreen, type EnrolmentChoiceScreenProps, type EnrolmentM
 export { EnrolmentCodeScreen, type EnrolmentCodeScreenProps } from './EnrolmentCodeScreen';
 // Story 6.5b: "Scan with your app", an authenticator app's enrolment.
 export { EnrolmentTotpScreen, type EnrolmentTotpScreenProps, type TotpSetupView } from './EnrolmentTotpScreen';
+// Story 6.6: "Use your security key", a security key's enrolment.
+export { EnrolmentSecurityKeyScreen, type EnrolmentSecurityKeyScreenProps } from './EnrolmentSecurityKeyScreen';

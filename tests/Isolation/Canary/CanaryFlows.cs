@@ -328,6 +328,8 @@ internal static class CanaryFlows
         new("protocol.enrolment", [], FirstFactorEnrolmentAsync),
         // Story 6.5b: an authenticator app as that first Factor: the choice, the setup's reveal and the confirming code.
         new("protocol.totp_enrolment", [], TotpEnrolmentAsync),
+        // Story 6.6: a security key as that first Factor: the choice, the key's options and its registration.
+        new("protocol.security_key_enrolment", [], SecurityKeyEnrolmentAsync),
         // Story 4.11: a password reset, its link and the new password, through Hosted Login's own routes.
         new("protocol.password_reset", [], PasswordResetAsync),
         // Story 4.13: RP-Initiated Logout, its confirmation and "Log out", through the end-session endpoint and Hosted Login.
@@ -2769,6 +2771,83 @@ internal static class CanaryFlows
         Assert.False(alone.IsMatch(captured.Text), "The TOTP code reached the Hosted log.");
         Assert.False(alone.IsMatch(responses.ToString()), "The TOTP code reached a Hosted Login response.");
         Assert.Equal(1L, await flow.CountAsync($"SELECT count(*) FROM totp_factor WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}'"));
+    }
+
+    /// <summary>
+    /// Story 6.6: a password sign-in under Always, the emailed code, the security key's choice, its options and its registration,
+    /// through Hosted Login's own routes. The registration holds only public material, so the planted values are the password,
+    /// the client secret and the new Session's cookie, which must never reach a log line, audit row, job payload or table.
+    /// Failing, the first registration answers a different challenge and is refused with <c>security_key_failed</c>.
+    /// </summary>
+    private static async Task SecurityKeyEnrolmentAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const string hostA = "canary-a.security-key.test";
+        const string hostB = "canary-b.security-key.test";
+        const string email = "canary.security-key@example.test";
+
+        var flow = await Identity.SignUpFlow.CreateAsync(context.Postgres, context.Bao, hostA, hostB);
+        run.Database = flow.Database.Name;
+        run.Plant("role-password", PostgresFixture.Password);
+        run.Plant("client-secret", flow.Flow.ClientA.Secret);
+        var password = run.Plant("security-key-password");
+        var (user, _) = await flow.AddPasswordUserAsync(email, await Gatekeep.Modules.Authentication.Contracts.AuthenticationContract.HashPasswordAsync(
+            new Gatekeep.Kernel.Secrets.Secret<string>(password.Value)));
+        await Identity.EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+        await Identity.SecurityKeyFlow.AllowAsync(flow, flow.TenantA);
+
+        var captured = new CapturedConsole();
+        var responses = new StringBuilder();
+        await using (var host = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, logging: logging =>
+        {
+            logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
+            logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
+            logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
+        }))
+        {
+            var browser = await flow.BeginAsync(host, hostA);
+            using var step = await browser.IdentifyAsync(email);
+            using var codeStep = await browser.LogInAsync(step, password.Value);
+            using var choice = await Identity.EnrolmentFlow.SubmitCodeAsync(browser, codeStep, Identity.EnrolmentFlow.CodeFor(host, user));
+            using var chosen = await Identity.EnrolmentFlow.ChooseAsync(browser, choice, "security_key");
+            responses.AppendLine(chosen.RootElement.GetRawText());
+            Assert.Equal("enrolment_security_key", chosen.RootElement.GetProperty("step").GetString());
+
+            using var authenticator = new Admins.SoftwareAuthenticator();
+            var current = chosen;
+            if (failing)
+            {
+                using var stale = await Identity.SecurityKeyFlow.OptionsAsync(browser, current);
+                current = await Identity.SecurityKeyFlow.RegisterAsync(
+                    browser,
+                    stale,
+                    authenticator.Attest(
+                        Identity.SecurityKeyFlow.Options(stale),
+                        browser.Http.Origin,
+                        new Admins.AttestationTweaks { UserVerified = false, Challenge = Convert.ToBase64String(new byte[32]).TrimEnd('=') }));
+                responses.AppendLine(current.RootElement.GetRawText());
+                Assert.Equal("security_key_failed", current.RootElement.GetProperty("data").GetProperty("error").GetString());
+            }
+
+            using var options = await Identity.SecurityKeyFlow.OptionsAsync(browser, current);
+            responses.AppendLine(options.RootElement.GetRawText());
+            using var registered = await Identity.SecurityKeyFlow.RegisterAsync(
+                browser,
+                options,
+                authenticator.Attest(Identity.SecurityKeyFlow.Options(options), browser.Http.Origin, new Admins.AttestationTweaks { UserVerified = false }));
+            responses.AppendLine(registered.RootElement.GetRawText());
+            Assert.Equal("recovery_codes", registered.RootElement.GetProperty("step").GetString());
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
+            if (!ReferenceEquals(current, chosen))
+            {
+                current.Dispose();
+            }
+        }
+
+        run.Capture("security key enrolment responses", responses.ToString());
+        run.Capture("Hosted log", captured.Text);
+        Assert.Contains("login/api/enrolment/security-key", captured.Text, StringComparison.Ordinal);
+        Assert.Equal(1L, await flow.CountAsync(
+            $"SELECT count(*) FROM webauthn_credential WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}' AND kind = 'security_key'"));
     }
 
     /// <summary>

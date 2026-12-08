@@ -130,6 +130,17 @@
 // enrolment_totp_reveal_failing's reveal answers 503 Generic error temporarily_unavailable, as a custody failure does, and
 // enrolment_totp_reveal_malformed's a setup whose key and QR path aren't in their shapes.
 //
+// Story 6.6: a security key's enrolment. The Factor choice also lists security_key, between the Passkey and totp;
+// enrolment_security_key is "Use your security key".
+// - POST /login/api/enrolment/choose: security_key gets "Use your security key".
+// - POST /login/api/enrolment/security-key/options from it: the step carrying a security key's creation options (cross-platform,
+//   no resident key, user verification discouraged) for RP localhost, with SECURITY_KEY_CHALLENGE.
+// - POST /login/api/enrolment/security-key from it: a credential whose client data is a webauthn.create for
+//   SECURITY_KEY_CHALLENGE at this server's origin gets "Save your recovery codes"; anything else the step with
+//   security_key_failed. From enrolment_security_key_registered, any credential gets the step with security_key_registered,
+//   as a key the Tenant already holds does; from enrolment_security_key_refusing, the step with security_key_failed.
+// - POST /login/api/transaction/extend from any of them: that step with a fresh life.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -432,8 +443,9 @@ const enrolmentChoice = () => ({
   step: 'enrolment_choice',
   stepVersion: 4,
   expiresInSeconds: LIFE,
-  // A method the client has no row for yet is listed too: it is left out. Story 6.5b: the Tenant allows TOTP.
-  data: { tenant: 'Northwind', methods: ['passkey', 'totp', 'carrier_pigeon'] },
+  // A method the client has no row for yet is listed too: it is left out. Story 6.5b: the Tenant allows TOTP. Story 6.6: and
+  // security keys, listed between the two.
+  data: { tenant: 'Northwind', methods: ['passkey', 'security_key', 'totp', 'carrier_pigeon'] },
   csrfToken: ENROLMENT_CHOICE_CSRF,
 });
 
@@ -467,14 +479,41 @@ const enrolmentTotp = (error = null, csrfToken = ENROLMENT_TOTP_CSRF) => ({
 
 const passkeyRequired = (error = null, options = null) => passkey(error, options, PASSKEY_REQUIRED_CSRF, true);
 
-/** Story 6.1: whether a posted credential is a creation for the stubbed challenge at `origin`. */
-function createdHere(credential, origin) {
+/**
+ * Story 6.6: "Use your security key"'s CSRF tokens: one whose registration is checked, one whose registration is always the
+ * Tenant's duplicate, and one whose registration is always refused.
+ */
+export const SECURITY_KEY_CSRF = 'fixture-csrf-security-key';
+export const SECURITY_KEY_REGISTERED_CSRF = 'fixture-csrf-security-key-registered';
+export const SECURITY_KEY_REFUSE_CSRF = 'fixture-csrf-security-key-refuse';
+const SECURITY_KEY_CSRFS = [SECURITY_KEY_CSRF, SECURITY_KEY_REGISTERED_CSRF, SECURITY_KEY_REFUSE_CSRF];
+
+/** Story 6.6: the challenge a security key's stubbed options carry, as base64url: 32 bytes. */
+export const SECURITY_KEY_CHALLENGE = Buffer.alloc(32, 8).toString('base64url');
+
+/** Story 6.6: a security key's creation options, as Host.Hosted's options request answers. */
+const securityKeyOptions = {
+  ...passkeyOptions,
+  challenge: SECURITY_KEY_CHALLENGE,
+  authenticatorSelection: { residentKey: 'discouraged', userVerification: 'discouraged', authenticatorAttachment: 'cross-platform' },
+};
+
+const enrolmentSecurityKey = (error = null, options = null, csrfToken = SECURITY_KEY_CSRF) => ({
+  step: 'enrolment_security_key',
+  stepVersion: 5,
+  expiresInSeconds: LIFE,
+  data: { tenant: 'Northwind', error, options },
+  csrfToken,
+});
+
+/** Story 6.1: whether a posted credential is a creation for the stubbed challenge at `origin`; from Story 6.6, for `challenge`. */
+function createdHere(credential, origin, challenge = PASSKEY_CHALLENGE) {
   if (typeof credential !== 'object' || credential === null || credential.type !== 'public-key') return false;
   const response = credential.response;
   if (typeof response !== 'object' || response === null || typeof response.attestationObject !== 'string' || response.attestationObject === '') return false;
   try {
     const client = JSON.parse(Buffer.from(String(response.clientDataJSON), 'base64url').toString('utf8'));
-    return client.type === 'webauthn.create' && client.challenge === PASSKEY_CHALLENGE && client.origin === origin;
+    return client.type === 'webauthn.create' && client.challenge === challenge && client.origin === origin;
   } catch {
     return false;
   }
@@ -579,6 +618,9 @@ const fixtures = {
   enrolment_totp: JSON.stringify(enrolmentTotp()),
   enrolment_totp_reveal_failing: JSON.stringify(enrolmentTotp(null, ENROLMENT_TOTP_FAIL_CSRF)),
   enrolment_totp_reveal_malformed: JSON.stringify(enrolmentTotp(null, ENROLMENT_TOTP_MALFORMED_CSRF)),
+  enrolment_security_key: JSON.stringify(enrolmentSecurityKey()),
+  enrolment_security_key_registered: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REGISTERED_CSRF)),
+  enrolment_security_key_refusing: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REFUSE_CSRF)),
   recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
   recovery_codes_reveal_malformed: JSON.stringify(recoveryCodes(null, RECOVERY_MALFORMED_CSRF)),
   logout: JSON.stringify(logout()),
@@ -633,6 +675,7 @@ function answer(pathname, body, csrf, origin) {
     if (csrf === ENROLMENT_CHOICE_CSRF) return enrolmentChoice();
     if (csrf === PASSKEY_REQUIRED_CSRF) return passkeyRequired();
     if (csrf === ENROLMENT_TOTP_CSRF || csrf === ENROLMENT_TOTP_FAIL_CSRF || csrf === ENROLMENT_TOTP_MALFORMED_CSRF) return enrolmentTotp(null, csrf);
+    if (SECURITY_KEY_CSRFS.includes(csrf)) return enrolmentSecurityKey(null, null, csrf);
     if (csrf === RECOVERY_CSRF || csrf === RECOVERY_FAIL_CSRF || csrf === RECOVERY_MALFORMED_CSRF) return recoveryCodes(null, csrf);
     if (csrf === SIGNUP_CSRF) return signup('new.user@example.com');
     if (csrf === VERIFY_CSRF) return verifyEmail();
@@ -713,12 +756,21 @@ function answer(pathname, body, csrf, origin) {
       return enrolmentCode(null, null, true);
     case '/login/api/enrolment/choose':
       if (body.method === 'totp') return enrolmentTotp();
+      if (body.method === 'security_key') return enrolmentSecurityKey();
       return body.method === 'passkey' ? passkeyRequired() : enrolmentChoice();
     case '/login/api/enrolment/totp':
       if (csrf === ENROLMENT_TOTP_MALFORMED_CSRF) return { setupKey: 'not a key', otpauthUri: TOTP_SETUP.otpauthUri, qr: { size: 29, path: '<script>' } };
       return csrf === ENROLMENT_TOTP_CSRF ? { ...TOTP_SETUP, qr: { ...TOTP_SETUP.qr } } : login();
     case '/login/api/enrolment/totp/confirm':
       return body.code === TOTP_CODE ? recoveryCodes() : enrolmentTotp('code_incorrect');
+    case '/login/api/enrolment/security-key/options':
+      return SECURITY_KEY_CSRFS.includes(csrf) ? enrolmentSecurityKey(null, securityKeyOptions, csrf) : login();
+    case '/login/api/enrolment/security-key':
+      if (!SECURITY_KEY_CSRFS.includes(csrf)) return login();
+      if (csrf === SECURITY_KEY_REGISTERED_CSRF) return enrolmentSecurityKey('security_key_registered', null, csrf);
+      return csrf === SECURITY_KEY_CSRF && createdHere(body.credential, origin, SECURITY_KEY_CHALLENGE)
+        ? recoveryCodes()
+        : enrolmentSecurityKey('security_key_failed', null, csrf);
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -739,7 +791,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three and Story 6.5b's two. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two and Story 6.6's two. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -770,6 +822,8 @@ const API_PATHS = new Set([
   '/login/api/enrolment/choose',
   '/login/api/enrolment/totp',
   '/login/api/enrolment/totp/confirm',
+  '/login/api/enrolment/security-key/options',
+  '/login/api/enrolment/security-key',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -780,7 +834,7 @@ const OK_FIXTURES = new Set([
   'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked', 'passkey',
   'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed', 'login_passkey_refusing',
   'enrolment_code', 'enrolment_choice', 'passkey_required', 'enrolment_totp', 'enrolment_totp_reveal_failing',
-  'enrolment_totp_reveal_malformed',
+  'enrolment_totp_reveal_malformed', 'enrolment_security_key', 'enrolment_security_key_registered', 'enrolment_security_key_refusing',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };

@@ -12,18 +12,29 @@ public static class EnrolmentMethods
     /// <summary>An authenticator app (Story 6.5b): listed when the Tenant allows TOTP.</summary>
     public const string Totp = "totp";
 
-    /// <summary>A roaming security key (Story 6.6): listed once its enrolment exists and the Tenant allows it.</summary>
+    /// <summary>A roaming WebAuthn security key (Story 6.6): listed when the Tenant allows it.</summary>
     public const string SecurityKey = "security_key";
 
-    private static readonly IReadOnlyList<string> PasskeyOnly = [Passkey];
-
-    private static readonly IReadOnlyList<string> PasskeyAndTotp = [Passkey, Totp];
-
     /// <summary>
-    /// The methods a User can enrol here, in the order "Secure your account" lists them: <see cref="Passkey"/> always, then (Story
-    /// 6.5b) <see cref="Totp"/> when the Tenant allows it. A security key (Story 6.6) isn't listed until its enrolment exists.
+    /// The methods a User can enrol here, in the order "Secure your account" lists them (EXPERIENCE.md's rows): <see cref="Passkey"/>
+    /// always, then (Story 6.6) <see cref="SecurityKey"/> when the Tenant allows it, then (Story 6.5b) <see cref="Totp"/> when the
+    /// Tenant allows it.
     /// </summary>
-    public static IReadOnlyList<string> Available(bool totpAllowed) => totpAllowed ? PasskeyAndTotp : PasskeyOnly;
+    public static IReadOnlyList<string> Available(bool totpAllowed, bool securityKeyAllowed)
+    {
+        List<string> methods = [Passkey];
+        if (securityKeyAllowed)
+        {
+            methods.Add(SecurityKey);
+        }
+
+        if (totpAllowed)
+        {
+            methods.Add(Totp);
+        }
+
+        return methods.AsReadOnly();
+    }
 }
 
 /// <summary>How an authenticator app's confirming code ended (Story 6.5b).</summary>
@@ -48,8 +59,8 @@ public enum TotpEnrolmentStatus
     Unavailable,
 
     /// <summary>
-    /// The Tenant no longer allows TOTP: nothing stored, and the transaction went back to the Factor choice, its seed dropped.
-    /// The caller answers the choice, as a disallowed method's choice is answered.
+    /// The Tenant no longer allows TOTP: nothing stored, and the transaction went back to the Factor choice, its seed dropped
+    /// (<see cref="IEnrolment.WithdrawDisallowedAsync"/>). The caller answers the choice, as a disallowed method's choice is answered.
     /// </summary>
     Disallowed,
 
@@ -89,7 +100,8 @@ public sealed record EnrolmentCodeResult(EmailCodeStatus Status, int AttemptsLef
 /// The steps of a first-Factor enrolment at sign-in (Story 6.5a, FR-25, AD-29), each call one command in the caller's Tenant
 /// context, on a transaction that holds its User in place of a Session (<see cref="SignInTransaction.EnrollingUserId"/>): the
 /// email code check after a password, then the method choice. The enrolment itself is the chosen method's (the Passkey offer
-/// with no "Not now", or from Story 6.5b an authenticator app), which starts the Session.
+/// with no "Not now", from Story 6.5b an authenticator app, or from Story 6.6 a security key, <see cref="ISecurityKeyEnrolment"/>),
+/// which starts the Session.
 /// </summary>
 public interface IEnrolment
 {
@@ -116,7 +128,7 @@ public interface IEnrolment
 
     /// <summary>
     /// The methods the context Tenant's Users can enrol at "Secure your account" (Story 6.5b): <see cref="EnrolmentMethods.Available"/>
-    /// for whether the Tenant allows TOTP, read now. It writes nothing.
+    /// for whether the Tenant allows TOTP and (Story 6.6) security keys, read now. It writes nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     Task<IReadOnlyList<string>> MethodsAsync(CommandContext context, CancellationToken cancellationToken);
@@ -125,8 +137,9 @@ public interface IEnrolment
     /// Chooses <paramref name="method"/> at "Secure your account" (<see cref="SignInTransaction.EnrolmentChoicePending"/>): for
     /// <see cref="EnrolmentMethods.Passkey"/> the transaction records <see cref="SignInSteps.PasskeyOffered"/>, so it stands at a
     /// required Passkey offer. From Story 6.5b, for <see cref="EnrolmentMethods.Totp"/> it records
-    /// <see cref="SignInSteps.EnrolmentTotp"/> and holds a new seed as ciphertext under the Tenant's <c>totp</c> key, unless it
-    /// already holds one. Null, writing nothing, for a method not in <see cref="MethodsAsync"/>'s list.
+    /// <see cref="SignInSteps.EnrolmentTotp"/> and holds a new seed as ciphertext under the Tenant's <c>totp</c> key. From Story
+    /// 6.6, for <see cref="EnrolmentMethods.SecurityKey"/> it records <see cref="SignInSteps.EnrolmentSecurityKey"/>. Null, writing
+    /// nothing, for a method not in <see cref="MethodsAsync"/>'s list.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the choice. Nothing is written.</exception>
     /// <exception cref="KeyCustodyException">The seed couldn't be encrypted. Nothing is written.</exception>
@@ -143,13 +156,14 @@ public interface IEnrolment
     Task<TotpSetup?> RevealTotpAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Story 6.5b: for a transaction at "Scan with your app", whether the Tenant still allows TOTP. Allowed, it writes nothing and
-    /// returns null. Disallowed since the choice, the transaction goes back to the Factor choice with its seed dropped, and the
-    /// moved step is returned for the caller to answer the choice; nothing is ever stored as a factor.
+    /// For a transaction at a chosen method's enrolment, "Scan with your app" (Story 6.5b) or "Use your security key" (Story 6.6),
+    /// whether the Tenant still allows that method. Allowed, it writes nothing and returns null. Disallowed since the choice, the
+    /// transaction goes back to the Factor choice, with the step's held seed or pending challenge dropped, and the moved step is
+    /// returned for the caller to answer the choice; nothing is ever stored as a factor.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the step.</exception>
+    /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at either step.</exception>
     [StateChanging]
-    Task<MovedSignIn?> WithdrawDisallowedTotpAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken);
+    Task<MovedSignIn?> WithdrawDisallowedAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken);
 
     /// <summary>
     /// "Verify &amp; continue" at "Scan with your app" (Story 6.5b): <paramref name="code"/>, whitespace removed, checked against

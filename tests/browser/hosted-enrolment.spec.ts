@@ -8,7 +8,11 @@
 // catalogue's defaults. Story 6.5b: the Factor choice's "Authenticator app" row, and "Scan with your app": its setup asked
 // for once, the QR dark on white in either scheme with its text alternative, the setup key in groups of 4 copied unspaced,
 // "Open in authenticator app" on a narrow viewport, a wrong code keeping the same QR and key, and the right one going on to
-// "Save your recovery codes".
+// "Save your recovery codes". Story 6.6: the Factor choice's "Security key" row, and "Use your security key": its key icon and
+// copy, a roaming virtual authenticator with no resident key or user verification answering a security key's options (which
+// carry `authenticatorAttachment`) and going on to "Save your recovery codes", a cancelled sheet staying with no error, the
+// browser's excluded-credential answer and the server's both showing "This key is already set up.", and any other failure
+// "That key didn't work. Try again.".
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type CDPSession, type Page, type Request } from '@playwright/test';
@@ -42,6 +46,13 @@ const text = {
   openApp: 'Open in authenticator app',
   verify: 'Verify & continue',
   totpIncorrect: 'That code is incorrect.',
+  securityKeyRow: 'Security key',
+  securityKeyRowSubtitle: 'Use a USB or NFC key',
+  securityKeyTitle: 'Use your security key',
+  securityKeyBody: 'Insert your key and touch it when it flashes.',
+  securityKeyUse: 'Use security key',
+  securityKeyRegistered: 'This key is already set up.',
+  securityKeyFailed: "That key didn't work. Try again.",
   passkeyTitle: 'Create a passkey',
   create: 'Create passkey',
   notNow: 'Not now',
@@ -64,6 +75,8 @@ const LIMITED_CODE = '429429';
 const ENROLMENT_TOTP_CSRF = 'fixture-csrf-enrolment-totp';
 const TOTP_SETUP_KEY = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 const TOTP_CODE = '135790';
+const SECURITY_KEY_CSRF = 'fixture-csrf-security-key';
+const SECURITY_KEY_CHALLENGE = Buffer.alloc(32, 8).toString('base64url');
 
 const card = (page: Page) => page.locator('[data-hosted-card]');
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -113,6 +126,22 @@ async function addAuthenticator(page: Page): Promise<{ cdp: CDPSession; id: stri
       hasResidentKey: true,
       hasUserVerification: true,
       isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return { cdp, id: authenticatorId };
+}
+
+/** Story 6.6: a virtual roaming key over USB with no resident key or user verification, presenting automatically. */
+async function addSecurityKey(page: Page): Promise<{ cdp: CDPSession; id: string }> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'usb',
+      hasResidentKey: false,
+      hasUserVerification: false,
       automaticPresenceSimulation: true,
     },
   });
@@ -280,7 +309,7 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(`The Factor choice in ${scheme}`, () => {
     test.use({ colorScheme: scheme });
 
-    test('The card: its heading, the Tenant body, a Passkey and an authenticator app row, each whole row a button', async ({ page }) => {
+    test('The card: its heading, the Tenant body, a Passkey, a security key and an authenticator app row, each whole row a button', async ({ page }) => {
       const response = await open(page, 'enrolment_choice');
       expect(response.status()).toBe(200);
 
@@ -288,11 +317,15 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(card(page)).toContainText(text.choiceBody);
       // The method the client has no row for is left out.
       const buttons = card(page).getByRole('button');
-      await expect(buttons).toHaveCount(2);
-      // Story 6.5b: the Tenant allows TOTP, so its row follows the Passkey's.
+      await expect(buttons).toHaveCount(3);
+      // Story 6.6: the Tenant allows security keys, so its row follows the Passkey's.
+      const key = card(page).getByRole('button', { name: text.securityKeyRow });
+      await expect(key).toHaveAccessibleName(new RegExp(`^${text.securityKeyRow}\\s*${text.securityKeyRowSubtitle}$`));
+      await expect(buttons.nth(1)).toContainText(text.securityKeyRow);
+      // Story 6.5b: the Tenant allows TOTP, so its row comes last.
       const totp = card(page).getByRole('button', { name: text.totpRow });
       await expect(totp).toHaveAccessibleName(new RegExp(`^${text.totpRow}\\s*${text.totpRowSubtitle}$`));
-      await expect(buttons.nth(1)).toContainText(text.totpRow);
+      await expect(buttons.nth(2)).toContainText(text.totpRow);
       // Named by its visible text, title then subtitle (WCAG 2.5.3, axe label-content-name-mismatch).
       const row = card(page).getByRole('button', { name: text.passkeyRow });
       await expect(row).toBeVisible();
@@ -382,6 +415,150 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page).toHaveTitle(`Error: ${text.passkeyTitle} – ${TENANT}`);
       await expectAxe(page);
     });
+  });
+
+  test.describe(`A security key's enrolment in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    /** The step's options request, fetched ahead as the card shows. */
+    const prefetched = (page: Page) => page.waitForResponse((response) => isApi('/login/api/enrolment/security-key/options')(response.request()));
+
+    test('Choosing the security key posts the choice and shows "Use your security key"', async ({ page }) => {
+      await open(page, 'enrolment_choice');
+
+      const chosen = apiPost(page, '/login/api/enrolment/choose');
+      await card(page).getByRole('button', { name: text.securityKeyRow }).click();
+      const request = await chosen;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 4, method: 'security_key' });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(ENROLMENT_CHOICE_CSRF);
+
+      await expect(heading(page)).toHaveText(text.securityKeyTitle);
+    });
+
+    test('The card: the key icon, its heading and body, and "Use security key"', async ({ page }) => {
+      const options = prefetched(page);
+      const response = await open(page, 'enrolment_security_key');
+      expect(response.status()).toBe(200);
+      const optionsRequest = (await options).request();
+      expect(optionsRequest.postDataJSON()).toEqual({ stepVersion: 5 });
+      expect(optionsRequest.headers()['x-gatekeep-csrf']).toBe(SECURITY_KEY_CSRF);
+
+      await expect(heading(page)).toHaveText(text.securityKeyTitle);
+      await expect(card(page)).toContainText(text.securityKeyBody);
+      // The icon is decorative: the heading carries the meaning.
+      const icon = card(page).getByTestId('security-key-icon');
+      await expect(icon).toBeVisible();
+      await expect(icon).toHaveAttribute('aria-hidden', 'true');
+      await expect(card(page).getByRole('button')).toHaveCount(1);
+      await expect(card(page).getByRole('button', { name: text.securityKeyUse })).toBeVisible();
+      await expect(card(page).getByRole('alert')).toHaveCount(0);
+      await expect(page).toHaveTitle(`${text.securityKeyTitle} – ${TENANT}`);
+      await expect(heading(page)).toBeFocused();
+      await expectAxe(page);
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    });
+
+    test('A roaming key with no resident key or user verification posts its credential and goes on to "Save your recovery codes"', async ({ page }) => {
+      await addSecurityKey(page);
+      // The options the page hands the browser, as navigator.credentials.create sees them.
+      await page.addInitScript(() => {
+        const create = navigator.credentials.create.bind(navigator.credentials);
+        Object.defineProperty(navigator.credentials, 'create', {
+          configurable: true,
+          value: (options: CredentialCreationOptions) => {
+            (window as unknown as { gkSelection: unknown }).gkSelection = options.publicKey?.authenticatorSelection;
+            return create(options);
+          },
+        });
+      });
+      const options = prefetched(page);
+      await open(page, 'enrolment_security_key');
+      await options;
+
+      const registered = apiPost(page, '/login/api/enrolment/security-key');
+      await card(page).getByRole('button', { name: text.securityKeyUse }).click();
+      const body = (await registered).postDataJSON();
+      expect(body.stepVersion).toBe(5);
+      expect(body.credential.type).toBe('public-key');
+      const client = JSON.parse(Buffer.from(body.credential.response.clientDataJSON, 'base64url').toString('utf8'));
+      expect(client).toMatchObject({ type: 'webauthn.create', challenge: SECURITY_KEY_CHALLENGE });
+      expect(await page.evaluate(() => (window as unknown as { gkSelection: unknown }).gkSelection)).toEqual({
+        residentKey: 'discouraged',
+        userVerification: 'discouraged',
+        authenticatorAttachment: 'cross-platform',
+      });
+
+      await expect(heading(page)).toHaveText(text.recoveryCodesTitle);
+    });
+
+    for (const name of ['NotAllowedError', 'AbortError']) {
+      test(`A sheet that ends with ${name} returns to the card with no error and sends nothing`, async ({ page }) => {
+        await sheetEndsWith(page, name);
+        const options = prefetched(page);
+        await open(page, 'enrolment_security_key');
+        await options;
+        const seen = fetches(page);
+
+        const refetched = prefetched(page);
+        await card(page).getByRole('button', { name: text.securityKeyUse }).click();
+        await refetched;
+        await expect(card(page).getByRole('button', { name: text.securityKeyUse })).not.toHaveAttribute('aria-busy', 'true');
+        await expect(heading(page)).toHaveText(text.securityKeyTitle);
+        await expect(card(page).getByRole('alert')).toHaveCount(0);
+        await expect(page).toHaveTitle(`${text.securityKeyTitle} – ${TENANT}`);
+        // Only the next card's options are asked for: no credential is sent.
+        expect(seen.map((r) => new URL(r.url()).pathname)).not.toContain('/login/api/enrolment/security-key');
+        await expectAxe(page);
+      });
+    }
+
+    test("The browser's excluded-credential answer shows \"This key is already set up.\" and sends nothing", async ({ page }) => {
+      await sheetEndsWith(page, 'InvalidStateError');
+      const options = prefetched(page);
+      await open(page, 'enrolment_security_key');
+      await options;
+      const seen = fetches(page);
+
+      await card(page).getByRole('button', { name: text.securityKeyUse }).click();
+      await expect(card(page).getByRole('alert')).toHaveText(text.securityKeyRegistered);
+      await expect(page).toHaveTitle(`Error: ${text.securityKeyTitle} – ${TENANT}`);
+      expect(seen.map((r) => new URL(r.url()).pathname)).not.toContain('/login/api/enrolment/security-key');
+      await expectAxe(page);
+    });
+
+    test('A sheet that fails another way shows "That key didn\'t work. Try again."', async ({ page }) => {
+      await sheetEndsWith(page, 'SecurityError');
+      const options = prefetched(page);
+      await open(page, 'enrolment_security_key');
+      await options;
+
+      await card(page).getByRole('button', { name: text.securityKeyUse }).click();
+      await expect(card(page).getByRole('alert')).toHaveText(text.securityKeyFailed);
+      await expect(heading(page)).toHaveText(text.securityKeyTitle);
+      await expectAxe(page);
+    });
+
+    for (const [fixture, message] of [
+      ['enrolment_security_key_registered', text.securityKeyRegistered],
+      ['enrolment_security_key_refusing', text.securityKeyFailed],
+    ] as const) {
+      test(`The server's ${fixture.endsWith('registered') ? 'already-registered' : 'refused'} answer shows its message`, async ({ page }) => {
+        await addSecurityKey(page);
+        const options = prefetched(page);
+        await open(page, fixture);
+        await options;
+
+        const registered = apiPost(page, '/login/api/enrolment/security-key');
+        await card(page).getByRole('button', { name: text.securityKeyUse }).click();
+        await registered;
+        await expect(card(page).getByRole('alert')).toHaveText(message);
+        await expect(heading(page)).toHaveText(text.securityKeyTitle);
+        await expect(page).toHaveTitle(`Error: ${text.securityKeyTitle} – ${TENANT}`);
+        await expectAxe(page);
+      });
+    }
   });
 
   test.describe(`An authenticator app's enrolment in ${scheme}`, () => {

@@ -27,7 +27,8 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// <see cref="Identifier"/>, a verified sign-up <see cref="EnrolmentChoice"/> after <see cref="Registered"/>, the confirmed code
 /// <see cref="EnrolmentChoice"/>, the chosen Passkey <see cref="PasskeyOffered"/>, and its creation <see cref="Authenticated"/>
 /// with <see cref="Passkey"/>. From Story 6.5b, a chosen authenticator app records <see cref="EnrolmentTotp"/>, and its confirmed
-/// code <see cref="Authenticated"/>.
+/// code <see cref="Authenticated"/>. From Story 6.6, a chosen security key records <see cref="EnrolmentSecurityKey"/>, and its
+/// registered key <see cref="Authenticated"/>.
 /// </summary>
 public static class SignInSteps
 {
@@ -90,6 +91,12 @@ public static class SignInSteps
     /// at "Scan with your app" until a correct code records <see cref="Authenticated"/>.
     /// </summary>
     public const string EnrolmentTotp = "enrolment_totp";
+
+    /// <summary>
+    /// Story 6.6: a security key was chosen at "Secure your account": the transaction stands at "Use your security key" until a
+    /// registered key records <see cref="Authenticated"/>. Its pending challenge is the Passkey offer's columns', as the step decides.
+    /// </summary>
+    public const string EnrolmentSecurityKey = "enrolment_security_key";
 }
 
 /// <summary>
@@ -101,7 +108,10 @@ public static class SignInSteps
 /// <param name="CompletedAt">When the authorization request it was for completed; a completed transaction is never used again.</param>
 /// <param name="SignupUserId">The User its sign-up registered (Story 4.7); null for an address already verified, which gets nothing.</param>
 /// <param name="SignupCredentialId">The pending credential its sign-up made (Story 4.7). Only that credential's activation signs this transaction in.</param>
-/// <param name="PasskeyChallengeSha256">The SHA-256 of a pending Passkey registration's challenge (Story 6.1), or null with none.</param>
+/// <param name="PasskeyChallengeSha256">
+/// The SHA-256 of a pending Passkey registration's challenge (Story 6.1), or from Story 6.6 a security key's, as the step it
+/// stands at decides; null with none.
+/// </param>
 /// <param name="PasskeyChallengeExpiresAt">When that challenge expires (Story 6.1), or null with none.</param>
 /// <param name="RecoveryCodesCiphertext">
 /// The pending Recovery Codes (Story 6.2), as Transit ciphertext under the Tenant's <c>totp</c> key, until the User confirms
@@ -161,13 +171,19 @@ public sealed record SignInTransaction(
     /// <summary>Whether it stands at "Secure your account" (Story 6.5a): the enrolment's method not yet chosen.</summary>
     public bool EnrolmentChoicePending =>
         EnrolmentPending && HasPassed(SignInSteps.EnrolmentChoice) && !HasPassed(SignInSteps.PasskeyOffered)
-        && !HasPassed(SignInSteps.EnrolmentTotp);
+        && !HasPassed(SignInSteps.EnrolmentTotp) && !HasPassed(SignInSteps.EnrolmentSecurityKey);
 
     /// <summary>
     /// Whether it stands at "Scan with your app" (Story 6.5b): an authenticator app chosen, its seed held, and no correct code yet.
     /// </summary>
     public bool EnrolmentTotpPending =>
         EnrolmentPending && HasPassed(SignInSteps.EnrolmentTotp) && TotpSeedCiphertext is not null;
+
+    /// <summary>
+    /// Whether it stands at "Use your security key" (Story 6.6): a security key chosen and none registered yet. Its pending
+    /// challenge, if any, is a security key registration's.
+    /// </summary>
+    public bool EnrolmentSecurityKeyPending => EnrolmentPending && HasPassed(SignInSteps.EnrolmentSecurityKey);
 
     /// <summary>
     /// Whether it stands at "Save your recovery codes" (Story 6.2): authenticated, with Recovery Codes issued and not yet

@@ -40,7 +40,7 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
 
         using var choice = await TotpFlow.ToChoiceAsync(flow, host, user, Email);
 
-        Assert.Equal(["passkey", "totp"], Methods(choice));
+        Assert.Equal(["passkey", "security_key", "totp"], Methods(choice));
     }
 
     [Fact]
@@ -51,14 +51,14 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
         await using var host = await flow.StartHostAsync(time: new MidStepTime());
         var (browser, choice) = await TotpFlow.ToChoiceWithBrowserAsync(flow, host, user, Email);
         using var _ = choice;
-        Assert.Equal(["passkey"], Methods(choice));
+        Assert.Equal(["passkey", "security_key"], Methods(choice));
         var before = await EnrolmentFlow.TransactionAsync(flow);
         var encrypts = host.Custody.Calls(KeyOperation.Encrypt);
 
         using var refused = await EnrolmentFlow.ChooseAsync(browser, choice, "totp");
 
         Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(refused));
-        Assert.Equal(["passkey"], Methods(refused));
+        Assert.Equal(["passkey", "security_key"], Methods(refused));
         Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
         Assert.Equal(encrypts, host.Custody.Calls(KeyOperation.Encrypt));
     }
@@ -638,7 +638,7 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
 
         using var continued = await browser.ContinueAsync(verify);
 
-        string[] expected = totpAllowed ? ["passkey", "totp"] : ["passkey"];
+        string[] expected = totpAllowed ? ["passkey", "security_key", "totp"] : ["passkey", "security_key"];
         Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(continued));
         Assert.Equal(expected, Methods(continued));
         using var page = await browser.PageAsync();
@@ -697,7 +697,7 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
 
         // The choice again, listing what the Tenant allows now; the seed dropped and nothing stored.
         Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(choice));
-        Assert.Equal(["passkey"], Methods(choice));
+        Assert.Equal(["passkey", "security_key"], Methods(choice));
         Assert.False(choice.RootElement.TryGetProperty("setupKey", out JsonElement _));
         Assert.Equal(0L, await flow.RowsAsync("totp_factor"));
         Assert.Equal(0L, await flow.RowsAsync("user_session"));

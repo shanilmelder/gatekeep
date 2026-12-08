@@ -1,0 +1,22 @@
+/*
+ * The security key icon (Story 6.6, "Use your security key"): the status icon's circle, on sf2, with a key drawn in the
+ * accent's text colour, so a Tenant theme recolours it. It is decorative: the card's heading carries the meaning.
+ */
+
+.icon {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--gk-status-icon-size);
+  height: var(--gk-status-icon-size);
+  border-radius: var(--gk-status-icon-radius);
+  background: var(--gk-color-sf2);
+  color: var(--gk-color-ac-tx);
+}
+
+.glyph {
+  width: 55%;
+  height: 55%;
+}

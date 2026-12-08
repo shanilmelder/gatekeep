@@ -240,6 +240,10 @@ public static class RouteRegistry
         new("POST", "/login/api/enrolment/totp", CaseKind.HostResolved),
         new("POST", "/login/api/enrolment/totp/confirm", CaseKind.HostResolved),
 
+        // Story 6.6: a security key's creation options and its registration, each on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/enrolment/security-key/options", CaseKind.HostResolved),
+        new("POST", "/login/api/enrolment/security-key", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

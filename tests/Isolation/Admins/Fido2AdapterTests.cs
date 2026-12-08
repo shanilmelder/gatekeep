@@ -11,7 +11,9 @@ namespace Gatekeep.Tests.Isolation.Admins;
 /// Story 1.22, threat-model gap G-8: the Fido2 adapter takes the RP ID and origin on every call
 /// and keeps none. One verifier serves two Relying Parties in turn, each response verifying only
 /// against its own; the origin must match exactly, and <c>crossOrigin</c> or a <c>topOrigin</c>
-/// is refused, as are a missing UV flag, an excluded credential and another challenge.
+/// is refused, as are a missing UV flag, an excluded credential and another challenge. Story 6.6: a security key's registration
+/// asks for a roaming authenticator with no resident key and user verification discouraged, and accepts a response without UV,
+/// which a Passkey's still refuses.
 /// </summary>
 public sealed class Fido2AdapterTests
 {
@@ -116,6 +118,63 @@ public sealed class Fido2AdapterTests
             Admin.Origin,
             new AttestationTweaks { Challenge = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)) });
         Assert.Equal(WebAuthnRefusal.ChallengeMismatch, other.Refusal);
+    }
+
+    [Fact]
+    public async Task A_security_keys_options_are_a_second_factors_and_a_Passkeys_are_unchanged()
+    {
+        var verifier = Fido2WebAuthn.Create();
+        using var authenticator = new SoftwareAuthenticator();
+        var challenge = RandomNumberGenerator.GetBytes(32);
+        var excluded = new WebAuthnCredentialDescriptor("public-key", RandomNumberGenerator.GetBytes(16), ["usb"]);
+
+        var key = verifier.BeginRegistration(new WebAuthnRegistrationBegin(Admin, User, [excluded], challenge, WebAuthnCredentialUse.SecurityKey));
+        var passkey = verifier.BeginRegistration(new WebAuthnRegistrationBegin(Admin, User, [excluded], challenge));
+
+        Assert.Equal(("none", "discouraged", "discouraged", "cross-platform"), (key.Attestation, key.ResidentKey, key.UserVerification, key.AuthenticatorAttachment));
+        Assert.Equal(("none", "required", "required", (string?)null), (passkey.Attestation, passkey.ResidentKey, passkey.UserVerification, passkey.AuthenticatorAttachment));
+        Assert.Equal(challenge, key.Challenge);
+        Assert.Equal(Admin.Id, key.RelyingParty.Id);
+        Assert.Equal(excluded.Id, Assert.Single(key.ExcludeCredentials).Id);
+        Assert.Equal([-7, -257], key.PublicKeyParameters.Select(p => p.Algorithm));
+
+        // The finish checks against the same options: the security key's own response verifies.
+        var verified = await FinishAsync(verifier, Admin, challenge, authenticator, Admin.Id, Admin.Origin, use: WebAuthnCredentialUse.SecurityKey);
+        Assert.True(verified.Verified, verified.Refusal?.ToString());
+    }
+
+    [Fact]
+    public async Task Without_user_verification_a_security_key_is_accepted_and_a_Passkey_refused()
+    {
+        var verifier = Fido2WebAuthn.Create();
+        using var authenticator = new SoftwareAuthenticator();
+        var challenge = RandomNumberGenerator.GetBytes(32);
+        var noUv = new AttestationTweaks { UserVerified = false };
+
+        var key = await FinishAsync(verifier, Admin, challenge, authenticator, Admin.Id, Admin.Origin, noUv, use: WebAuthnCredentialUse.SecurityKey);
+        var passkey = await FinishAsync(verifier, Admin, challenge, authenticator, Admin.Id, Admin.Origin, noUv);
+
+        Assert.True(key.Verified, key.Refusal?.ToString());
+        Assert.False(key.Credential!.UserVerified);
+        Assert.Equal(authenticator.CredentialId, key.Credential.CredentialId);
+        Assert.Equal(WebAuthnRefusal.UserNotVerified, passkey.Refusal);
+
+        // Every other check still holds for a security key: an excluded credential, another challenge or another origin.
+        var excluded = await FinishAsync(
+            verifier, Admin, challenge, authenticator, Admin.Id, Admin.Origin, noUv, [new("public-key", authenticator.CredentialId, ["usb"])], WebAuthnCredentialUse.SecurityKey);
+        Assert.Equal(WebAuthnRefusal.ExcludedCredential, excluded.Refusal);
+        var other = await FinishAsync(
+            verifier,
+            Admin,
+            challenge,
+            authenticator,
+            Admin.Id,
+            Admin.Origin,
+            noUv with { Challenge = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)) },
+            use: WebAuthnCredentialUse.SecurityKey);
+        Assert.Equal(WebAuthnRefusal.ChallengeMismatch, other.Refusal);
+        var origin = await FinishAsync(verifier, Admin, challenge, authenticator, Admin.Id, Other.Origin, noUv, use: WebAuthnCredentialUse.SecurityKey);
+        Assert.Equal(WebAuthnRefusal.OriginMismatch, origin.Refusal);
     }
 
     [Fact]
@@ -382,7 +441,8 @@ public sealed class Fido2AdapterTests
         string rpId,
         string origin,
         AttestationTweaks? tweaks = null,
-        IReadOnlyList<WebAuthnCredentialDescriptor>? exclude = null)
+        IReadOnlyList<WebAuthnCredentialDescriptor>? exclude = null,
+        WebAuthnCredentialUse use = WebAuthnCredentialUse.Passkey)
     {
         using var body = JsonDocument.Parse(authenticator.Attest(rpId, Base64Url.EncodeToString(challenge), origin, tweaks));
         var response = body.RootElement.GetProperty("response");
@@ -392,7 +452,7 @@ public sealed class Fido2AdapterTests
             Base64Url.DecodeFromChars(response.GetProperty("attestationObject").GetString()!),
             ["usb"]);
         return verifier.FinishRegistrationAsync(
-            new WebAuthnRegistrationFinish(party, User, exclude ?? [], SHA256.HashData(challenge), attestation),
+            new WebAuthnRegistrationFinish(party, User, exclude ?? [], SHA256.HashData(challenge), attestation, use),
             Cancellation);
     }
 }

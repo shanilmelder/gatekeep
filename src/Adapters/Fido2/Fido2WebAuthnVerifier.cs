@@ -47,6 +47,10 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
 
     private const string Required = "required";
 
+    private const string Discouraged = "discouraged";
+
+    private const string CrossPlatform = "cross-platform";
+
     /// <summary>ES256 first, as external authenticators support it, then RS256 for platforms that need it.</summary>
     private static readonly IReadOnlyList<PubKeyCredParam> Parameters = [PubKeyCredParam.ES256, PubKeyCredParam.RS256];
 
@@ -74,7 +78,8 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
         }
 
         var config = Configuration(request.RelyingParty);
-        var options = Options(config, request.User, request.ExcludeCredentials, request.Challenge);
+        var options = Options(config, request.User, request.ExcludeCredentials, request.Challenge, request.Use);
+        var securityKey = request.Use == WebAuthnCredentialUse.SecurityKey;
 
         return new WebAuthnCreationOptions(
             new WebAuthnRelyingParty(options.Rp.Id, options.Rp.Name, request.RelyingParty.Origin),
@@ -83,12 +88,13 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
             [.. options.PubKeyCredParams.Select(p => new WebAuthnPublicKeyParameter(PublicKey, (int)p.Alg))],
             (uint)options.Timeout,
             "none",
-            Required,
-            Required,
+            securityKey ? Discouraged : Required,
+            securityKey ? Discouraged : Required,
             [.. options.ExcludeCredentials.Select(d => new WebAuthnCredentialDescriptor(
                 PublicKey,
                 d.Id,
-                [.. (d.Transports ?? []).Select(TransportName).OfType<string>()]))]);
+                [.. (d.Transports ?? []).Select(TransportName).OfType<string>()]))],
+            securityKey ? CrossPlatform : null);
     }
 
     public async Task<WebAuthnRegistrationResult> FinishRegistrationAsync(WebAuthnRegistrationFinish request, CancellationToken cancellationToken)
@@ -144,7 +150,8 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
                 new MakeNewCredentialParams
                 {
                     AttestationResponse = raw,
-                    OriginalOptions = Options(config, request.User, excluded, challenge),
+                    // The options Begin made for this use: a security key's don't require user verification, only presence.
+                    OriginalOptions = Options(config, request.User, excluded, challenge, request.Use),
                     IsCredentialIdUniqueToUserCallback = (args, _) =>
                         Task.FromResult(!excluded.Any(d => d.Id.AsSpan().SequenceEqual(args.CredentialId))),
                 },
@@ -388,20 +395,33 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
         Timeout = TimeoutMilliseconds,
     };
 
+    /// <summary>
+    /// The creation options for <paramref name="use"/>: a Passkey requires a resident key and user verification; a security
+    /// key (Story 6.6) discourages both and asks for a cross-platform authenticator. Attestation, algorithms and exclusions
+    /// are the same for both.
+    /// </summary>
     private static CredentialCreateOptions Options(
         Fido2Configuration config,
         WebAuthnUser user,
         IReadOnlyList<WebAuthnCredentialDescriptor> excluded,
-        byte[] challenge) =>
+        byte[] challenge,
+        WebAuthnCredentialUse use) =>
         CredentialCreateOptions.Create(
             config,
             challenge,
             new Fido2User { Id = user.Handle, Name = user.Name, DisplayName = user.DisplayName },
-            new AuthenticatorSelection
-            {
-                ResidentKey = ResidentKeyRequirement.Required,
-                UserVerification = UserVerificationRequirement.Required,
-            },
+            use == WebAuthnCredentialUse.SecurityKey
+                ? new AuthenticatorSelection
+                {
+                    ResidentKey = ResidentKeyRequirement.Discouraged,
+                    UserVerification = UserVerificationRequirement.Discouraged,
+                    AuthenticatorAttachment = AuthenticatorAttachment.CrossPlatform,
+                }
+                : new AuthenticatorSelection
+                {
+                    ResidentKey = ResidentKeyRequirement.Required,
+                    UserVerification = UserVerificationRequirement.Required,
+                },
             AttestationConveyancePreference.None,
             [.. excluded.Select(d => new PublicKeyCredentialDescriptor(PublicKeyCredentialType.PublicKey, d.Id, NullIfEmpty(Transports(d.Transports))))],
             extensions: null,

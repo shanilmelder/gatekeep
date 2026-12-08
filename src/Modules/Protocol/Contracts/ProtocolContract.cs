@@ -181,7 +181,8 @@ public static class ProtocolContract
     /// <summary>
     /// A method chosen at "Secure your account" (Story 6.5a): <c>{stepVersion, method}</c>, answered with that method's
     /// enrolment: for <c>passkey</c>, the Passkey offer with <c>required</c> and no "Not now"; from Story 6.5b, for <c>totp</c>
-    /// when the Tenant allows it, "Scan with your app".
+    /// when the Tenant allows it, "Scan with your app"; from Story 6.6, for <c>security_key</c> when the Tenant allows it, "Use
+    /// your security key".
     /// </summary>
     public const string EnrolmentChoosePath = "/login/api/enrolment/choose";
 
@@ -197,6 +198,20 @@ public static class ProtocolContract
     /// Wrong codes count under <see cref="TotpLimits"/>.
     /// </summary>
     public const string EnrolmentTotpConfirmPath = "/login/api/enrolment/totp/confirm";
+
+    /// <summary>
+    /// "Use security key" asks for its creation options (Story 6.6): <c>{stepVersion}</c>, answered with "Use your security key"
+    /// carrying a security key's options (cross-platform, no resident key, user verification discouraged), whose challenge
+    /// replaces any earlier one; or the current step. It isn't rate limited, as the Passkey offer's isn't.
+    /// </summary>
+    public const string EnrolmentSecurityKeyOptionsPath = "/login/api/enrolment/security-key/options";
+
+    /// <summary>
+    /// The registered key at "Use your security key" (Story 6.6): <c>{stepVersion, credential}</c>, the browser's attestation
+    /// response as <see cref="PasskeyPath"/> takes it, answered with "Save your recovery codes" or the redirect, its Session
+    /// cookie set, else the step again with <c>security_key_registered</c> or <c>security_key_failed</c>.
+    /// </summary>
+    public const string EnrolmentSecurityKeyPath = "/login/api/enrolment/security-key";
 
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";

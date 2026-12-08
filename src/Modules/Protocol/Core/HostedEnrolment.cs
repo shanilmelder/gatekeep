@@ -164,8 +164,9 @@ internal static partial class LoginEndpoints
 
     /// <summary>
     /// A method chosen at "Secure your account": for <see cref="EnrolmentMethods.Passkey"/>, the required Passkey offer, with no
-    /// "Not now"; from Story 6.5b, for <see cref="EnrolmentMethods.Totp"/>, "Scan with your app", its seed held as ciphertext. A
-    /// method not listed, TOTP included when the Tenant disallows it, gets the current step, writing nothing.
+    /// "Not now"; from Story 6.5b, for <see cref="EnrolmentMethods.Totp"/>, "Scan with your app", its seed held as ciphertext; from
+    /// Story 6.6, for <see cref="EnrolmentMethods.SecurityKey"/>, "Use your security key". A method not listed, TOTP or a security
+    /// key included when the Tenant disallows it, gets the current step, writing nothing.
     /// </summary>
     private static async Task EnrolmentChooseAsync(HttpContext http)
     {
@@ -217,8 +218,12 @@ internal static partial class LoginEndpoints
         var expiresIn = SignInStepResponses.ExpiresIn(moved.ExpiresAt, login.Services.Time.GetUtcNow());
         await login.AnswerAsync(
             StatusCodes.Status200OK,
-            method == EnrolmentMethods.Totp
-                ? StepResponse.EnrolmentTotp(login.Tenant.Name, moved.StepVersion, expiresIn, SignInCsrf.Derive(binding))
-                : StepResponse.Passkey(login.Tenant.Name, moved.StepVersion, expiresIn, SignInCsrf.Derive(binding), required: true));
+            method switch
+            {
+                EnrolmentMethods.Totp => StepResponse.EnrolmentTotp(login.Tenant.Name, moved.StepVersion, expiresIn, SignInCsrf.Derive(binding)),
+                EnrolmentMethods.SecurityKey =>
+                    StepResponse.EnrolmentSecurityKey(login.Tenant.Name, moved.StepVersion, expiresIn, SignInCsrf.Derive(binding)),
+                _ => StepResponse.Passkey(login.Tenant.Name, moved.StepVersion, expiresIn, SignInCsrf.Derive(binding), required: true),
+            });
     }
 }
