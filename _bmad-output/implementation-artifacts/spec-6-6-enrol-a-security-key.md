@@ -3,9 +3,9 @@ title: 'Story 6.6: Enrol a security key'
 type: 'feature'
 created: '2026-12-08'
 baseline_revision: '26bfd866f55041591c02b98736ee77694e5298b1'
-status: 'in-review'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-5b-enrol-an-authenticator-app.md'
@@ -168,3 +168,25 @@ deferred:
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker (`dotnet build Gatekeep.slnx` including the test projects, then `pnpm -r build`). Regenerate the audit catalogue.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Under MFA Always, "Secure your account" lists "Security key" between the Passkey and the authenticator app when the Tenant allows it. Choosing it moves to `enrolment_security_key`. "Use security key" runs a second-factor WebAuthn registration: cross-platform, no resident key, user verification discouraged, presence still required. A verified key is stored as `webauthn_credential` `kind = 'security_key'` with `identity.security_key.added`, and completes through the shared `EnrolmentCompletion`: Session amr `["pwd","mfa"]`, `signin.succeeded`, notification, `RevokeAccess` except the new Session, then Recovery Codes. An excluded or already-held key shows "This key is already set up."; any other failure "That key didn't work. Try again."; a cancelled sheet stays with no error. The enrolment gate now counts only the Factors the Tenant allows (a Passkey always), so a User whose only Factor was disallowed enrols a replacement. No migration.
+
+**Files changed:**
+- `src/Gatekeep.Kernel/WebAuthn/IWebAuthnVerifier.cs`, `src/Adapters/Fido2/Fido2WebAuthnVerifier.cs` -- `WebAuthnCredentialUse` and the attachment; per-use registration options.
+- `src/Modules/Identity/**` -- `AddAsync` kind, `identity.security_key.added`, the allowed-Factor gate query.
+- `src/Modules/Authentication/**` -- `EnrolmentMethods.Available(totp, securityKey)`, the choose branch and step, `SecurityKeyEnrolmentService`, `WithdrawDisallowedAsync` (generalised from TOTP).
+- `src/Modules/Protocol/**` -- `HostedSecurityKeyEnrolment` (options, finish), paths, `SecurityKeyErrors`, `authenticatorAttachment` in the options data, `Current` for the step.
+- Frontend -- the choice row, `EnrolmentSecurityKeyScreen`, `SecurityKeyIcon`, `step.ts`/`api.ts`/`webauthn.ts`/`App.tsx`/`StepScreen.tsx` wiring, copy.
+- Tests -- `SecurityKeyEnrolmentTests`, `Fido2AdapterTests` (UV-off accepted for a key, refused for a Passkey; no presence refused), `EnrolmentGateTests` (disallowed TOTP; a Passkey with every Factor disallowed), `EventClassTests`, canary `protocol.security_key_enrolment`, `hosted-enrolment.spec.ts`, and the pins (route registry, cross-Tenant routes, `screens-props-only`, step-server stubs and its CSRF allowlist, fixture exports, audit catalogue); `docs/threat-model.md` T-11, `docs/audit-events.md`.
+
+**Review findings:** 20 findings. 11 patched, 1 deferred (no way back from the security key screen, as in 6.5a/6.5b), 8 rejected; each reason is in the triage log.
+
+**Follow-up review:** recommended (`true`). Patched at entry verdict: 0 high, 3 medium (presence untested, as VG1 and BH5; a Passkey with every Factor disallowed untested). Unverified risk: the gate's new allowed-Factor rule changes 6.5b TOTP holders' sign-in when a Tenant disallows TOTP, and no browser test renders the choice with security keys disallowed.
+
+**Verification:** no local test run (CI only). Docker `dotnet build Gatekeep.slnx`: 0 warnings, 0 errors; `pnpm -r build` and `packages/ui` checks passed. CI run 1: all isolation shards, architecture, stack and conformance green; every security key browser test failed because the step server's global CSRF allowlist lacked the new tokens (found with temporary diagnostics, since removed); fixed.
+
+**Residual risks:** until Story 6.7, a security key or authenticator app holder signs in under Always with the password alone; the options prefetch can race a very fast click (as the Passkey offer's); 6.7's challenge must send `allowCredentials` with UV discouraged, as these keys aren't discoverable.
