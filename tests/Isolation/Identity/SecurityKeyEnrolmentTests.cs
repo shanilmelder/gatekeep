@@ -551,7 +551,7 @@ public sealed class SecurityKeyEnrolmentTests(PostgresFixture postgres, OpenBaoF
     }
 
     [Fact]
-    public async Task Under_Always_a_User_who_holds_an_allowed_security_key_signs_in_with_no_enrolment()
+    public async Task Under_Always_a_User_who_holds_an_allowed_security_key_is_challenged_with_no_enrolment()
     {
         var (flow, user) = await SetUpAsync();
         using var key = new SoftwareAuthenticator();
@@ -561,7 +561,9 @@ public sealed class SecurityKeyEnrolmentTests(PostgresFixture postgres, OpenBaoF
         var (_, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
         using var _ = step;
 
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
+        // Story 6.7b: held at "Use your security key", with no Session.
+        Assert.Equal(StepNames.MfaSecurityKey, SignUpFlow.Name(step));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
         Assert.Equal(0L, await flow.RowsAsync("email_code"));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "enrolling_user_id IS NOT NULL"));
         Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));

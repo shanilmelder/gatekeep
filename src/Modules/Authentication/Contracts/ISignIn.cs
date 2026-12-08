@@ -40,8 +40,9 @@ public enum SignInStatus
 
     /// <summary>
     /// The correct password of a verified User the Tenant's MFA policy (Always) sends to a second-factor challenge, holding an
-    /// authenticator app the Tenant allows (Story 6.7a): no Session or cookie; the transaction holds the User
-    /// (<see cref="SignInTransaction.MfaUserId"/>) and records <see cref="SignInSteps.MfaTotp"/>.
+    /// authenticator app the Tenant allows (Story 6.7a) or, from Story 6.7b, any method it allows: no Session or cookie; the
+    /// transaction holds the User (<see cref="SignInTransaction.MfaUserId"/>) and records the strongest method's step
+    /// (<see cref="SignInSteps.MfaPasskey"/>, <see cref="SignInSteps.MfaSecurityKey"/> or <see cref="SignInSteps.MfaTotp"/>).
     /// </summary>
     MfaRequired,
 }
@@ -78,7 +79,8 @@ public interface ISignIn
     /// that of a verified User the Tenant's MFA policy sends to enrolment is <see cref="SignInStatus.EnrolmentRequired"/>, with no
     /// Session and an email code sent; a custody failure while issuing the code throws
     /// <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/>, and the caller keeps nothing. From Story 6.7a, that of a verified
-    /// User holding an authenticator app the Tenant allows, under Always, is <see cref="SignInStatus.MfaRequired"/>, with no Session.
+    /// User holding an authenticator app the Tenant allows (Story 6.7b: any method it allows), under Always, is
+    /// <see cref="SignInStatus.MfaRequired"/>, with no Session.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the Password step. Nothing is kept.</exception>
     [StateChanging]

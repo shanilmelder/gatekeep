@@ -312,6 +312,27 @@ export interface Messages {
   mfaTotpTitle: string;
   mfaTotpBody: string;
   mfaTotpVerify: string;
+  /**
+   * Story 6.7b: "Try another method", the text link on each MFA challenge when the User holds two or more methods, and "Choose
+   * another method", the picker it opens, listing the User's methods with the Factor choice's rows (`methodPasskeyTitle` and the
+   * rest).
+   */
+  mfaTryAnother: string;
+  mfaChoiceTitle: string;
+  /**
+   * Story 6.7b: "Use your security key", the security key challenge after the password: heading, subtitle and "Use security key".
+   * A refused key shows `enrolmentSecurityKeyFailed`, "That key didn't work. Try again.".
+   */
+  mfaSecurityKeyTitle: string;
+  mfaSecurityKeyBody: string;
+  mfaSecurityKeyUse: string;
+  /**
+   * Story 6.7b: "Use your passkey", the Passkey challenge after the password: heading, subtitle and "Use passkey". A refused
+   * passkey shows `passkeyOfferFailed`, "That passkey didn't work. Try again or use another method.".
+   */
+  mfaPasskeyTitle: string;
+  mfaPasskeyBody: string;
+  mfaPasskeyUse: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1600,6 +1621,14 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   mfaTotpTitle: 'Enter your code',
   mfaTotpBody: 'Enter the 6-digit code from your authenticator app.',
   mfaTotpVerify: 'Verify',
+  mfaTryAnother: 'Try another method',
+  mfaChoiceTitle: 'Choose another method',
+  mfaSecurityKeyTitle: 'Use your security key',
+  mfaSecurityKeyBody: 'Insert your key and touch it when it flashes.',
+  mfaSecurityKeyUse: 'Use security key',
+  mfaPasskeyTitle: 'Use your passkey',
+  mfaPasskeyBody: 'Confirm with your fingerprint, face or screen lock.',
+  mfaPasskeyUse: 'Use passkey',
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

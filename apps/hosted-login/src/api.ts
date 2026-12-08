@@ -9,7 +9,7 @@
 // transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
 // password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's.
 
-import { invalidStep, parseStep, type Step } from './step';
+import { invalidStep, parseStep, type MfaMethod, type Step } from './step';
 import type { PasskeyAssertion, PasskeyCredential } from './webauthn';
 
 /** Login's identifier step. */
@@ -92,6 +92,13 @@ export const ENROLMENT_SECURITY_KEY_PATH = '/login/api/enrolment/security-key';
 /** Story 6.7a: "Verify" at "Enter your code", the authenticator app challenge after the password. */
 export const MFA_TOTP_PATH = '/login/api/mfa/totp';
 
+/** Story 6.7b: "Try another method" and a row at "Choose another method"; the security key and Passkey challenges. */
+export const MFA_CHOOSE_PATH = '/login/api/mfa/choose';
+export const MFA_SECURITY_KEY_OPTIONS_PATH = '/login/api/mfa/security-key/options';
+export const MFA_SECURITY_KEY_PATH = '/login/api/mfa/security-key';
+export const MFA_PASSKEY_OPTIONS_PATH = '/login/api/mfa/passkey/options';
+export const MFA_PASSKEY_PATH = '/login/api/mfa/passkey';
+
 /** Story 6.5b: a setup key's shape (RFC 4648 Base32, uppercase, unpadded) and a QR path's (only moves, lines and closes). */
 const SETUP_KEY = /^[A-Z2-7]{16,128}$/;
 const QR_PATH = /^[Mhvz0-9 -]+$/;
@@ -138,7 +145,12 @@ type ApiPath =
   | typeof ENROLMENT_TOTP_CONFIRM_PATH
   | typeof ENROLMENT_SECURITY_KEY_OPTIONS_PATH
   | typeof ENROLMENT_SECURITY_KEY_PATH
-  | typeof MFA_TOTP_PATH;
+  | typeof MFA_TOTP_PATH
+  | typeof MFA_CHOOSE_PATH
+  | typeof MFA_SECURITY_KEY_OPTIONS_PATH
+  | typeof MFA_SECURITY_KEY_PATH
+  | typeof MFA_PASSKEY_OPTIONS_PATH
+  | typeof MFA_PASSKEY_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -368,6 +380,30 @@ export function postEnrolmentTotpConfirm(stepVersion: number, code: string, csrf
 /** Story 6.7a: "Verify" at "Enter your code": the code as typed, its whitespace already stripped. */
 export function postMfaTotp(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
   return post(MFA_TOTP_PATH, { stepVersion, code }, csrfToken, tenant);
+}
+
+/**
+ * Story 6.7b: "Try another method" (a null method, which opens "Choose another method") or a row there (that method's
+ * challenge), at the step's version.
+ */
+export function postMfaChoose(stepVersion: number, method: MfaMethod | null, csrfToken: string, tenant: string): Promise<Step> {
+  return post(MFA_CHOOSE_PATH, { stepVersion, method }, csrfToken, tenant);
+}
+
+/** Story 6.7b: the security key or Passkey challenge's options, at the step's version: the step carrying them, or another. */
+export function postMfaWebAuthnOptions(kind: 'security_key' | 'passkey', stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(kind === 'security_key' ? MFA_SECURITY_KEY_OPTIONS_PATH : MFA_PASSKEY_OPTIONS_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.7b: the assertion the security key or Passkey returned at the MFA challenge, for the server to verify. */
+export function postMfaWebAuthn(
+  kind: 'security_key' | 'passkey',
+  stepVersion: number,
+  credential: PasskeyAssertion,
+  csrfToken: string,
+  tenant: string,
+): Promise<Step> {
+  return post(kind === 'security_key' ? MFA_SECURITY_KEY_PATH : MFA_PASSKEY_PATH, { stepVersion, credential }, csrfToken, tenant);
 }
 
 /** Story 6.6: "Use security key"'s options, at the step's version. The answer is the step carrying them, or another step. */

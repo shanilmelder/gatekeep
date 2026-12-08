@@ -9,8 +9,13 @@ namespace Gatekeep.Kernel.WebAuthn;
 /// the default, requires user verification and a resident key (a discoverable credential, so
 /// sign-in needs no username); a <see cref="WebAuthnCredentialUse.SecurityKey"/> (Story 6.6), a
 /// second factor after a password, discourages both and asks for a cross-platform authenticator,
-/// so only user presence is required. An assertion requires user verification and lists no
-/// credentials.
+/// so only user presence is required. An assertion's <see cref="WebAuthnAssertionScope"/> says
+/// what it asks: a discoverable one (Story 1.23 and 6.3) requires user verification, lists no
+/// credentials and requires the user handle; a second factor's (Story 6.7b), for a User already
+/// known after a password, lists only that User's credentials of one use, requires the asserted
+/// credential to be one of them, takes the user handle as optional (a security key with no
+/// resident key returns none) but refuses one that isn't the owner's, and requires user
+/// verification for a Passkey but only presence for a security key.
 /// </summary>
 public interface IWebAuthnVerifier
 {
@@ -35,8 +40,11 @@ public interface IWebAuthnVerifier
     /// <summary>
     /// The request options for <c>navigator.credentials.get</c>, carrying the caller's
     /// <see cref="WebAuthnAssertionBegin.Challenge"/>, which the caller stores (as its SHA-256)
-    /// until the assertion finishes. <c>allowCredentials</c> is always empty: the credential is
-    /// discoverable, so no credential ID goes to a caller who hasn't authenticated.
+    /// until the assertion finishes. For a <see cref="WebAuthnAssertionScope.Discoverable"/> scope
+    /// <c>allowCredentials</c> is empty: the credential is discoverable, so no credential ID goes to
+    /// a caller who hasn't authenticated, and user verification is required. For a second factor
+    /// (Story 6.7b) it lists the scope's credentials, and user verification is required for a
+    /// Passkey and discouraged for a security key.
     /// </summary>
     /// <exception cref="ArgumentException">The request is malformed, such as a challenge under 16 bytes.</exception>
     WebAuthnRequestOptions BeginAssertion(WebAuthnAssertionBegin request);
@@ -45,10 +53,11 @@ public interface IWebAuthnVerifier
     /// Verifies an assertion response against the Relying Party, the challenge and the stored
     /// credential in <paramref name="request"/>. A response the ceremony refuses is a refused
     /// result, never an exception: one for another RP ID or origin, a cross-origin one, one
-    /// without user presence and verification, one whose challenge isn't the stored one, one
-    /// whose user handle isn't the credential's owner's, one with a bad signature, one whose BE flag
-    /// isn't the stored one's (BE never changes for a credential), and one whose signature counter
-    /// doesn't advance past a non-zero stored one.
+    /// without user presence, one without user verification where the scope requires it, one whose
+    /// challenge isn't the stored one, one whose user handle isn't the credential's owner's (or, for
+    /// a discoverable scope, is absent), one naming a credential outside a second factor's allowed
+    /// set, one with a bad signature, one whose BE flag isn't the stored one's (BE never changes for
+    /// a credential), and one whose signature counter doesn't advance past a non-zero stored one.
     /// </summary>
     Task<WebAuthnAssertionResult> FinishAssertionAsync(WebAuthnAssertionFinish request, CancellationToken cancellationToken);
 }
@@ -160,12 +169,69 @@ public sealed record WebAuthnRegisteredCredential(
     bool BackupEligible,
     bool BackedUp);
 
-/// <summary>One assertion's start: the Relying Party, and the challenge the caller made and stores.</summary>
-public sealed record WebAuthnAssertionBegin(WebAuthnRelyingParty RelyingParty, byte[] Challenge);
+/// <summary>
+/// What an assertion is for (Story 6.7b). <see cref="Discoverable"/>: a sign-in with no account known
+/// first, listing no credential, user verification and the user handle required. A
+/// <see cref="SecondFactor"/>: a challenge after a password, for a User already known, listing that
+/// User's credentials of one <see cref="WebAuthnCredentialUse"/>, which alone may answer; the user
+/// handle is optional but must be the owner's when given, and user verification is required only
+/// for a Passkey (a security key needs presence alone).
+/// </summary>
+public sealed class WebAuthnAssertionScope
+{
+    private WebAuthnAssertionScope(WebAuthnCredentialUse? use, IReadOnlyList<WebAuthnCredentialDescriptor> allowCredentials)
+    {
+        Use = use;
+        AllowCredentials = allowCredentials;
+    }
+
+    /// <summary>A discoverable sign-in's: no credential listed, user verification and the user handle required.</summary>
+    public static WebAuthnAssertionScope Discoverable { get; } = new(null, []);
+
+    /// <summary>The second factor's use, or null for a discoverable sign-in.</summary>
+    public WebAuthnCredentialUse? Use { get; }
+
+    /// <summary>The credentials that alone may answer a second factor's assertion; empty for a discoverable one.</summary>
+    public IReadOnlyList<WebAuthnCredentialDescriptor> AllowCredentials { get; }
+
+    /// <summary>Whether this is a second factor's, for a User already known.</summary>
+    public bool IsSecondFactor => Use is not null;
+
+    /// <summary>Whether the UV flag must be set: always, except for a security key's second factor.</summary>
+    public bool RequiresUserVerification => Use != WebAuthnCredentialUse.SecurityKey;
+
+    /// <summary>
+    /// A second factor's scope: <paramref name="allowCredentials"/>, the known User's credentials of <paramref name="use"/>,
+    /// at least one, alone may answer.
+    /// </summary>
+    /// <exception cref="ArgumentException">No credential is listed, or one has no ID: an empty list would make it discoverable.</exception>
+    public static WebAuthnAssertionScope SecondFactor(WebAuthnCredentialUse use, IReadOnlyList<WebAuthnCredentialDescriptor> allowCredentials)
+    {
+        ArgumentNullException.ThrowIfNull(allowCredentials);
+        if (allowCredentials.Count == 0 || allowCredentials.Any(c => c?.Id is not { Length: > 0 }))
+        {
+            throw new ArgumentException("A second factor's assertion lists at least one credential, each with an ID.", nameof(allowCredentials));
+        }
+
+        if (!Enum.IsDefined(use))
+        {
+            throw new ArgumentException("A credential is a Passkey or a security key.", nameof(use));
+        }
+
+        return new WebAuthnAssertionScope(use, [.. allowCredentials]);
+    }
+}
+
+/// <summary>
+/// One assertion's start: the Relying Party, the challenge the caller made and stores, and (Story 6.7b) its scope, a
+/// discoverable sign-in's unless said.
+/// </summary>
+public sealed record WebAuthnAssertionBegin(WebAuthnRelyingParty RelyingParty, byte[] Challenge, WebAuthnAssertionScope? Scope = null);
 
 /// <summary>
 /// The request options as plain data, in WebAuthn's own terms: <c>challenge</c>, <c>rpId</c>,
-/// <c>timeout</c>, <c>userVerification</c> and <c>allowCredentials</c>, which is always empty.
+/// <c>timeout</c>, <c>userVerification</c> and <c>allowCredentials</c>, which is empty for a
+/// discoverable sign-in and (Story 6.7b) the known User's credentials for a second factor.
 /// </summary>
 public sealed record WebAuthnRequestOptions(
     byte[] Challenge,
@@ -177,18 +243,21 @@ public sealed record WebAuthnRequestOptions(
 /// <summary>
 /// One assertion's end. <see cref="ChallengeSha256"/> is the stored challenge, as it is stored:
 /// the SHA-256 of the bytes <see cref="IWebAuthnVerifier.BeginAssertion"/> sent.
-/// <see cref="Credential"/> is the stored credential the assertion's ID names.
+/// <see cref="Credential"/> is the stored credential the assertion's ID names. <see cref="Scope"/>
+/// is the one the assertion began with, a discoverable sign-in's unless said (Story 6.7b).
 /// </summary>
 public sealed record WebAuthnAssertionFinish(
     WebAuthnRelyingParty RelyingParty,
     byte[] ChallengeSha256,
     WebAuthnAssertion Assertion,
-    WebAuthnStoredCredential Credential);
+    WebAuthnStoredCredential Credential,
+    WebAuthnAssertionScope? Scope = null);
 
 /// <summary>
 /// An assertion response from the browser, decoded from base64url: the credential's raw ID, the
 /// client data JSON, the authenticator data, the signature and the user handle, which a
-/// discoverable credential always returns, null when it was absent.
+/// discoverable credential always returns, null when it was absent (a security key with no
+/// resident key returns none, Story 6.7b).
 /// </summary>
 public sealed record WebAuthnAssertion(
     byte[] CredentialId,
@@ -227,7 +296,7 @@ public enum WebAuthnRefusal
     /// <summary>The authenticator data is for another RP ID.</summary>
     RpIdMismatch,
 
-    /// <summary>The user wasn't present, or (for a Passkey) wasn't verified.</summary>
+    /// <summary>The user wasn't present, or (for a Passkey, or a discoverable assertion) wasn't verified.</summary>
     UserNotVerified,
 
     /// <summary>The credential's algorithm isn't ES256 or RS256.</summary>
@@ -245,7 +314,10 @@ public enum WebAuthnRefusal
     /// </summary>
     SignCountRegressed,
 
-    /// <summary>An assertion's user handle is absent, or isn't the stored credential's owner's.</summary>
+    /// <summary>
+    /// An assertion's user handle isn't the stored credential's owner's, or is absent from a discoverable one (a second
+    /// factor's may omit it, Story 6.7b).
+    /// </summary>
     UserHandleMismatch,
 }
 
@@ -277,7 +349,8 @@ public sealed record WebAuthnRegistrationResult
 
 /// <summary>
 /// An assertion's outcome: when verified, the authenticator's new signature counter and whether
-/// the UV flag was set (assertions require it, so a verified one always has it) and the BS flag,
+/// the UV flag was set (assertions require it, so a verified one always has it, except a security
+/// key's second factor, Story 6.7b) and the BS flag,
 /// whether the credential is backed up now; when refused, why,
 /// and whether the signature over the stored key had verified first. Only a refusal after a
 /// verified signature proves the credential's holder made the response; any other could come from

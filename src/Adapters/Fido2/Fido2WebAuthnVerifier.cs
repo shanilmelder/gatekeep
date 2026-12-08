@@ -24,7 +24,8 @@ public static class Fido2WebAuthn
 /// response, the client data is checked here too, exactly: its type, an origin equal to the
 /// Relying Party's origin byte for byte (the library compares case-insensitively), no
 /// <c>crossOrigin</c> and no <c>topOrigin</c>, and a challenge whose SHA-256 is the stored one,
-/// compared in constant time. An assertion's user handle must be the stored credential's owner's,
+/// compared in constant time. An assertion's user handle must be the stored credential's owner's
+/// (a second factor's, Story 6.7b, may omit it, and its credential must be one the scope listed),
 /// and its signature counter rule is applied here, not left to the library: when the stored and
 /// new counters are both 0 the authenticator keeps none and the assertion passes; otherwise the
 /// new one must be greater, or the assertion is refused as a regression, a cloned authenticator's sign.
@@ -189,8 +190,17 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
             throw new ArgumentException($"A challenge is at least {MinChallengeBytes} bytes.", nameof(request));
         }
 
-        var options = RequestOptions(Configuration(request.RelyingParty), request.Challenge);
-        return new WebAuthnRequestOptions(options.Challenge, options.RpId ?? request.RelyingParty.Id, (uint)options.Timeout, Required, []);
+        var scope = request.Scope ?? WebAuthnAssertionScope.Discoverable;
+        var options = RequestOptions(Configuration(request.RelyingParty), request.Challenge, scope);
+        return new WebAuthnRequestOptions(
+            options.Challenge,
+            options.RpId ?? request.RelyingParty.Id,
+            (uint)options.Timeout,
+            scope.RequiresUserVerification ? Required : Discouraged,
+            [.. scope.AllowCredentials.Select(d => new WebAuthnCredentialDescriptor(
+                PublicKey,
+                d.Id,
+                [.. Transports(d.Transports).Select(TransportName).OfType<string>()]))]);
     }
 
     public async Task<WebAuthnAssertionResult> FinishAssertionAsync(WebAuthnAssertionFinish request, CancellationToken cancellationToken)
@@ -203,6 +213,7 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
 
         var assertion = request.Assertion;
         var stored = request.Credential;
+        var scope = request.Scope ?? WebAuthnAssertionScope.Discoverable;
         if (assertion.CredentialId is not { Length: > 0 } || assertion.ClientDataJson is not { Length: > 0 }
             || assertion.AuthenticatorData is not { Length: > 0 } || assertion.Signature is not { Length: > 0 }
             || request.ChallengeSha256.Length != SHA256.HashSizeInBytes
@@ -217,21 +228,28 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
             return WebAuthnAssertionResult.Refused(WebAuthnRefusal.Invalid);
         }
 
+        // Story 6.7b: a second factor's credential must be one the scope listed, the known User's of that use.
+        if (scope.IsSecondFactor && !scope.AllowCredentials.Any(d => d.Id.AsSpan().SequenceEqual(assertion.CredentialId)))
+        {
+            return WebAuthnAssertionResult.Refused(WebAuthnRefusal.Invalid);
+        }
+
         if (ClientData(assertion.ClientDataJson, Get, request.RelyingParty, request.ChallengeSha256, out var challenge) is { } refusal)
         {
             return WebAuthnAssertionResult.Refused(refusal);
         }
 
-        // A discoverable credential returns its user handle; it must be its owner's.
-        if (assertion.UserHandle is not { Length: > 0 } handle
-            || handle.Length != stored.UserHandle.Length
-            || !CryptographicOperations.FixedTimeEquals(handle, stored.UserHandle))
+        // A discoverable credential returns its user handle; it must be its owner's. A second factor's (Story 6.7b) may omit it,
+        // as a security key with no resident key does, but one it gives must be the owner's. A zero-length handle is none.
+        var handle = assertion.UserHandle is { Length: > 0 } given ? given : null;
+        if (handle is null ? !scope.IsSecondFactor : !SameHandle(handle, stored.UserHandle))
         {
             return WebAuthnAssertionResult.Refused(WebAuthnRefusal.UserHandleMismatch);
         }
 
         var config = Configuration(request.RelyingParty);
         VerifyAssertionResult verified;
+        bool userPresent;
         bool userVerified;
         bool backupEligible;
         bool backedUp;
@@ -254,6 +272,7 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
 
             // Parsed here too, for the flags the result doesn't carry: UV, BE and BS.
             var authenticatorData = AuthenticatorAssertionResponse.Parse(raw).AuthenticatorData;
+            userPresent = authenticatorData.UserPresent;
             userVerified = authenticatorData.UserVerified;
             backupEligible = authenticatorData.IsBackupEligible;
             backedUp = authenticatorData.IsBackedUp;
@@ -264,12 +283,13 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
                 new MakeAssertionParams
                 {
                     AssertionResponse = raw,
-                    OriginalOptions = RequestOptions(config, challenge),
+                    OriginalOptions = RequestOptions(config, challenge, scope),
                     StoredPublicKey = stored.PublicKey,
                     StoredSignatureCounter = 0,
+                    // Asked only when the response carries a user handle; with none (a second factor's), the scope's
+                    // allowed set and the stored credential identify the owner.
                     IsUserHandleOwnerOfCredentialIdCallback = (args, _) => Task.FromResult(
-                        args.UserHandle is { } owner && owner.Length == stored.UserHandle.Length
-                        && CryptographicOperations.FixedTimeEquals(owner, stored.UserHandle)
+                        args.UserHandle is { } owner && SameHandle(owner, stored.UserHandle)
                         && args.CredentialId.AsSpan().SequenceEqual(stored.CredentialId)),
                 },
                 cancellationToken);
@@ -284,8 +304,9 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
             return WebAuthnAssertionResult.Refused(WebAuthnRefusal.Malformed);
         }
 
-        // The library refuses a missing UV flag before the signature; this is only a second look.
-        if (!userVerified)
+        // The library refuses a missing UP flag, and a missing UV flag where the scope requires it, before the signature;
+        // this is only a second look. A security key's second factor (Story 6.7b) needs presence alone.
+        if (!userPresent || (scope.RequiresUserVerification && !userVerified))
         {
             return WebAuthnAssertionResult.Refused(WebAuthnRefusal.UserNotVerified);
         }
@@ -306,9 +327,22 @@ internal sealed class Fido2WebAuthnVerifier : IWebAuthnVerifier
         return WebAuthnAssertionResult.Asserted(verified.SignCount, userVerified, backupEligible, backedUp);
     }
 
-    /// <summary>An assertion's options for this call's Relying Party: user verification required, and no credential listed.</summary>
-    private static AssertionOptions RequestOptions(Fido2Configuration config, byte[] challenge) =>
-        AssertionOptions.Create(config, challenge, [], UserVerificationRequirement.Required, extensions: null);
+    /// <summary>
+    /// An assertion's options for this call's Relying Party and <paramref name="scope"/>: a discoverable one lists no credential
+    /// and requires user verification; a second factor's (Story 6.7b) lists its allowed credentials, and requires user
+    /// verification for a Passkey but discourages it for a security key.
+    /// </summary>
+    private static AssertionOptions RequestOptions(Fido2Configuration config, byte[] challenge, WebAuthnAssertionScope scope) =>
+        AssertionOptions.Create(
+            config,
+            challenge,
+            [.. scope.AllowCredentials.Select(d => new PublicKeyCredentialDescriptor(PublicKeyCredentialType.PublicKey, d.Id, NullIfEmpty(Transports(d.Transports))))],
+            scope.RequiresUserVerification ? UserVerificationRequirement.Required : UserVerificationRequirement.Discouraged,
+            extensions: null);
+
+    /// <summary>Whether two user handles are equal, in constant time for equal lengths.</summary>
+    private static bool SameHandle(byte[] presented, byte[] stored) =>
+        presented.Length > 0 && presented.Length == stored.Length && CryptographicOperations.FixedTimeEquals(presented, stored);
 
     /// <summary>
     /// The client data's own checks, before the library's: a refusal, or null and the challenge

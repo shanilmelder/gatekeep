@@ -30,6 +30,11 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// code <see cref="Authenticated"/>. From Story 6.6, a chosen security key records <see cref="EnrolmentSecurityKey"/>, and its
 /// registered key <see cref="Authenticated"/>. From Story 6.7a, under Always, a User who holds an authenticator app the Tenant
 /// allows records <see cref="MfaTotp"/> in place of <see cref="Authenticated"/>, and its correct code <see cref="Authenticated"/>.
+/// From Story 6.7b, every User the enrolment lets through under Always is challenged: the first factor records the strongest
+/// held method's step (<see cref="MfaPasskey"/>, <see cref="MfaSecurityKey"/> or <see cref="MfaTotp"/>), "Try another method"
+/// <see cref="MfaChoice"/>, and a chosen method its step. Each moves to the end of <c>completed_steps</c>, so the last is the
+/// one the transaction stands at (<see cref="SignInTransaction.MfaStep"/>), until the passed challenge records
+/// <see cref="Authenticated"/>.
 /// </summary>
 public static class SignInSteps
 {
@@ -105,6 +110,28 @@ public static class SignInSteps
     /// a correct, unused code records <see cref="Authenticated"/>.
     /// </summary>
     public const string MfaTotp = "mfa_totp";
+
+    /// <summary>
+    /// Story 6.7b: the MFA challenge's security key step, "Use your security key": a second factor's assertion limited to the held
+    /// User's security keys, until one asserts and records <see cref="Authenticated"/>. Its pending challenge is the Passkey offer's
+    /// columns', as the step decides.
+    /// </summary>
+    public const string MfaSecurityKey = "mfa_security_key";
+
+    /// <summary>
+    /// Story 6.7b: the MFA challenge's Passkey step, "Use your passkey": a user-verified assertion limited to the held User's
+    /// Passkeys, until one asserts and records <see cref="Authenticated"/>.
+    /// </summary>
+    public const string MfaPasskey = "mfa_passkey";
+
+    /// <summary>Story 6.7b: "Choose another method", the MFA challenge's method picker, listing the held User's methods.</summary>
+    public const string MfaChoice = "mfa_choice";
+
+    /// <summary>The MFA challenge's steps (Stories 6.7a and 6.7b): its three challenges and its picker.</summary>
+    public static IReadOnlyList<string> MfaSteps { get; } = [MfaPasskey, MfaSecurityKey, MfaTotp, MfaChoice];
+
+    /// <summary>Whether <paramref name="step"/> is one of <see cref="MfaSteps"/>.</summary>
+    public static bool IsMfa(string? step) => step is MfaPasskey or MfaSecurityKey or MfaTotp or MfaChoice;
 }
 
 /// <summary>
@@ -117,8 +144,8 @@ public static class SignInSteps
 /// <param name="SignupUserId">The User its sign-up registered (Story 4.7); null for an address already verified, which gets nothing.</param>
 /// <param name="SignupCredentialId">The pending credential its sign-up made (Story 4.7). Only that credential's activation signs this transaction in.</param>
 /// <param name="PasskeyChallengeSha256">
-/// The SHA-256 of a pending Passkey registration's challenge (Story 6.1), or from Story 6.6 a security key's, as the step it
-/// stands at decides; null with none.
+/// The SHA-256 of a pending Passkey registration's challenge (Story 6.1), or from Story 6.6 a security key's, or from Story 6.7b
+/// an MFA challenge's assertion, as the step it stands at decides; null with none.
 /// </param>
 /// <param name="PasskeyChallengeExpiresAt">When that challenge expires (Story 6.1), or null with none.</param>
 /// <param name="RecoveryCodesCiphertext">
@@ -137,6 +164,10 @@ public static class SignInSteps
 /// The User whose second-factor challenge the transaction holds in place of a Session (Story 6.7a), until a correct code starts
 /// one; null otherwise. Apart from <paramref name="EnrollingUserId"/>, so a challenged User never reaches an enrolment step.
 /// </param>
+/// <param name="MfaFailures">
+/// The failures its MFA challenge has counted, across methods (Stories 6.7a and 6.7b); the
+/// <see cref="MfaChallenge.MaxFailures"/>th retires the challenge (<see cref="MfaExhausted"/>).
+/// </param>
 public sealed record SignInTransaction(
     Guid Id,
     Guid ApplicationId,
@@ -154,7 +185,8 @@ public sealed record SignInTransaction(
     KeyCiphertext? RecoveryCodesCiphertext = null,
     Guid? EnrollingUserId = null,
     KeyCiphertext? TotpSeedCiphertext = null,
-    Guid? MfaUserId = null)
+    Guid? MfaUserId = null,
+    int MfaFailures = 0)
 {
     /// <summary>Whether <paramref name="step"/> has passed.</summary>
     public bool HasPassed(string step) => CompletedSteps.Contains(step, StringComparer.Ordinal);
@@ -200,9 +232,23 @@ public sealed record SignInTransaction(
 
     /// <summary>
     /// Whether it holds a second-factor challenge (Story 6.7a): the first factor passed under Always, the User held in place of a
-    /// Session, and no correct code yet. Until then it stands at "Enter your code", and nothing completes the authorization request.
+    /// Session, and no passed challenge yet. Until then it stands at <see cref="MfaStep"/>, and nothing completes the
+    /// authorization request.
     /// </summary>
     public bool MfaPending => MfaUserId is not null && !HasPassed(SignInSteps.Authenticated);
+
+    /// <summary>
+    /// The MFA step it stands at while <see cref="MfaPending"/> (Story 6.7b): the latest one recorded, the last of
+    /// <c>completed_steps</c>, one of <see cref="SignInSteps.MfaSteps"/>; null otherwise.
+    /// </summary>
+    public string? MfaStep =>
+        MfaPending && CompletedSteps.Count > 0 && SignInSteps.IsMfa(CompletedSteps[^1]) ? CompletedSteps[^1] : null;
+
+    /// <summary>
+    /// Whether its MFA challenge is retired (Story 6.7b): pending, with <see cref="MfaChallenge.MaxFailures"/> failures counted.
+    /// Every MFA step then answers the exhausted error, and nothing moves it.
+    /// </summary>
+    public bool MfaExhausted => MfaPending && MfaFailures >= MfaChallenge.MaxFailures;
 
     /// <summary>
     /// Whether it stands at "Save your recovery codes" (Story 6.2): authenticated, with Recovery Codes issued and not yet

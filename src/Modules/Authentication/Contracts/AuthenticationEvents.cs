@@ -119,13 +119,14 @@ public static class AuthenticationEvents
         TenantLogClass.SignIn);
 
     /// <summary>
-    /// Written when a second-factor code at sign-in's MFA challenge is refused (Story 6.7a): a wrong six-digit authenticator app
-    /// code, or one already used, alike. Actor and target are the User the challenge holds; it holds no code, seed or step. Input
-    /// that isn't a code writes nothing.
+    /// Written when a second factor at sign-in's MFA challenge is refused (Story 6.7a): a wrong six-digit authenticator app
+    /// code, or one already used, alike; from Story 6.7b, a refused security key or Passkey assertion (another User's credential,
+    /// the other kind, or a failed ceremony). Actor and target are the User the challenge holds; it holds no code, seed, credential
+    /// or step. Input that isn't a code, and an assertion with no live challenge, writes nothing.
     /// </summary>
     public static readonly AuditEventDefinition MfaFailed = new(
         new AuditTypeCode("authentication.mfa.failed"),
-        "A User's second-factor code at the MFA challenge was wrong or already used. The User is Actor and target; no code.",
+        "A User's second factor at the MFA challenge failed: a wrong or reused code, or a refused key or passkey. The User is Actor and target.",
         AuditOutcome.Failure,
         TenantLogClass.SignIn);
 }

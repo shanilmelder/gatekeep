@@ -169,7 +169,9 @@ internal static class SignInStepResponses
 
     /// <summary>
     /// The transaction's current step, from the steps it records as passed: (Story 6.7a) while an MFA challenge holds its User,
-    /// "Enter your code"; (Story 6.5a) while an enrolment holds its User,
+    /// "Enter your code", or (Story 6.7b) the latest MFA step it recorded: "Use your security key", "Use your passkey" or "Choose
+    /// another method" with <paramref name="methods"/>, each challenge with "Try another method" when there are two or more;
+    /// (Story 6.5a) while an enrolment holds its User,
     /// "Confirm it's your email" with <paramref name="attemptsLeft"/>, then "Secure your account" with <paramref name="methods"/>
     /// (Story 6.5b: the Tenant's, else the Passkey alone), then (Story 6.5b) "Scan with your app" or (Story 6.6) "Use your security
     /// key"; (Story 6.1) the Passkey offer
@@ -200,11 +202,29 @@ internal static class SignInStepResponses
     {
         var expiresIn = ExpiresIn(transaction.ExpiresAt, now);
 
-        // Story 6.7a: a second-factor challenge holds its User with no Session: "Enter your code" until a correct one, never the
-        // redirect.
+        // Story 6.7a: a second-factor challenge holds its User with no Session: its step until passed, never the redirect. Story
+        // 6.7b: the latest MFA step recorded, a challenge or the picker, which lists the User's methods; "Try another method"
+        // shows only with two or more. A User left with no method sees no step to pass (nor an empty picker): the transaction
+        // can't be used. A retired challenge shows its exhausted error on every step.
         if (transaction.MfaPending)
         {
-            return StepResponse.MfaTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
+            if (methods is not { Count: > 0 })
+            {
+                return StepResponse.GenericError(tenant.Name, InvalidTransaction, traceId);
+            }
+
+            var otherMethods = methods.Count > 1;
+            error ??= transaction.MfaExhausted ? MfaTotpErrors.AttemptsExhausted : null;
+            return transaction.MfaStep switch
+            {
+                SignInSteps.MfaChoice => StepResponse.MfaChoice(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), methods),
+                SignInSteps.MfaSecurityKey => StepResponse.MfaSecurityKey(
+                    tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
+                SignInSteps.MfaPasskey => StepResponse.MfaPasskey(
+                    tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
+                SignInSteps.MfaTotp => StepResponse.MfaTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
+                _ => StepResponse.GenericError(tenant.Name, InvalidTransaction, traceId),
+            };
         }
 
         // Story 6.5a: an enrolment holds its User with no Session: the email code, then the method choice, then the method's
@@ -305,11 +325,14 @@ internal static class SignInStepResponses
 
     /// <summary>
     /// The methods "Secure your account" lists for <paramref name="transaction"/> (Story 6.5b), read from the Tenant's MFA settings
-    /// in <paramref name="context"/>, or null when it isn't at the choice, so nothing is read.
+    /// in <paramref name="context"/>; or (Story 6.7b) while an MFA challenge holds its User, the methods that User holds and the
+    /// Tenant allows, which "Choose another method" lists and "Try another method" counts; otherwise null, so nothing is read.
     /// </summary>
     public static async Task<IReadOnlyList<string>?> MethodsAsync(
-        IEnrolment enrolment, CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken) =>
-        transaction.EnrolmentChoicePending ? await enrolment.MethodsAsync(context, cancellationToken) : null;
+        IEnrolment enrolment, IMfaChallenge mfa, CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken) =>
+        transaction.MfaPending ? await mfa.MethodsAsync(context, transaction, cancellationToken)
+        : transaction.EnrolmentChoicePending ? await enrolment.MethodsAsync(context, cancellationToken)
+        : null;
 
     /// <summary>The whole seconds left before <paramref name="expiresAt"/>, never below zero.</summary>
     public static int ExpiresIn(DateTimeOffset expiresAt, DateTimeOffset now) =>
@@ -379,7 +402,8 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
     /// Whether <paramref name="userId"/>'s Session, authenticated by <paramref name="amr"/>, may be reused under the context
     /// Tenant's MFA policy (Story 6.7a): when its methods include a second factor (<see cref="MfaAmr"/>), as a challenge, an
     /// enrolment or a Passkey sign-in records, or when the MFA challenge wouldn't hold the User (under Never, or under Always
-    /// for a User holding no authenticator app the Tenant allows), the same question sign-in asks. Never with no Tenant.
+    /// for a User holding no method the Tenant allows; from Story 6.7b a Passkey or security key holder is held too), the same
+    /// question sign-in asks. Never with no Tenant.
     /// </summary>
     private async Task<bool> SatisfiesMfaPolicyAsync(
         CommandContext context, Guid userId, IReadOnlyList<string> amr, CancellationToken cancellationToken) =>
@@ -551,6 +575,13 @@ internal static partial class LoginEndpoints
 
         // Story 6.7a: sign-in's authenticator app challenge.
         endpoints.MapPost(ProtocolContract.MfaTotpPath, (RequestDelegate)MfaTotpAsync);
+
+        // Story 6.7b: "Try another method" and its picker, and the security key and Passkey challenges.
+        endpoints.MapPost(ProtocolContract.MfaChoosePath, (RequestDelegate)MfaChooseAsync);
+        endpoints.MapPost(ProtocolContract.MfaSecurityKeyOptionsPath, (RequestDelegate)MfaSecurityKeyOptionsAsync);
+        endpoints.MapPost(ProtocolContract.MfaSecurityKeyPath, (RequestDelegate)MfaSecurityKeyAsync);
+        endpoints.MapPost(ProtocolContract.MfaPasskeyOptionsPath, (RequestDelegate)MfaPasskeyOptionsAsync);
+        endpoints.MapPost(ProtocolContract.MfaPasskeyPath, (RequestDelegate)MfaPasskeyAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -969,7 +1000,7 @@ internal static partial class LoginEndpoints
         }
 
         var expiresAt = await login.Services.Authentication.ExtendAsync(context, transaction.Id, login.Cancellation);
-        var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, context, transaction, login.Cancellation);
+        var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, login.Services.MfaChallenge, context, transaction, login.Cancellation);
         await scope.CommitAsync(login.Cancellation);
 
         var current = SignInStepResponses.Current(
@@ -1064,7 +1095,7 @@ internal static partial class LoginEndpoints
 
         var policy = await login.Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, login.Cancellation);
         var expiresAt = await login.Services.Authentication.ExtendAsync(context, transaction.Id, login.Cancellation);
-        var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, context, transaction, login.Cancellation);
+        var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, login.Services.MfaChallenge, context, transaction, login.Cancellation);
         await scope.CommitAsync(login.Cancellation);
 
         var now = login.Services.Time.GetUtcNow();
@@ -1258,13 +1289,14 @@ internal static partial class LoginEndpoints
                 return;
 
             case SignUpStatus.MfaRequired:
-                // Story 6.7a: the Tenant's MFA policy sends the User to their authenticator app's code, with no Session or cookie.
+            {
+                // Story 6.7a: the Tenant's MFA policy sends the User to a second-factor challenge, with no Session or cookie. Story
+                // 6.7b: its first step is the strongest method the User holds.
+                var challenge = await login.HeldCurrentAsync(context, binding);
                 await scope.CommitAsync(login.Cancellation);
-                await login.AnswerAsync(
-                    StatusCodes.Status200OK,
-                    StepResponse.MfaTotp(
-                        login.Tenant.Name, result.StepVersion, SignInStepResponses.ExpiresIn(result.ExpiresAt, now), SignInCsrf.Derive(binding)));
+                await login.AnswerAsync(StatusCodes.Status200OK, challenge);
                 return;
+            }
 
             case SignUpStatus.Authenticated when result.Session is { } session:
                 await scope.CommitAsync(login.Cancellation);
@@ -1365,13 +1397,14 @@ internal static partial class LoginEndpoints
                 return;
 
             case SignInStatus.MfaRequired:
-                // Story 6.7a: the Tenant's MFA policy sends the User to their authenticator app's code, with no Session or cookie.
+            {
+                // Story 6.7a: the Tenant's MFA policy sends the User to a second-factor challenge, with no Session or cookie. Story
+                // 6.7b: its first step is the strongest method the User holds.
+                var challenge = await login.HeldCurrentAsync(context, binding);
                 await scope.CommitAsync(login.Cancellation);
-                await login.AnswerAsync(
-                    StatusCodes.Status200OK,
-                    StepResponse.MfaTotp(
-                        login.Tenant.Name, result.StepVersion, SignInStepResponses.ExpiresIn(result.ExpiresAt, now), SignInCsrf.Derive(binding)));
+                await login.AnswerAsync(StatusCodes.Status200OK, challenge);
                 return;
+            }
 
             case SignInStatus.Authenticated when result.Session is { } session:
                 await scope.CommitAsync(login.Cancellation);
@@ -1557,15 +1590,11 @@ internal static partial class LoginEndpoints
 
         if (continued.MfaRequired)
         {
-            // Story 6.7a: the Tenant's MFA policy sends the User to their authenticator app's code, with no Session or cookie.
+            // Story 6.7a: the Tenant's MFA policy sends the User to a second-factor challenge, with no Session or cookie. Story
+            // 6.7b: its first step is the strongest method the User holds.
+            var challenge = await login.HeldCurrentAsync(context, binding);
             await scope.CommitAsync(login.Cancellation);
-            await login.AnswerAsync(
-                StatusCodes.Status200OK,
-                StepResponse.MfaTotp(
-                    login.Tenant.Name,
-                    continued.StepVersion,
-                    SignInStepResponses.ExpiresIn(continued.ExpiresAt, login.Services.Time.GetUtcNow()),
-                    SignInCsrf.Derive(binding)));
+            await login.AnswerAsync(StatusCodes.Status200OK, challenge);
             return;
         }
 
@@ -1648,7 +1677,7 @@ internal static partial class LoginEndpoints
         }
         else if ((verification.EnrolmentRequired || verification.MfaRequired) && transaction is not null)
         {
-            // Story 6.5a: no Session yet. Continue goes to Login, which shows "Secure your account", or (Story 6.7a) "Enter your code".
+            // Story 6.5a: no Session yet. Continue goes to Login, which shows "Secure your account", or (Story 6.7a) the MFA challenge.
             step = StepResponse.EmailVerified(login.Tenant.Name, ProtocolContract.LoginPath);
         }
         else if (verification.Session is { } session && transaction is not null)
@@ -1876,9 +1905,20 @@ internal static partial class LoginEndpoints
             int? attemptsLeft = null)
         {
             var policy = await Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, Cancellation);
-            var methods = await SignInStepResponses.MethodsAsync(Services.Enrolment, context, transaction, Cancellation);
+            var methods = await SignInStepResponses.MethodsAsync(Services.Enrolment, Services.MfaChallenge, context, transaction, Cancellation);
             return SignInStepResponses.Current(
                 Tenant, transaction, binding, Services.Time.GetUtcNow(), TraceId, policy, error, email, rules, resent, Services.CredentialStepOffered, attemptsLeft, methods);
+        }
+
+        /// <summary>
+        /// The current step of the binding's transaction as it stands now in <paramref name="context"/>, read again after a command
+        /// moved it (Story 6.7b: an MFA challenge's first step, with its methods).
+        /// </summary>
+        public async Task<StepResponse> HeldCurrentAsync(CommandContext context, Secret<string> binding)
+        {
+            var transaction = await Services.Authentication.FindAsync(context, binding, Cancellation)
+                ?? throw new InvalidOperationException("The sign-in transaction moved on is gone.");
+            return await CurrentAsync(context, transaction, binding);
         }
 
         /// <summary>Answers the transaction's current step, writing nothing.</summary>

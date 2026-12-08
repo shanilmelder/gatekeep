@@ -1,4 +1,4 @@
-import { Button, CodeInput, HostedCard, useMessages, type HostedTenant } from '@gatekeep/ui/hosted';
+import { Button, CodeInput, HostedCard, LinkButton, useMessages, type HostedTenant } from '@gatekeep/ui/hosted';
 import { useId } from 'react';
 
 export interface MfaTotpScreenProps {
@@ -13,6 +13,11 @@ export interface MfaTotpScreenProps {
   error?: string;
   /** "Verify" is under way. */
   pending?: boolean;
+  /**
+   * Story 6.7b: "Try another method", shown only when given: the User holds two or more methods. The caller opens "Choose another
+   * method".
+   */
+  onTryAnother?: () => void;
   /** The heading level: 2 inside another page, such as the theme preview. 1 otherwise. */
   headingLevel?: 1 | 2;
   className?: string;
@@ -22,7 +27,8 @@ export interface MfaTotpScreenProps {
 /**
  * "Enter your code" (Story 6.7a, EXPERIENCE.md, Hosted Login: MFA challenge): the authenticator app challenge after the
  * password under an Always MFA policy. "Enter the 6-digit code from your authenticator app.", the `code-input` and the primary
- * "Verify". A wrong, reused or malformed code shows "That code is incorrect." under the field, alike.
+ * "Verify". A wrong, reused or malformed code shows "That code is incorrect." under the field, alike. Story 6.7b: the text link
+ * "Try another method" when the User holds another method.
  */
 export function MfaTotpScreen({
   tenant,
@@ -31,6 +37,7 @@ export function MfaTotpScreen({
   onVerify,
   error,
   pending = false,
+  onTryAnother,
   headingLevel,
   className,
   'data-testid': testId,
@@ -47,6 +54,13 @@ export function MfaTotpScreen({
         <Button type="submit" form={formId} variant="primary" pending={pending} data-testid="mfa-totp-verify">
           {messages.mfaTotpVerify}
         </Button>
+      }
+      link={
+        onTryAnother ? (
+          <LinkButton aria-disabled={pending || undefined} onClick={onTryAnother} data-testid="mfa-try-another">
+            {messages.mfaTryAnother}
+          </LinkButton>
+        ) : undefined
       }
       className={className}
       data-testid={testId}

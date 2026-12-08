@@ -220,6 +220,39 @@ public static class ProtocolContract
     /// </summary>
     public const string MfaTotpPath = "/login/api/mfa/totp";
 
+    /// <summary>
+    /// "Try another method" (<c>method</c> null) or a row at "Choose another method" (Story 6.7b): <c>{stepVersion, method}</c>
+    /// from any MFA step, answered with "Choose another method" or the chosen method's challenge. A method the User doesn't hold,
+    /// or the Tenant doesn't allow, is 400 <c>method_unavailable</c> with nothing written.
+    /// </summary>
+    public const string MfaChoosePath = "/login/api/mfa/choose";
+
+    /// <summary>
+    /// "Use security key" at the MFA challenge (Story 6.7b): <c>{stepVersion}</c>, answered with "Use your security key" carrying
+    /// a second factor's request options (the User's security keys in <c>allowCredentials</c>, user verification discouraged),
+    /// whose challenge replaces any earlier one; or the current step. It isn't rate limited.
+    /// </summary>
+    public const string MfaSecurityKeyOptionsPath = "/login/api/mfa/security-key/options";
+
+    /// <summary>
+    /// The security key's assertion at the MFA challenge (Story 6.7b): <c>{stepVersion, credential}</c>, the browser's assertion
+    /// response as <see cref="PasskeySignInPath"/> takes it, answered with the redirect, its Session cookie set, else the step
+    /// again with <c>security_key_failed</c>. Refusals count under <see cref="MfaSecurityKeyLimits"/>.
+    /// </summary>
+    public const string MfaSecurityKeyPath = "/login/api/mfa/security-key";
+
+    /// <summary>
+    /// "Use passkey" at the MFA challenge (Story 6.7b): <c>{stepVersion}</c>, answered with "Use your passkey" carrying a second
+    /// factor's request options (the User's Passkeys in <c>allowCredentials</c>, user verification required); or the current step.
+    /// </summary>
+    public const string MfaPasskeyOptionsPath = "/login/api/mfa/passkey/options";
+
+    /// <summary>
+    /// The Passkey's assertion at the MFA challenge (Story 6.7b): <c>{stepVersion, credential}</c>, answered with the redirect,
+    /// its Session cookie set, else the step again with <c>passkey_failed</c>. Refusals count under <see cref="MfaPasskeyLimits"/>.
+    /// </summary>
+    public const string MfaPasskeyPath = "/login/api/mfa/passkey";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -514,6 +547,48 @@ public sealed record TotpLimits(
         "signin.totp.source", Gatekeep.Kernel.Limits.SecurityLimits.TotpSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
 
     public static TotpLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits Hosted Login's refused security key assertions at the MFA challenge count under (Story 6.7b, NFR-6), modelled on
+/// <see cref="TotpLimits"/>: counted after the assertion was refused, per source then per Tenant, never by account; past either
+/// the answer is 429, and a source or Tenant already past one gets 429 before any assertion is verified. An assertion with no
+/// live challenge, or a body that isn't one, counts nothing. The defaults are <see cref="Default"/>, from <c>SecurityLimits</c>;
+/// a host registers its own only to test them.
+/// </summary>
+public sealed record MfaSecurityKeyLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Source)
+{
+    /// <summary>Refused security key assertions per Tenant: <c>signin.mfa_security_key.tenant</c>, 1,200 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "signin.mfa_security_key.tenant", Gatekeep.Kernel.Limits.SecurityLimits.MfaSecurityKeyTenantFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    /// <summary>Refused security key assertions per source: <c>signin.mfa_security_key.source</c>, 30 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy SourcePolicy = new(
+        "signin.mfa_security_key.source", Gatekeep.Kernel.Limits.SecurityLimits.MfaSecurityKeySourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    public static MfaSecurityKeyLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits Hosted Login's refused Passkey assertions at the MFA challenge count under (Story 6.7b, NFR-6), as
+/// <see cref="MfaSecurityKeyLimits"/> are counted. The defaults are <see cref="Default"/>, from <c>SecurityLimits</c>; a host
+/// registers its own only to test them.
+/// </summary>
+public sealed record MfaPasskeyLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Source)
+{
+    /// <summary>Refused Passkey assertions per Tenant: <c>signin.mfa_passkey.tenant</c>, 1,200 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "signin.mfa_passkey.tenant", Gatekeep.Kernel.Limits.SecurityLimits.MfaPasskeyTenantFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    /// <summary>Refused Passkey assertions per source: <c>signin.mfa_passkey.source</c>, 30 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy SourcePolicy = new(
+        "signin.mfa_passkey.source", Gatekeep.Kernel.Limits.SecurityLimits.MfaPasskeySourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    public static MfaPasskeyLimits Default { get; } = new(TenantPolicy, SourcePolicy);
 }
 
 /// <summary>
