@@ -6,7 +6,7 @@
 //                           bogus code gets invalid_grant, not invalid_client), and the JWKS key IDs are saved.
 //   node check.mjs gated    discovery answers 503 restore_in_progress with a Retry-After: the restore gate holds.
 //   node check.mjs after    the same as before, against the restored Deployment, and the JWKS still holds every saved
-//                           key ID.
+//                           key ID, now as previous or current, and a key ID the restore's rotation made (Story 12.3).
 //
 // Nothing secret is printed: a failure names the check and a status or an OAuth error code only.
 
@@ -97,7 +97,10 @@ async function main(mode) {
       const saved = JSON.parse(await readFile(`${SEED}/kids.json`, 'utf8'));
       const missing = saved.filter((kid) => !ids.includes(kid));
       if (missing.length > 0) fail(`the JWKS lost ${missing.length} of the backup's ${saved.length} signing key ID(s).`);
-      say(`discovery answers, the backup-time client secret authenticates, and the JWKS holds all ${saved.length} backup-time key ID(s).`);
+      // Story 12.3: a default restore rotates every Signing Key, so the JWKS also holds a key ID made after the backup.
+      const added = ids.filter((kid) => !saved.includes(kid));
+      if (added.length === 0) fail('the JWKS holds no key ID made by the restore: the Signing Keys were not rotated.');
+      say(`discovery answers, the backup-time client secret authenticates, and the JWKS holds all ${saved.length} backup-time key ID(s) and ${added.length} new one(s).`);
       break;
     }
     default:

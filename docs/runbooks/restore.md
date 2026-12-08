@@ -6,7 +6,7 @@ A restore brings back the Deployment as it was when the backup was taken. Everyt
 
 This runbook never holds a key, recovery share, token or credential, and nor may any note, ticket or chat about a restore.
 
-Not yet part of a restore: reconciling Signing Keys and ending stale Sessions (Story 12.3), and replaying revocations shipped after the backup (Story 12.4). Until then, treat every revocation made after the backup as undone, and repeat it.
+Not yet part of a restore: replaying revocations shipped after the backup (Story 12.4). Until then, treat every revocation made after the backup as undone, and repeat it. A default restore already signs every User and Admin out and rotates every Signing Key (Story 12.3), so a stolen Session or refresh token from before the loss stops working either way. An access or ID token signed before the restore still verifies until it expires (15 minutes by default, at most 1 hour), because the key that signed it stays published as `previous`.
 
 ## What it does
 
@@ -15,7 +15,7 @@ Not yet part of a restore: reconciling Signing Keys and ending stale Sessions (S
 | 1. Fetch | `restore-fetch` | Picks one backup set from the bucket, downloads it into the `restore-set` volume, checks every object's size and SHA-256 against its manifest, and prints what the restore loses |
 | 2. OpenBao | `openbao-restore` | Restores the Raft snapshot into an empty OpenBao, which unseals with the escrowed Master Key, then gives each AppRole a fresh secret ID from a root token made with the escrowed recovery shares, and revokes that token |
 | 3. PostgreSQL | `postgres-restore` | Restores the pgBackRest set to its consistency point, sets every role's password from this host's secret files and marks the database "restore pending" |
-| 4. Finish | `restore` (`gatekeep restore`) | Verifies the manifest's signature with the restored `dep-records` key, applies the bootstrap guard, raises a Security Alert, logs `deployment.restore.completed` and clears "restore pending" |
+| 4. Finish | `restore` (`gatekeep restore`) | Verifies the manifest's signature with the restored `dep-records` key, applies the bootstrap guard, reconciles Signing Keys with key custody, ends every Session, token and Admin Session and rotates every Signing Key (unless `--planned-rollback`), raises a Security Alert, logs `deployment.restore.completed` and clears "restore pending" |
 
 From stage 3 until stage 4 ends, Host.Hosted and Host.Admin answer every public request `503` with `Retry-After: 30` and the problem code `restore_in_progress`, and Host.Worker's loops idle. Each host's health port is unchanged. A host started early by mistake therefore serves nothing.
 
@@ -88,6 +88,19 @@ From stage 3 until stage 4 ends, Host.Hosted and Host.Admin answer every public 
    ```sh
    docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore restore --allow-incomplete-bootstrap
    ```
+
+   Before it alerts, it runs the restore steps, printing each one's name and counts, never a key ID or token:
+
+   - **Reconcile Signing Keys.** In every live Tenant, a Signing or Management key row whose key the restored OpenBao doesn't hold is revoked (`keys.signing_key.reconciled`); a published one leaves the JWKS. If `current` was missing, `next` is promoted; if both were, a new `current` is made. Each purpose gets a new `next` if it needs one. If OpenBao refuses or can't be reached, the restore stops at this step with "restore pending" still set: fix OpenBao and run it again.
+   - **End stale access.** A restore brings back every Session, refresh token and Admin Session from backup time, including any an intruder took. So in every live Tenant both purposes rotate (`current` becomes `previous` and stays in the JWKS until it retires, `next` becomes `current`, and a new `next` is made), and every Session, Token Family and token ends with reason `restore`; then every Admin Session ends. **Every User and Admin signs in again**, including you: sign in to the Admin console afresh after the restore. An access or ID token already issued keeps verifying until it expires, at most 1 hour (15 minutes by default), since its key stays published as `previous`; nothing ends it sooner.
+
+   A planned rollback (UJ-4) keeps every Session, refresh token and Admin Session from backup time valid, rotates nothing, and logs `deployment.restore.access_kept`. Its cost: **any Session, refresh token or Admin Session stolen before the backup stays valid**. Use it only when you restore on purpose with no suspicion of compromise, such as rolling back a failed upgrade (Story 12.6); never after a suspected intrusion, a lost server you can't account for, or when unsure. A planned rollback run after a default `gatekeep restore` already ended access is refused: run it again without the flag. Both flags may be given, in either order:
+
+   ```sh
+   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore restore --planned-rollback
+   ```
+
+   Each step is safe to run twice: after a later failure, running `gatekeep restore` again rotates and ends nothing more.
 
 6. **Check, then clean up.** `audit verify` is clean, and the fetched set is removed:
 

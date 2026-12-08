@@ -51,10 +51,11 @@ const string Usage = """
                                     GATEKEEP_RESTORE_DIR set: downloads and checks one backup set, the newest unless
                                     --label names one or --manifest names its manifest record, and prints what the
                                     restore loses)
-           gatekeep restore [--allow-incomplete-bootstrap]
+           gatekeep restore [--allow-incomplete-bootstrap] [--planned-rollback]
                                    (with the settings init and alerts test use and GATEKEEP_RESTORE_DIR set: the last
-                                    stage of docs/runbooks/restore.md, which verifies the fetched set and clears the
-                                    restore gate)
+                                    stage of docs/runbooks/restore.md, which verifies the fetched set, reconciles
+                                    Signing Keys, ends every Session, refresh token and Admin Session and rotates every
+                                    Signing Key unless --planned-rollback is given, and clears the restore gate)
     """;
 
 var defaultConnectionFile = Environment.GetEnvironmentVariable(ConnectionFileVariable);
@@ -88,9 +89,8 @@ return args switch
     ["restore", "fetch"] => await RestoreFetchCommand.RunAsync(label: null),
     ["restore", "fetch", "--label", var label] when label.Length > 0 => await RestoreFetchCommand.RunAsync(label),
     ["restore", "fetch", "--manifest", var manifest] when manifest.Length > 0 => await RestoreFetchCommand.RunAsync(label: null, manifest),
-    ["restore"] when cliReady => await RestoreAsync(cliConnectionFile!, cliPasswordFile!, allowIncompleteBootstrap: false),
-    ["restore", RestoreCommand.AllowIncompleteBootstrapFlag] when cliReady =>
-        await RestoreAsync(cliConnectionFile!, cliPasswordFile!, allowIncompleteBootstrap: true),
+    ["restore", .. var flags] when cliReady && RestoreCommand.TryParseFlags(flags, out var allowIncomplete, out var plannedRollback) =>
+        await RestoreAsync(cliConnectionFile!, cliPasswordFile!, allowIncomplete, plannedRollback),
     _ => ShowUsage(),
 };
 
@@ -337,10 +337,10 @@ static async Task<int> RecoverAdminAsync(string path, string passwordPath, strin
         : await RecoverAdminCommand.RunAsync(connectionString, admin);
 }
 
-static async Task<int> RestoreAsync(string path, string passwordPath, bool allowIncompleteBootstrap)
+static async Task<int> RestoreAsync(string path, string passwordPath, bool allowIncompleteBootstrap, bool plannedRollback)
 {
     var connectionString = await ConnectionAsync(path, passwordPath);
     return connectionString is null
         ? Failure
-        : await RestoreCommand.RunAsync(connectionString, allowIncompleteBootstrap);
+        : await RestoreCommand.RunAsync(connectionString, allowIncompleteBootstrap, plannedRollback);
 }

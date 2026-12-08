@@ -192,12 +192,13 @@ public static class AdminsEvents
     /// Written on the Deployment chain once for each live Admin Session another action ended as
     /// <c>revoked</c> (Story 1.26): removing a credential ends the Admin's other Sessions, and
     /// redeeming a Recovery Code, or from Story 1.32 a <c>recover-admin</c> enrolment, ends all of
-    /// them. The Actor is the Admin who acted; the target is the Admin whose Session ended. Holds no
-    /// Session ID.
+    /// them. The Actor is the Admin who acted; the target is the Admin whose Session ended. From Story
+    /// 12.3 <c>gatekeep restore</c> ends every live Admin Session, unless it is a planned rollback, with the
+    /// system as Actor. Holds no Session ID.
     /// </summary>
     public static readonly AuditEventDefinition SessionRevoked = new(
         new AuditTypeCode("admin.session.revoked"),
-        "A credential removal, a Recovery Code or a recover-admin enrolment ended a live Admin Session as revoked. Holds no Session ID.",
+        "A credential removal, a Recovery Code, a recover-admin enrolment or a restore ended a live Admin Session as revoked. Holds no Session ID.",
         AuditOutcome.Success);
 
     /// <summary>

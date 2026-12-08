@@ -55,6 +55,7 @@ flowchart TD
   Cli --> Admins
   Cli --> Audit
   Cli --> Keys
+  Cli --> Sessions
   Cli --> AdaptersOpenBao
   Cli --> AdaptersPostgres
   Cli --> AdaptersEgress

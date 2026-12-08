@@ -2,7 +2,8 @@
 title: 'Story 12.3: Reconcile keys and end stale access after restore'
 type: 'feature'
 created: '2026-12-08'
-status: 'ready-for-dev'
+status: 'done'
+baseline_commit: 'fe4f97ac07e2e48958c6ef60dd0b440fd7373843'
 route: 'dispatch'
 review_loop_iteration: 0
 context:
@@ -86,12 +87,12 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/Adapters/Postgres/Migrations/<new>RestoreStaleAccess.cs`, `TableRegistry.cs` -- Add the grants and the `restore` reason -- `gk_cli` must write these tables.
-- [ ] `src/Modules/Keys/**` -- Add the reconcile and the restore rotation, the new code and its catalogue entry -- AD-18 steps 1 and 3 (keys).
-- [ ] `src/Modules/Sessions/Contracts/Revocation.cs`, `src/Modules/Admins/**` -- Add the reason and the Deployment-wide Admin session ending -- step 3 (access).
-- [ ] `src/Gatekeep.Cli/ReconcileSigningKeysStep.cs`, `EndStaleAccessStep.cs`, `IRestoreStep.cs`, `RestoreCommand.cs`, `Program.cs`, `Gatekeep.Cli.csproj`, `OperationsEvents.cs` -- Add both steps, the flag and the access-kept event -- the Operator surface.
-- [ ] `tests/Isolation/Restore/RestoreStepsTests.cs` (+ the pins above, `module-edges.txt`, `docs/audit-events.md`, canary or CLI route tests for the flag combinations) -- Test every matrix row against Postgres and the OpenBao fixture. Delete a Transit key with the fixture's root client to make it "missing". Check JWKS contents and run each step twice.
-- [ ] `deploy/ci/restore/run.sh`, `docs/runbooks/restore.md`, `docs/threat-model.md` -- Add the round trip's new check and update the docs.
+- [x] `src/Adapters/Postgres/Migrations/<new>RestoreStaleAccess.cs`, `TableRegistry.cs` -- Add the grants and the `restore` reason -- `gk_cli` must write these tables.
+- [x] `src/Modules/Keys/**` -- Add the reconcile and the restore rotation, the new code and its catalogue entry -- AD-18 steps 1 and 3 (keys).
+- [x] `src/Modules/Sessions/Contracts/Revocation.cs`, `src/Modules/Admins/**` -- Add the reason and the Deployment-wide Admin session ending -- step 3 (access).
+- [x] `src/Gatekeep.Cli/ReconcileSigningKeysStep.cs`, `EndStaleAccessStep.cs`, `IRestoreStep.cs`, `RestoreCommand.cs`, `Program.cs`, `Gatekeep.Cli.csproj`, `OperationsEvents.cs` -- Add both steps, the flag and the access-kept event -- the Operator surface.
+- [x] `tests/Isolation/Restore/RestoreStepsTests.cs` (+ the pins above, `module-edges.txt`, `docs/audit-events.md`, canary or CLI route tests for the flag combinations) -- Test every matrix row against Postgres and the OpenBao fixture. Delete a Transit key with the fixture's root client to make it "missing". Check JWKS contents and run each step twice.
+- [x] `deploy/ci/restore/run.sh`, `docs/runbooks/restore.md`, `docs/threat-model.md` -- Add the round trip's new check and update the docs.
 
 **Acceptance Criteria:**
 - Given a `signing_key` row with no Transit key, when reconciliation runs, then it moves to `revoked` and a replacement is created.
@@ -100,15 +101,52 @@ context:
 
 ## Implementation Notes
 
+- Step 3's rerun marker is `rotated_at >= pending_since` on any row of the purpose, not the current row's `promoted_at`. A `current` that step 1 promoted (its old `current` missing) also carries `promoted_at >= pending_since`, so `promoted_at` would wrongly skip that purpose's rotation, and the matrix needs every `current` to be new after a default restore. Only a restore rotation sets `rotated_at` after the gate goes pending, so it still needs no new table.
+- `RestoreStepContext` gains `PlannedRollback` and `PendingSince`; `RestoreCommand` reads `pending_since` with the gate and refuses as not pending if it is null.
+- `gatekeep restore` accepts `--allow-incomplete-bootstrap` and `--planned-rollback`, each at most once, in either order (`RestoreCommand.TryParseFlags`); anything else exits 2.
+- Admin Sessions end with `end_reason = 'revoked'` and one `admin.session.revoked` event each (Actor System, the Admin as target), through `AdminsContract.RevokeAllSessionsAsync`; that event's catalogue summary now names a restore.
+- The Cli gains a `Sessions` dependency (`module-edges.txt`), the one revocation path `ISessions.RevokeAccessAsync`.
+- Tests make a Transit key "missing" through the Worker custody login's delete, which is what the fixture exposes for deletes.
+- The round trip's new check: the JWKS holds every backup-time kid and a new one, and every live Tenant has a signing `current` promoted after stage 4 began.
+- Step 3 ends a Tenant's access only when it rotated that Tenant in this run (same transaction), so a rerun writes no second `sessions.access.revoked`. A `--planned-rollback` run after a default step 3 already rotated a key (`rotated_at >= pending_since`) is refused with `EndStaleAccessStep.AlreadyEnded` and logs nothing.
+
 ## Spec Change Log
 
+- Rerun marker for step 3: `rotated_at` rather than `current.promoted_at` (see Implementation Notes). Intent and matrix unchanged.
 ## Review Triage Log
+
+### 2026-12-08 — Review pass
+- verdicts: 24 findings — high 0, medium 5, low 12, false 5, maybe-false 2
+- findings:
+  - `[medium]` `[patch]` ECH+BH: a rerun appends another Tenant-wide `sessions.access.revoked` per live Tenant (`SessionRevocation.RevokeAsync` appends unconditionally), against "a rerun changes nothing more" — Patch: call `RevokeAccessAsync` only for a Tenant whose restore rotation rotated in this run (same transaction, so atomic per Tenant).
+  - `[medium]` `[patch]` ECH+BH: a default run that failed after step 3 (e.g. the completed alert unanswered), rerun with `--planned-rollback`, logs `access_kept` and "no key rotated" though access already ended — Patch: with the flag, refuse when any live Tenant has a key `rotated_at >= PendingSince`.
+  - `[medium]` `[patch]` VG: the `rotated_at` rerun marker is untested in the case that motivated it (reconcile promotes, then step 3 must still rotate) — Patch: test missing current → reconcile → end stale access still rotates that purpose.
+  - `[medium]` `[patch]` VG+BH: reconcile with both `current` and `next` missing (insert-as-current path) is untested — Patch: test it, with the events and a following step 3.
+  - `[medium]` `[patch]` BH: the runbook doesn't state `--planned-rollback`'s cost (stolen backup-time access stays valid; not for a suspected compromise) — Patch: runbook text.
+  - `[low]` `[patch]` VG+BH: a missing `previous` key revoked and out of JWKS is untested — Patch: test it.
+  - `[low]` `[patch]` VG: an expired, unended Admin Session left alone is untested — Patch: seed one and assert it is unchanged and uncounted.
+  - `[low]` `[patch]` BH: runbook and T-33 say stale access "stops working", but access tokens signed by the now-`previous` key verify until they expire — Patch: name that window.
+  - `[low]` `[patch]` BH: `promoted_unaged` ("a revoked Signing Key's next…") and `rotated` ("daily rotation or a Tenant Owner") summaries are now wrong — Patch: reword, regenerate the catalogue and docs.
+  - `[low]` `[patch]` BH: `ReplaceAsync`'s new optional parameter follows the `CancellationToken` — Patch: make it required, before the token.
+  - `[low]` `[patch]` BH: output prints "1 Tenants", "1 rows" on every single-Tenant Deployment — Patch: plural-safe wording, updating pins and run.sh greps.
+  - `[low]` `[reject]` BH+ECH: a `creating` Tenant with no keys gets four from the reconcile — `EnsureTenantKeysAsync` only creates missing pairs, so provisioning then finds them and adds none; the counts overstate "replacement" only. Guard adds a branch for a rare state.
+  - `[low]` `[reject]` ECH: `access_kept` duplicates on a planned-rollback rerun — one extra Deployment Log line on a rare rerun; the fix adds a log query.
+  - `[low]` `[reject]` BH: the completed alert doesn't say which mode ran — the shipped Deployment chain carries `access_kept`; a mode-specific alert adds a code and a branch.
+  - `[low]` `[reject]` BH: the CI check uses `promoted_at`, checks signing only, and `|| unrotated=""` gives a misleading message — CI deletes no key, so reconcile never promotes there; a psql failure still fails the job.
+  - `[maybe-false]` `[reject]` ECH: a backup server clock ahead of the restore host makes a backup-time `rotated_at >= pending_since` — needs skew larger than the time from the last pre-backup rotation to restore stage 3 (hours); would settle with a skewed-clock rehearsal; low if true.
+  - `[maybe-false]` `[reject]` BH: Ensure/provisioning conflicts with reconcile keys on the unique indexes — see the `creating` row; Ensure reads before inserting.
+  - `[false]` `[reject]` BH: null `pending_since` with `pending` misreports "no restore is pending" — the row's CHECK requires `pending_since` when pending (12.2), so it can't occur.
+  - `[false]` `[reject]` BH: spec `in-review` vs sprint `in-progress` — sprint status moves at `in-progress` and `done` only, by design.
+  - `[false]` `[reject]` BH: no blank line before this section — fix edits this build's spec.
+  - `[false]` `[reject]` ECH: a missing `previous` gets no replacement, against the AC — the frozen Always rule replaces a missing `current` or `next` only; a `previous` has nothing to replace.
+  - `[false]` `[reject]` ECH: the reconcile/rotation counts mislead — they are documented as rows revoked and keys created.
+  - `[false]` `[reject]` BH: an incomplete reconcile test list (management promotion) is a separate defect — covered by the both-missing test above, which pins the events.
 
 ## Design Notes
 
 **Why rotate rather than revoke at step 3:** the backup can't reveal private keys without the Master Key, so the old keys aren't known to be compromised. Rotation moves signing to fresh keys while `previous` keeps verifying short-lived access tokens until normal retirement. Keys that are actually compromised are revoked by replay (12.4) or by `gatekeep rekey` (Epic 13).
 
-**Why `pending_since` marks rotation as done:** one restore sets it once, and every key a restore rotation promotes carries a later `promoted_at`. So no new table is needed to make step 3 safe to rerun.
+**Why `pending_since` marks rotation as done:** one restore sets it once, and every key a restore rotation retires carries a later `rotated_at` (see Implementation Notes). So no new table is needed to make step 3 safe to rerun.
 
 ## Verification
 

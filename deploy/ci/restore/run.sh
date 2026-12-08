@@ -19,7 +19,8 @@
 # 8. It starts the stack, and checks Hosted answers 503 restore_in_progress through Caddy.
 # 9. It runs gatekeep restore.
 # 10-13. It checks discovery answers 200, the backup-time client secret authenticates at the token endpoint, the JWKS
-#    still holds the backup-time key IDs (check.mjs), the canary row is there, and audit verify passes.
+#    still holds the backup-time key IDs and one the restore made (check.mjs), every live Tenant has a Signing Key made
+#    current by the restore (Story 12.3), the canary row is there, and audit verify passes.
 # 14. It checks the restore, from the fetch to the end of gatekeep restore, took under 60 minutes.
 #
 # Every service's log goes to deploy/ci/restore/out/logs/, never printed. The escrow, the credentials and the seed's
@@ -270,6 +271,8 @@ until_true 60 ca_written || fail "the restored caddy has no internal root and in
 check gated || fail "Hosted didn't answer 503 restore_in_progress while the restore was pending."
 
 say "stage 4: gatekeep restore."
+# Story 12.3: by database time, so each Tenant's Signing Key rotated by the restore is told from any rotated before.
+STAGE4="$($C exec -T postgres psql -U postgres -d postgres -At -c "SELECT now()" 2> /dev/null)" || fail "couldn't read the database time."
 # shellcheck disable=SC2086
 $R run --rm $TRUST restore > "$OUT/logs/restore.txt" 2>&1 || { cat "$OUT/logs/restore.txt"; fail "gatekeep restore failed."; }
 cat "$OUT/logs/restore.txt"
@@ -281,6 +284,14 @@ say "the restored Deployment."
 lifted() { check after > /dev/null 2>&1; }
 until_true 30 lifted || true
 check after || fail "the restored Deployment doesn't answer as it did at the backup."
+grep -q '^Signing Key rotation: Tenants: [0-9,]*, keys rotated: [0-9,]*' "$OUT/logs/restore.txt" || fail "gatekeep restore printed no rotation count."
+grep -q '^Access ended: Sessions: [0-9,]*' "$OUT/logs/restore.txt" || fail "gatekeep restore printed no count of ended access."
+unrotated="$($C exec -T postgres psql -U postgres -d postgres -At -c "
+    SELECT count(*) FROM tenant t WHERE t.status IN ('creating', 'active') AND NOT EXISTS (
+        SELECT 1 FROM signing_key k WHERE k.tenant_id = t.id AND k.purpose = 'signing' AND k.state = 'current'
+            AND k.promoted_at >= '$STAGE4'::timestamptz)" 2> /dev/null)" || unrotated=""
+[ "$unrotated" = "0" ] || fail "a live Tenant has no Signing Key made current by the restore."
+say "every live Tenant has a new current Signing Key, and the backup-time keys are still published."
 canary="$($C exec -T postgres psql -U postgres -d postgres -At -c "SELECT value FROM restore_canary" 2> /dev/null)" || canary=""
 [ "$canary" = "$CANARY" ] || fail "the canary row isn't in the restored database."
 say "the canary row is there."

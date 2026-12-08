@@ -33,4 +33,14 @@ public static class OperationsEvents
         new AuditTypeCode("deployment.restore.completed"),
         "gatekeep restore restored the Deployment from an off-server backup of the same release and cleared the restore gate. Changes after the backup are lost.",
         AuditOutcome.Success);
+
+    /// <summary>
+    /// Written on the Deployment chain by <c>gatekeep restore --planned-rollback</c> (Story 12.3, UJ-4), with a
+    /// <c>system</c> Actor, in place of ending stale access (AD-18 step 3): Sessions, tokens and Admin Sessions from
+    /// backup time stay valid, and no Signing Key is rotated.
+    /// </summary>
+    public static readonly AuditEventDefinition DeploymentRestoreAccessKept = new(
+        new AuditTypeCode("deployment.restore.access_kept"),
+        "A planned-rollback restore kept every Session, token and Admin Session from backup time valid and rotated no Signing Key.",
+        AuditOutcome.Success);
 }

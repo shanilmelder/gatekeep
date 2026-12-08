@@ -97,3 +97,10 @@ public enum SigningKeyRevocationStatus
 
 /// <summary>A Signing Key revocation's outcome (Story 9.3).</summary>
 public sealed record SigningKeyRevocation(SigningKeyRevocationStatus Status);
+
+/// <summary>
+/// One Tenant's Signing Key reconcile after a restore (Story 12.3): how many rows were revoked because
+/// key custody doesn't hold their Transit key, and how many replacement keys were created. Both zero
+/// when every row's key is there.
+/// </summary>
+public sealed record SigningKeyReconciliation(int Revoked, int Created);

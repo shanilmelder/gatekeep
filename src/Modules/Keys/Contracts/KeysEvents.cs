@@ -26,7 +26,7 @@ public static class KeysEvents
     /// </summary>
     public static readonly AuditEventDefinition SigningKeyRotated = new(
         new AuditTypeCode("keys.signing_key.rotated"),
-        "A Tenant's Signing or Management key was rotated, by the daily rotation or a Tenant Owner: current became previous. Names no key.",
+        "A Tenant's Signing or Management key was rotated, by the daily rotation, a Tenant Owner or a restore: current became previous. Names no key.",
         AuditOutcome.Success,
         TenantLogClass.KeyOperation);
 
@@ -67,7 +67,18 @@ public static class KeysEvents
     /// </summary>
     public static readonly AuditEventDefinition SigningKeyPromotedUnaged = new(
         new AuditTypeCode("keys.signing_key.promoted_unaged"),
-        "A revoked Signing Key's next key became current before it had been published for 15 minutes; relying parties may not have it yet. Names no key.",
+        "A Signing Key's next key became current, by a revocation or a restore, before 15 minutes published; relying parties may not have it yet. Names no key.",
+        AuditOutcome.Success,
+        TenantLogClass.KeyOperation);
+
+    /// <summary>
+    /// Written on the Tenant's chain, with a <c>system</c> Actor, by <c>gatekeep restore</c>'s Signing Key reconcile
+    /// (Story 12.3, AD-18 step 1), once for each <c>next</c>, <c>current</c> or <c>previous</c> row whose Transit key the
+    /// restored key custody doesn't hold: the row becomes <c>revoked</c> and, if published, leaves JWKS at once.
+    /// </summary>
+    public static readonly AuditEventDefinition SigningKeyReconciled = new(
+        new AuditTypeCode("keys.signing_key.reconciled"),
+        "A restore found a Tenant's Signing or Management key missing from key custody and revoked its row; a published key left the JWKS. Names no key.",
         AuditOutcome.Success,
         TenantLogClass.KeyOperation);
 

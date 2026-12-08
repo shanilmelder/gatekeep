@@ -92,6 +92,10 @@ internal static class SigningKeyLifecycle
     private const string Revoke =
         "UPDATE signing_key SET state = 'revoked' WHERE tenant_id = @tenant_id AND id = @id AND state IN ('next', 'current', 'previous')";
 
+    // Story 12.3: the purposes a restore rotation already rotated, whose previous rows carry a later rotated_at.
+    private const string SelectRotatedSince =
+        "SELECT DISTINCT purpose FROM signing_key WHERE tenant_id = @tenant_id AND rotated_at >= @since";
+
     private const string SelectNamed = "SELECT EXISTS (SELECT 1 FROM signing_key WHERE tenant_id = @tenant_id AND transit_name = @transit_name)";
 
     private static readonly SigningKeyPurpose[] Purposes = [SigningKeyPurpose.Signing, SigningKeyPurpose.Management];
@@ -137,7 +141,7 @@ internal static class SigningKeyLifecycle
                 continue;
             }
 
-            await ReplaceAsync(context, custody, appender, Actor.System, tenantId, purpose, current.Id, next.Id, cancellationToken);
+            await ReplaceAsync(context, custody, appender, Actor.System, tenantId, purpose, current.Id, next.Id, KeysEvents.SigningKeyPromoted, cancellationToken);
             changed = true;
         }
 
@@ -240,7 +244,7 @@ internal static class SigningKeyLifecycle
             return new SigningKeyRotation(SigningKeyRotationStatus.NotReady, TimeSpan.FromSeconds(Math.Max(1, remaining)));
         }
 
-        await ReplaceAsync(context, custody, appender, actor, tenantId, SigningKeyPurpose.Signing, current.Id, next.Id, cancellationToken);
+        await ReplaceAsync(context, custody, appender, actor, tenantId, SigningKeyPurpose.Signing, current.Id, next.Id, KeysEvents.SigningKeyPromoted, cancellationToken);
         await NotifyAsync(context, tenantId, cancellationToken);
         return new SigningKeyRotation(SigningKeyRotationStatus.Rotated, RetryAfter: null);
     }
@@ -333,6 +337,194 @@ internal static class SigningKeyLifecycle
 
         await NotifyAsync(context, tenantId, cancellationToken);
         return new SigningKeyRevocation(SigningKeyRevocationStatus.Revoked);
+    }
+
+    /// <summary>
+    /// Story 12.3 (AD-18 step 1): after a restore, every <c>next</c>, <c>current</c> or <c>previous</c> row of
+    /// either purpose whose Transit key key custody doesn't hold becomes <c>revoked</c>, and the Tenant is given a
+    /// <c>current</c> and a <c>next</c> with Transit keys again: a missing <c>current</c> is replaced by promoting a
+    /// present <c>next</c> whatever its age (or, with none, by a new key made <c>current</c> at once), and any missing
+    /// <c>next</c> is created. Nothing is enqueued: the daily rotation queues a revoked row's destruction.
+    /// </summary>
+    public static async Task<SigningKeyReconciliation> ReconcileAsync(
+        CommandContext context,
+        IKeyCustody custody,
+        IAuditAppender appender,
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(custody);
+        ArgumentNullException.ThrowIfNull(appender);
+        TenantKeys.RequireTenant(context, tenantId);
+
+        await LockAsync(context, tenantId, cancellationToken);
+        var rows = await ReadOpenAsync(context, tenantId, cancellationToken);
+
+        // Only Rejected means "no such key"; any other custody failure throws and nothing moves.
+        var missing = new List<OpenRow>();
+        foreach (var row in rows)
+        {
+            if (!await ExistsAsync(custody, KeyOf(tenantId, row.Purpose, row.Id), cancellationToken))
+            {
+                missing.Add(row);
+            }
+        }
+
+        // The plan per purpose: whether next is promoted, and which states new keys take.
+        var plans = new List<(SigningKeyPurpose Purpose, OpenRow? Promote, List<string> NewStates)>();
+        foreach (var purpose in Purposes)
+        {
+            var current = rows.SingleOrDefault(r => r.Purpose == purpose && r.State == "current" && !missing.Contains(r));
+            var next = rows.SingleOrDefault(r => r.Purpose == purpose && r.State == "next" && !missing.Contains(r));
+            OpenRow? promote = null;
+            var newStates = new List<string>();
+
+            if (current is null)
+            {
+                if (next is not null)
+                {
+                    promote = next;
+                    next = null;
+                }
+                else
+                {
+                    newStates.Add("current");
+                }
+            }
+
+            if (next is null)
+            {
+                newStates.Add("next");
+            }
+
+            if (promote is not null || newStates.Count > 0)
+            {
+                plans.Add((purpose, promote, newStates));
+            }
+        }
+
+        if (missing.Count == 0 && plans.Count == 0)
+        {
+            return new SigningKeyReconciliation(0, 0);
+        }
+
+        // Transit first (AD-10): every replacement exists before any row moves.
+        var created = new List<(SigningKeyPurpose Purpose, string State, Replacement Key)>();
+        foreach (var (purpose, _, newStates) in plans)
+        {
+            foreach (var state in newStates)
+            {
+                created.Add((purpose, state, await CreateReplacementAsync(custody, tenantId, purpose, cancellationToken)));
+            }
+        }
+
+        // In this order, so neither one-current nor one-next index ever sees two.
+        foreach (var row in missing)
+        {
+            await ChangeAsync(context, Revoke, tenantId, row.Id, cancellationToken);
+        }
+
+        foreach (var (_, promote, _) in plans)
+        {
+            if (promote is not null)
+            {
+                await ChangeAsync(context, Promote, tenantId, promote.Id, cancellationToken);
+            }
+        }
+
+        foreach (var (purpose, state, key) in created)
+        {
+            await InsertAsync(context, tenantId, purpose, state, key, cancellationToken);
+        }
+
+        foreach (var _ in missing)
+        {
+            await AppendAsync(context, appender, Actor.System, KeysEvents.SigningKeyReconciled, cancellationToken);
+        }
+
+        foreach (var (purpose, promote, _) in plans)
+        {
+            if (promote is not null)
+            {
+                await AppendAsync(context, appender, Actor.System, PromotedEvent(purpose, promote.Aged), cancellationToken);
+            }
+        }
+
+        foreach (var (purpose, state, _) in created)
+        {
+            await AppendAsync(context, appender, Actor.System, KeysEvents.SigningKeyCreated, cancellationToken);
+            if (state == "current")
+            {
+                // Made current at once: nobody has had it published for the JWKS cache limit.
+                await AppendAsync(context, appender, Actor.System, PromotedEvent(purpose, aged: false), cancellationToken);
+            }
+        }
+
+        await NotifyAsync(context, tenantId, cancellationToken);
+        return new SigningKeyReconciliation(missing.Count, created.Count);
+    }
+
+    /// <summary>
+    /// Story 12.3 (AD-18 step 3): the restore's rotation of both purposes. For each purpose with no row
+    /// rotated at or after <paramref name="rotatedSince"/> (the restore gate's <c>pending_since</c>, so a rerun
+    /// rotates nothing more), <c>current</c> becomes <c>previous</c>, <c>next</c> becomes <c>current</c> whatever
+    /// its age, and a new <c>next</c> is created. <c>previous</c> stays in JWKS until normal retirement.
+    /// </summary>
+    /// <returns>How many purposes were rotated: 0, 1 or 2.</returns>
+    public static async Task<int> RotateForRestoreAsync(
+        CommandContext context,
+        IKeyCustody custody,
+        IAuditAppender appender,
+        Guid tenantId,
+        DateTimeOffset rotatedSince,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(custody);
+        ArgumentNullException.ThrowIfNull(appender);
+        TenantKeys.RequireTenant(context, tenantId);
+
+        await LockAsync(context, tenantId, cancellationToken);
+        var rows = await ReadOpenAsync(context, tenantId, cancellationToken);
+
+        var rotatedAlready = new HashSet<SigningKeyPurpose>();
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = SelectRotatedSince;
+            TenantKeys.Add(command, "tenant_id", tenantId);
+            TenantKeys.Add(command, "since", rotatedSince.ToUniversalTime());
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rotatedAlready.Add(TenantKeys.ParsePurpose(reader.GetString(0)));
+            }
+        }
+
+        var rotated = 0;
+        foreach (var purpose in Purposes.Where(p => !rotatedAlready.Contains(p)))
+        {
+            var current = rows.SingleOrDefault(r => r.Purpose == purpose && r.State == "current");
+            var next = rows.SingleOrDefault(r => r.Purpose == purpose && r.State == "next");
+
+            // The reconcile before it left one of each, so a gap is a broken invariant, not a refusal.
+            if (current is null || next is null)
+            {
+                throw new InvalidOperationException("A Tenant's keys have no current or no next key.");
+            }
+
+            await ReplaceAsync(
+                context, custody, appender, Actor.System, tenantId, purpose, current.Id, next.Id, PromotedEvent(purpose, next.Aged), cancellationToken);
+            rotated++;
+        }
+
+        if (rotated > 0)
+        {
+            await NotifyAsync(context, tenantId, cancellationToken);
+        }
+
+        return rotated;
     }
 
     public static async Task<bool> DestroyAsync(
@@ -522,6 +714,7 @@ internal static class SigningKeyLifecycle
         SigningKeyPurpose purpose,
         Guid currentId,
         Guid nextId,
+        AuditEventDefinition promoted,
         CancellationToken cancellationToken)
     {
         // Transit first (AD-10): the replacement exists before any row moves, and a custody failure
@@ -534,9 +727,20 @@ internal static class SigningKeyLifecycle
         await InsertNextAsync(context, tenantId, purpose, replacement, cancellationToken);
 
         await AppendAsync(context, appender, actor, KeysEvents.SigningKeyRotated, cancellationToken);
-        await AppendAsync(context, appender, actor, KeysEvents.SigningKeyPromoted, cancellationToken);
+        await AppendAsync(context, appender, actor, promoted, cancellationToken);
         await AppendAsync(context, appender, actor, KeysEvents.SigningKeyCreated, cancellationToken);
     }
+
+    /// <summary>
+    /// The promotion event for a <paramref name="purpose"/> key: a Signing Key published for less than the JWKS
+    /// cache limit is <see cref="KeysEvents.SigningKeyPromotedUnaged"/>; a Management key is never published, so
+    /// it has nothing to wait for.
+    /// </summary>
+    private static AuditEventDefinition PromotedEvent(SigningKeyPurpose purpose, bool aged) =>
+        purpose == SigningKeyPurpose.Signing && !aged ? KeysEvents.SigningKeyPromotedUnaged : KeysEvents.SigningKeyPromoted;
+
+    private static KeyName KeyOf(Guid tenantId, SigningKeyPurpose purpose, Guid id) =>
+        purpose == SigningKeyPurpose.Signing ? KeyName.Signing(tenantId, id) : KeyName.Management(tenantId, id);
 
     /// <summary>A new <c>next</c> key's Transit key, named from its pre-generated row ID (AD-10). Its row isn't written yet.</summary>
     private static async Task<Replacement> CreateReplacementAsync(
@@ -555,10 +759,23 @@ internal static class SigningKeyLifecycle
     }
 
     /// <summary>The row of a key <see cref="CreateReplacementAsync"/> made, as its purpose's new <c>next</c>.</summary>
-    private static async Task InsertNextAsync(
+    private static Task InsertNextAsync(
         CommandContext context,
         Guid tenantId,
         SigningKeyPurpose purpose,
+        Replacement replacement,
+        CancellationToken cancellationToken) =>
+        InsertAsync(context, tenantId, purpose, "next", replacement, cancellationToken);
+
+    /// <summary>
+    /// The row of a key <see cref="CreateReplacementAsync"/> made, in <paramref name="state"/>: <c>next</c>, or
+    /// <c>current</c>, promoted as it is inserted, only when a restore's reconcile finds no key to promote.
+    /// </summary>
+    private static async Task InsertAsync(
+        CommandContext context,
+        Guid tenantId,
+        SigningKeyPurpose purpose,
+        string state,
         Replacement replacement,
         CancellationToken cancellationToken)
     {
@@ -567,7 +784,7 @@ internal static class SigningKeyLifecycle
         TenantKeys.Add(command, "id", replacement.Id);
         TenantKeys.Add(command, "tenant_id", tenantId);
         TenantKeys.Add(command, "purpose", TenantKeys.Stored(purpose));
-        TenantKeys.Add(command, "state", "next");
+        TenantKeys.Add(command, "state", state);
         TenantKeys.Add(command, "transit_name", replacement.Key.Value);
         TenantKeys.Add(command, "transit_version", replacement.Version);
         await command.ExecuteNonQueryAsync(cancellationToken);

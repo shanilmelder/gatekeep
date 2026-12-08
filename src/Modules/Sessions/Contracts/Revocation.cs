@@ -79,6 +79,12 @@ public sealed record RevocationReason
     /// </summary>
     public static readonly RevocationReason ClientRevoke = new("client_revoke");
 
+    /// <summary>
+    /// <c>gatekeep restore</c> ended every Session, Token Family and token of a Tenant from backup time (Story 12.3,
+    /// AD-18 step 3), unless it was a planned rollback.
+    /// </summary>
+    public static readonly RevocationReason Restore = new("restore");
+
     /// <summary>Every reason, in declaration order.</summary>
     public static readonly IReadOnlyList<RevocationReason> All =
     [
@@ -92,6 +98,7 @@ public sealed record RevocationReason
         ApplicationDeleted,
         TenantDeleted,
         ClientRevoke,
+        Restore,
     ];
 
     private RevocationReason(string code) => Code = code;

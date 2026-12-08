@@ -64,6 +64,15 @@ internal sealed class AdminSessions(IAuditAppender appender) : IAdminSessions
 
     private const string RevokeOthers = RevokeAll + " AND id <> @keep";
 
+    // Story 12.3: every live Session of every Admin, each named by its Admin for its event.
+    private const string RevokeEveryone =
+        """
+        UPDATE admin_session SET ended_at = clock_timestamp(), end_reason = 'revoked'
+        WHERE ended_at IS NULL
+          AND idle_expires_at > clock_timestamp() AND absolute_expires_at > clock_timestamp()
+        RETURNING admin_id
+        """;
+
     private const string ReadFloor =
         """
         SELECT (SELECT count(*)::int FROM admin_credential WHERE admin_id = @admin),
@@ -279,6 +288,43 @@ internal sealed class AdminSessions(IAuditAppender appender) : IAdminSessions
                 detail: null,
                 cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Ends as <c>revoked</c> every live Session of every Admin, appending <see cref="AdminsEvents.SessionRevoked"/>
+    /// for each with the system as Actor and its Admin as target, in the caller's Deployment transaction (Story
+    /// 12.3: <c>gatekeep restore</c>). Ended and expired Sessions don't change, so a repeat ends none.
+    /// </summary>
+    /// <returns>How many Sessions ended.</returns>
+    internal static async Task<int> RevokeEveryoneAsync(
+        CommandContext context,
+        IAuditAppender appender,
+        CancellationToken cancellationToken)
+    {
+        RequireDeployment(context);
+        ArgumentNullException.ThrowIfNull(appender);
+
+        var admins = new List<Guid>();
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = RevokeEveryone;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                admins.Add(reader.GetGuid(0));
+            }
+        }
+
+        foreach (var admin in admins)
+        {
+            await appender.AppendAsync(
+                context,
+                new AuditEvent(Revoked, Actor.System, AuditTargetKind.Admin, admin),
+                detail: null,
+                cancellationToken);
+        }
+
+        return admins.Count;
     }
 
     /// <summary>The Admin's credential count and whether they hold a confirmed, unused Recovery Code, read now.</summary>
