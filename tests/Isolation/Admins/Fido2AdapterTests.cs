@@ -13,7 +13,9 @@ namespace Gatekeep.Tests.Isolation.Admins;
 /// against its own; the origin must match exactly, and <c>crossOrigin</c> or a <c>topOrigin</c>
 /// is refused, as are a missing UV flag, an excluded credential and another challenge. Story 6.6: a security key's registration
 /// asks for a roaming authenticator with no resident key and user verification discouraged, and accepts a response without UV,
-/// which a Passkey's still refuses.
+/// which a Passkey's still refuses. Story 6.7b: a second factor's assertion lists only the known User's credentials of one use,
+/// refuses any other credential, takes an absent user handle but refuses another one, and requires user verification for a
+/// Passkey but only presence for a security key.
 /// </summary>
 public sealed class Fido2AdapterTests
 {
@@ -422,6 +424,132 @@ public sealed class Fido2AdapterTests
         Assert.Equal(eligible, result.BackupEligible);
     }
 
+    // Story 6.7b: a second factor's assertion, for a User already known after a password.
+
+    [Fact]
+    public void A_second_factors_options_list_its_credentials_and_ask_for_user_verification_by_use()
+    {
+        var verifier = Fido2WebAuthn.Create();
+        var id = RandomNumberGenerator.GetBytes(32);
+        WebAuthnCredentialDescriptor[] allowed = [new("public-key", id, ["usb", "nfc", "unknown"])];
+        var challenge = RandomNumberGenerator.GetBytes(32);
+
+        var key = verifier.BeginAssertion(new WebAuthnAssertionBegin(Admin, challenge, WebAuthnAssertionScope.SecondFactor(WebAuthnCredentialUse.SecurityKey, allowed)));
+        var passkey = verifier.BeginAssertion(new WebAuthnAssertionBegin(Admin, challenge, WebAuthnAssertionScope.SecondFactor(WebAuthnCredentialUse.Passkey, allowed)));
+        var discoverable = verifier.BeginAssertion(new WebAuthnAssertionBegin(Admin, challenge));
+
+        Assert.Equal((Admin.Id, "discouraged"), (key.RpId, key.UserVerification));
+        var listed = Assert.Single(key.AllowCredentials);
+        Assert.Equal(("public-key", id), (listed.Type, listed.Id));
+        Assert.Equal(["usb", "nfc"], listed.Transports);
+        Assert.Equal("required", passkey.UserVerification);
+        Assert.Equal(id, Assert.Single(passkey.AllowCredentials).Id);
+        Assert.Equal("required", discoverable.UserVerification);
+        Assert.Empty(discoverable.AllowCredentials);
+        Assert.Equal(challenge, key.Challenge);
+    }
+
+    [Fact]
+    public void A_second_factor_lists_at_least_one_credential()
+    {
+        Assert.Throws<ArgumentException>(() => WebAuthnAssertionScope.SecondFactor(WebAuthnCredentialUse.SecurityKey, []));
+        Assert.Throws<ArgumentException>(() => WebAuthnAssertionScope.SecondFactor(
+            WebAuthnCredentialUse.Passkey, [new WebAuthnCredentialDescriptor("public-key", [], [])]));
+    }
+
+    [Fact]
+    public async Task Without_user_verification_a_security_keys_assertion_is_accepted_and_a_Passkeys_refused()
+    {
+        var verifier = Fido2WebAuthn.Create();
+        using var authenticator = new SoftwareAuthenticator { UserHandle = User.Handle };
+        var stored = await RegisteredAsync(verifier, Admin, authenticator);
+        var unverified = new AssertionTweaks { UserVerified = false };
+
+        var key = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored, Admin.Id, Admin.Origin, unverified,
+            SecondFactor(WebAuthnCredentialUse.SecurityKey, authenticator));
+        Assert.True(key.Verified, key.Refusal?.ToString());
+        Assert.False(key.UserVerified);
+
+        var passkey = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored with { SignCount = authenticator.Counter }, Admin.Id, Admin.Origin,
+            unverified, SecondFactor(WebAuthnCredentialUse.Passkey, authenticator));
+        Assert.Equal(WebAuthnRefusal.UserNotVerified, passkey.Refusal);
+
+        // With UV, the Passkey's second factor verifies.
+        var verified = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored with { SignCount = authenticator.Counter }, Admin.Id, Admin.Origin,
+            scope: SecondFactor(WebAuthnCredentialUse.Passkey, authenticator));
+        Assert.True(verified.Verified, verified.Refusal?.ToString());
+        Assert.True(verified.UserVerified);
+    }
+
+    [Theory]
+    [InlineData(WebAuthnCredentialUse.SecurityKey)]
+    [InlineData(WebAuthnCredentialUse.Passkey)]
+    public async Task A_second_factors_assertion_needs_no_user_handle_but_refuses_another(WebAuthnCredentialUse use)
+    {
+        var verifier = Fido2WebAuthn.Create();
+        using var authenticator = new SoftwareAuthenticator { UserHandle = User.Handle };
+        var stored = await RegisteredAsync(verifier, Admin, authenticator);
+
+        var absent = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored, Admin.Id, Admin.Origin,
+            new AssertionTweaks { OmitUserHandle = true }, SecondFactor(use, authenticator));
+        Assert.True(absent.Verified, absent.Refusal?.ToString());
+
+        var other = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored with { SignCount = authenticator.Counter }, Admin.Id, Admin.Origin,
+            new AssertionTweaks { UserHandle = RandomNumberGenerator.GetBytes(64) }, SecondFactor(use, authenticator));
+        Assert.Equal(WebAuthnRefusal.UserHandleMismatch, other.Refusal);
+
+        var own = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored with { SignCount = authenticator.Counter }, Admin.Id, Admin.Origin,
+            scope: SecondFactor(use, authenticator));
+        Assert.True(own.Verified, own.Refusal?.ToString());
+
+        // A discoverable assertion still requires it.
+        var discoverable = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored with { SignCount = authenticator.Counter }, Admin.Id, Admin.Origin,
+            new AssertionTweaks { OmitUserHandle = true });
+        Assert.Equal(WebAuthnRefusal.UserHandleMismatch, discoverable.Refusal);
+    }
+
+    [Fact]
+    public async Task A_credential_outside_a_second_factors_set_is_refused()
+    {
+        var verifier = Fido2WebAuthn.Create();
+        using var authenticator = new SoftwareAuthenticator { UserHandle = User.Handle };
+        using var listed = new SoftwareAuthenticator { UserHandle = User.Handle };
+        var stored = await RegisteredAsync(verifier, Admin, authenticator);
+
+        // A valid assertion from a stored credential the scope doesn't list.
+        var outside = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored, Admin.Id, Admin.Origin,
+            new AssertionTweaks { OmitUserHandle = true }, SecondFactor(WebAuthnCredentialUse.SecurityKey, listed));
+        Assert.Equal(WebAuthnRefusal.Invalid, outside.Refusal);
+        Assert.False(outside.SignatureVerified);
+    }
+
+    [Fact]
+    public async Task A_security_keys_assertion_without_user_presence_is_refused()
+    {
+        var verifier = Fido2WebAuthn.Create();
+        using var authenticator = new SoftwareAuthenticator { UserHandle = User.Handle };
+        var stored = await RegisteredAsync(verifier, Admin, authenticator);
+
+        var absent = await AssertAsync(
+            verifier, Admin, RandomNumberGenerator.GetBytes(32), authenticator, stored, Admin.Id, Admin.Origin,
+            new AssertionTweaks { UserPresent = false, UserVerified = false, OmitUserHandle = true },
+            SecondFactor(WebAuthnCredentialUse.SecurityKey, authenticator));
+        Assert.Equal(WebAuthnRefusal.UserNotVerified, absent.Refusal);
+        Assert.False(absent.Verified);
+    }
+
+    /// <summary>A second factor's scope listing only <paramref name="authenticator"/>'s credential.</summary>
+    private static WebAuthnAssertionScope SecondFactor(WebAuthnCredentialUse use, SoftwareAuthenticator authenticator) =>
+        WebAuthnAssertionScope.SecondFactor(use, [new WebAuthnCredentialDescriptor("public-key", authenticator.CredentialId, ["usb"])]);
+
     /// <summary>Registers <paramref name="authenticator"/> for <paramref name="party"/>, as stored: its ID, key and counter, and the user's handle.</summary>
     private static async Task<WebAuthnStoredCredential> RegisteredAsync(IWebAuthnVerifier verifier, WebAuthnRelyingParty party, SoftwareAuthenticator authenticator)
     {
@@ -438,7 +566,8 @@ public sealed class Fido2AdapterTests
         WebAuthnStoredCredential stored,
         string rpId,
         string origin,
-        AssertionTweaks? tweaks = null)
+        AssertionTweaks? tweaks = null,
+        WebAuthnAssertionScope? scope = null)
     {
         using var body = JsonDocument.Parse(authenticator.Assert(rpId, Base64Url.EncodeToString(challenge), origin, tweaks));
         var response = body.RootElement.GetProperty("response");
@@ -449,7 +578,7 @@ public sealed class Fido2AdapterTests
             Base64Url.DecodeFromChars(response.GetProperty("authenticatorData").GetString()!),
             Base64Url.DecodeFromChars(response.GetProperty("signature").GetString()!),
             handle.ValueKind == JsonValueKind.Null ? null : Base64Url.DecodeFromChars(handle.GetString()!));
-        return verifier.FinishAssertionAsync(new WebAuthnAssertionFinish(party, SHA256.HashData(challenge), assertion, stored), Cancellation);
+        return verifier.FinishAssertionAsync(new WebAuthnAssertionFinish(party, SHA256.HashData(challenge), assertion, stored, scope), Cancellation);
     }
 
     private static Task<WebAuthnRegistrationResult> FinishAsync(

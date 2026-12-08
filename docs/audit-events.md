@@ -27,7 +27,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `authentication.email_code.failed` | Authentication | Failure | A one-time email code was spent by too many wrong attempts. Anonymous; the target is the User. | Sign-ins and failures |
 | `authentication.email_code.sent` | Authentication | Success | A one-time email code was issued and its email queued. Anonymous; the target is the User. The code isn't in the event. | Sign-ins and failures |
 | `authentication.enrolment.required` | Authentication | Success | The Tenant's MFA policy sent a User with no Passkey or Factor to enrol one before any Session. The User is Actor and target. | Sign-ins and failures |
-| `authentication.mfa.failed` | Authentication | Failure | A User's second-factor code at the MFA challenge was wrong or already used. The User is Actor and target; no code. | Sign-ins and failures |
+| `authentication.mfa.failed` | Authentication | Failure | A User's second factor at the MFA challenge failed: a wrong or reused code, or a refused key or passkey. The User is Actor and target. | Sign-ins and failures |
 | `authentication.passkey_signin.failed` | Authentication | Failure | A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User. | Sign-ins and failures |
 | `authentication.passkey_signin.succeeded` | Authentication | Success | A User signed in with a Passkey at Hosted Login, and a Session started. The User is Actor and target. | Sign-ins and failures |
 | `authentication.signin.failed` | Authentication | Failure | A password sign-in at Hosted Login failed. Anonymous; the target is the User when the account exists. | Sign-ins and failures |

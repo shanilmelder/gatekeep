@@ -93,10 +93,11 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
     }
 
     [Theory]
-    [InlineData("passkey")]
-    [InlineData("security_key")]
-    public async Task Under_Always_a_User_holding_only_a_WebAuthn_method_signs_in_as_before_until_6_7b(string kind)
+    [InlineData("passkey", StepNames.MfaPasskey)]
+    [InlineData("security_key", StepNames.MfaSecurityKey)]
+    public async Task Under_Always_a_User_holding_only_a_WebAuthn_method_is_challenged_for_it_with_no_Session(string kind, string challenged)
     {
+        // Story 6.7b: a Passkey or security key holder is held at its challenge, as an authenticator app's is at "Enter your code".
         var (flow, user) = await SetUpAsync();
         await flow.Database.ExecuteAsync(
             "INSERT INTO webauthn_credential (tenant_id, id, user_id, kind, credential_id, public_key, sign_count, aaguid, backup_eligible, backed_up) "
@@ -106,15 +107,11 @@ public sealed class MfaChallengeTests(PostgresFixture postgres, OpenBaoFixture b
         var (browser, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
         using var _ = step;
 
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
-        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd']::text[]"));
-        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "mfa_user_id IS NOT NULL"));
-
-        // The challenge wouldn't hold this User, so a new authorization request reuses the pwd Session, as before Story 6.7a.
-        using var reused = await browser.Http.GetAsync(CodeFlow.AuthorizeUrl(flow.Flow.ClientA.ClientId, CodeFlowSetup.Callback, Pkce.New()));
-        Assert.Equal(HttpStatusCode.Found, reused.StatusCode);
-        Assert.Contains("code=", reused.Headers.Location!.Query, StringComparison.Ordinal);
-        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}'"));
+        Assert.Equal(challenged, SignUpFlow.Name(step));
+        Assert.False(SignUpFlow.Data(step).GetProperty("otherMethods").GetBoolean());
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND completed_steps = ARRAY['identifier','{challenged}']::text[]"));
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -486,6 +486,30 @@ public static class SecurityLimits
     public const int TotpSourceFailures = 30;
 
     /// <summary>
+    /// Failed security key assertions at the MFA challenge one Tenant's Hosted Login counts in <see cref="SignInWindow"/> before
+    /// it answers 429: 1,200, from every source together (Story 6.7b, FR-28), counted only after an assertion was refused.
+    /// </summary>
+    public const int MfaSecurityKeyTenantFailures = 1200;
+
+    /// <summary>
+    /// Failed security key assertions at the MFA challenge one source may send one Tenant's Hosted Login in
+    /// <see cref="SignInWindow"/> before it answers 429: 30 (Story 6.7b, FR-28), never counted by account.
+    /// </summary>
+    public const int MfaSecurityKeySourceFailures = 30;
+
+    /// <summary>
+    /// Failed Passkey assertions at the MFA challenge one Tenant's Hosted Login counts in <see cref="SignInWindow"/> before it
+    /// answers 429: 1,200, from every source together (Story 6.7b, FR-28), counted only after an assertion was refused.
+    /// </summary>
+    public const int MfaPasskeyTenantFailures = 1200;
+
+    /// <summary>
+    /// Failed Passkey assertions at the MFA challenge one source may send one Tenant's Hosted Login in
+    /// <see cref="SignInWindow"/> before it answers 429: 30 (Story 6.7b, FR-28), never counted by account.
+    /// </summary>
+    public const int MfaPasskeySourceFailures = 30;
+
+    /// <summary>
     /// How long an email verification link works: 24 hours (Story 4.7), as the PRD's credential enrolment link (§5.2,
     /// A-18). It works once, and only its SHA-256 is stored.
     /// </summary>

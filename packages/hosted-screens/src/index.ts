@@ -39,3 +39,7 @@ export { EnrolmentTotpScreen, type EnrolmentTotpScreenProps, type TotpSetupView 
 export { EnrolmentSecurityKeyScreen, type EnrolmentSecurityKeyScreenProps } from './EnrolmentSecurityKeyScreen';
 // Story 6.7a: "Enter your code", the authenticator app challenge after the password.
 export { MfaTotpScreen, type MfaTotpScreenProps } from './MfaTotpScreen';
+// Story 6.7b: the security key and Passkey challenges, and "Choose another method".
+export { MfaSecurityKeyScreen, type MfaSecurityKeyScreenProps } from './MfaSecurityKeyScreen';
+export { MfaPasskeyScreen, type MfaPasskeyScreenProps } from './MfaPasskeyScreen';
+export { MfaChoiceScreen, type MfaChoiceScreenProps, type MfaMethod } from './MfaChoiceScreen';

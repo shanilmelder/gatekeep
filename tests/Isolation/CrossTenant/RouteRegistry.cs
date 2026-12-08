@@ -247,6 +247,14 @@ public static class RouteRegistry
         // Story 6.7a: sign-in's authenticator app challenge, on the resolved Tenant's sign-in transaction.
         new("POST", "/login/api/mfa/totp", CaseKind.HostResolved),
 
+        // Story 6.7b: "Try another method" and its picker, and the security key and Passkey challenges, each on the resolved
+        // Tenant's sign-in transaction.
+        new("POST", "/login/api/mfa/choose", CaseKind.HostResolved),
+        new("POST", "/login/api/mfa/security-key/options", CaseKind.HostResolved),
+        new("POST", "/login/api/mfa/security-key", CaseKind.HostResolved),
+        new("POST", "/login/api/mfa/passkey/options", CaseKind.HostResolved),
+        new("POST", "/login/api/mfa/passkey", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

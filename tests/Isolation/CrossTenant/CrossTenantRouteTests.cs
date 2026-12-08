@@ -286,13 +286,19 @@ public sealed class CrossTenantRouteTests(PostgresFixture postgres, OpenBaoFixtu
             case ProtocolContract.EnrolmentSecurityKeyOptionsPath:
             case ProtocolContract.EnrolmentSecurityKeyPath:
             case ProtocolContract.MfaTotpPath:
+            case ProtocolContract.MfaChoosePath:
+            case ProtocolContract.MfaSecurityKeyOptionsPath:
+            case ProtocolContract.MfaSecurityKeyPath:
+            case ProtocolContract.MfaPasskeyOptionsPath:
+            case ProtocolContract.MfaPasskeyPath:
             {
                 // Tenant A's real sign-in transaction cookie, presented at B's host (Story 4.2): B's lookup, under B's
                 // row-level security, finds nothing, so it is refused as invalid_transaction, the refusal logged in B's
                 // Log only, and A's transaction is untouched. The CSRF token is the cookie's own, so only the lookup refuses. Story 6.1's Passkey
                 // offer endpoints, Story 6.2's Recovery Codes endpoints and Story 6.3's Passkey sign-in endpoints stand on the same transaction and
                 // refuse the same way, as do Story 6.5a's enrolment endpoints, Story 6.5b's authenticator app endpoints,
-                // Story 6.6's security key endpoints and Story 6.7a's MFA challenge.
+                // Story 6.6's security key endpoints, Story 6.7a's MFA challenge and Story 6.7b's picker and security key and
+                // Passkey challenges.
                 var client = await database.CreateWebClientAsync(a.TenantId, [CodeFlowSetup.Callback]);
                 var atA = new HostedBrowser(host, HostA);
                 using (var begun = await atA.GetAsync(CodeFlow.AuthorizeUrl(client.ClientId, CodeFlowSetup.Callback, Pkce.New())))

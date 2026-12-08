@@ -10,7 +10,9 @@ namespace Gatekeep.Modules.Identity.Core;
 /// A User's WebAuthn credentials over <c>webauthn_credential</c> (Story 6.1), in the caller's Tenant context. It reads a
 /// live User's handle, email and credential IDs, and inserts a verified Passkey with its event, never anything secret. From
 /// Story 6.3 it locks a Passkey and its User for a sign-in's assertion, and advances its counter, audit-exempt. From Story 6.6
-/// it inserts a security key the same way, with its own kind and event; only a Passkey ever signs in on its own.
+/// it inserts a security key the same way, with its own kind and event; only a Passkey ever signs in on its own. From Story 6.7b
+/// it reads the methods a User holds, lists a User's credentials of one kind, and locks one of them for a second factor's
+/// assertion, only as that User's own and of that kind.
 /// </summary>
 internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
 {
@@ -92,7 +94,124 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
           OR (@totp_allowed AND EXISTS (SELECT 1 FROM totp_factor WHERE tenant_id = @tenant_id AND user_id = @id))
         """;
 
+    // Story 6.7b: the methods a second-factor challenge may ask for, counted as SelectHoldsMethod counts them.
+    private const string SelectHeldMethods =
+        """
+        SELECT
+          EXISTS (SELECT 1 FROM webauthn_credential WHERE tenant_id = @tenant_id AND user_id = @id AND kind = @passkey_kind),
+          @security_key_allowed AND EXISTS (
+            SELECT 1 FROM webauthn_credential WHERE tenant_id = @tenant_id AND user_id = @id AND kind = @security_key_kind),
+          @totp_allowed AND EXISTS (SELECT 1 FROM totp_factor WHERE tenant_id = @tenant_id AND user_id = @id)
+        """;
+
+    // Story 6.7b: a live User's credentials of one kind, the only ones a second factor's assertion lists.
+    private const string SelectCredentialsOfKind =
+        """
+        SELECT c.credential_id, c.transports FROM webauthn_credential c
+        JOIN "user" u ON u.tenant_id = c.tenant_id AND u.id = c.user_id AND u.deleted_at IS NULL
+        WHERE c.tenant_id = @tenant_id AND c.user_id = @id AND c.kind = @kind
+        ORDER BY c.created_at, c.id
+        """;
+
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
+
+    public async Task<HeldMethods> MethodsAsync(
+        CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectHeldMethods;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", userId);
+        Add(command, "passkey_kind", PasskeyKind);
+        Add(command, "security_key_kind", SecurityKeyKind);
+        Add(command, "security_key_allowed", securityKeyAllowed);
+        Add(command, "totp_allowed", totpAllowed);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new HeldMethods(reader.GetBoolean(0), reader.GetBoolean(1), reader.GetBoolean(2))
+            : new HeldMethods(false, false, false);
+    }
+
+    public async Task<IReadOnlyList<WebAuthnCredentialDescriptor>> CredentialsAsync(
+        CommandContext context, Guid userId, WebAuthnCredentialUse kind, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        var stored = KindOf(kind);
+        var credentials = new List<WebAuthnCredentialDescriptor>();
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectCredentialsOfKind;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", userId);
+        Add(command, "kind", stored);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            credentials.Add(new WebAuthnCredentialDescriptor("public-key", reader.GetFieldValue<byte[]>(0), reader.GetFieldValue<string[]>(1)));
+        }
+
+        return credentials;
+    }
+
+    public async Task<PasskeySignInCredential?> LockForSecondFactorAsync(
+        CommandContext context, Guid userId, byte[] credentialId, WebAuthnCredentialUse kind, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        var stored = KindOf(kind);
+        if (credentialId is not { Length: >= 1 and <= MaxCredentialIdBytes })
+        {
+            return null;
+        }
+
+        // The User's row first, as a sign-in's lock and a removal take them; a deleted User is unknown everywhere.
+        byte[] handle;
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = LockUser;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "id", userId);
+            if (await command.ExecuteScalarAsync(cancellationToken) is not byte[] found)
+            {
+                return null;
+            }
+
+            handle = found;
+        }
+
+        // Then the credential, only as this User's own and of this kind: another User's, or the other kind, is none.
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = LockCredential;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "credential", credentialId);
+            Add(command, "id", userId);
+            Add(command, "kind", stored);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            return new PasskeySignInCredential(
+                reader.GetGuid(0),
+                userId,
+                reader.GetFieldValue<byte[]>(1),
+                checked((uint)reader.GetInt64(2)),
+                reader.GetBoolean(3),
+                handle);
+        }
+    }
+
+    /// <summary>The <c>kind</c> a credential of <paramref name="kind"/> is stored as.</summary>
+    private static string KindOf(WebAuthnCredentialUse kind) => kind switch
+    {
+        WebAuthnCredentialUse.Passkey => PasskeyKind,
+        WebAuthnCredentialUse.SecurityKey => SecurityKeyKind,
+        _ => throw new ArgumentException("A credential is a Passkey or a security key.", nameof(kind)),
+    };
 
     public async Task<bool> HoldsPasskeyOrFactorAsync(
         CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken)

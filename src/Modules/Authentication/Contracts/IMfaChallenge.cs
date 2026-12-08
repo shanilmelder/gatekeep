@@ -1,28 +1,31 @@
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.Secrets;
+using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Sessions.Contracts;
 
 namespace Gatekeep.Modules.Authentication.Contracts;
 
-/// <summary>How an authenticator app's code at sign-in's MFA challenge ended (Story 6.7a).</summary>
+/// <summary>How a second factor at sign-in's MFA challenge ended (Story 6.7a; from Story 6.7b a security key or Passkey too).</summary>
 public enum MfaChallengeStatus
 {
     /// <summary>
-    /// The code was right and unused: the factor's last used step recorded, the Session started or the presented one rotated
-    /// (<c>amr</c> <c>["pwd","mfa"]</c>), <c>authentication.signin.succeeded</c> written and the transaction authenticated.
+    /// The code was right and unused, or (Story 6.7b) the User's own key or Passkey asserted: the factor's last used step or the
+    /// credential's counter recorded, the Session started or the presented one rotated (<c>amr</c> <c>["pwd","mfa"]</c>),
+    /// <c>authentication.signin.succeeded</c> written and the transaction authenticated.
     /// </summary>
     Authenticated,
 
     /// <summary>
-    /// The code was wrong or already used, alike, or wasn't a code. For a six-digit code, <c>authentication.mfa.failed</c> was
-    /// written and the caller counts it (<see cref="MfaChallengeResult.Counted"/>); otherwise nothing was written.
+    /// The code was wrong or already used, alike, or wasn't a code; or (Story 6.7b) the assertion was refused. For a six-digit
+    /// code or a refused assertion, <c>authentication.mfa.failed</c> was written and the caller counts it
+    /// (<see cref="MfaChallengeResult.Counted"/>); otherwise (not a code, no assertion, no live challenge) nothing was written.
     /// </summary>
     Incorrect,
 
     /// <summary>
-    /// The challenge is retired: this code was its <see cref="MfaChallenge.MaxFailures"/>th wrong one (written and counted as
-    /// <see cref="Incorrect"/> is), or an earlier one was and nothing was checked, written or counted. No code completes this
-    /// transaction any more; the User starts signing in again.
+    /// The challenge is retired: this was its <see cref="MfaChallenge.MaxFailures"/>th failure, across every method (written and
+    /// counted as <see cref="Incorrect"/> is), or an earlier one was and nothing was checked, written or counted. Nothing completes
+    /// this transaction any more; the User starts signing in again.
     /// </summary>
     Exhausted,
 
@@ -40,11 +43,74 @@ public enum MfaChallengeStatus
 public static class MfaChallenge
 {
     /// <summary>
-    /// The wrong codes one transaction's challenge takes: the fifth retires it, as the fifth wrong email code spends that code,
-    /// so a guesser must sign in with the password again for each five guesses. Input that isn't six digits isn't counted.
+    /// The failures one transaction's challenge takes, across its methods (Story 6.7b: switching doesn't reset them): the fifth
+    /// retires it, as the fifth wrong email code spends that code, so a guesser must sign in with the password again for each
+    /// five guesses. Input that isn't six digits, and an assertion with no live challenge, isn't counted.
     /// </summary>
     public const int MaxFailures = 5;
 }
+
+/// <summary>
+/// The methods the MFA challenge asks for (Story 6.7b), as Hosted Login names them (the enrolment's names), and their steps.
+/// </summary>
+public static class MfaMethods
+{
+    /// <summary>A Passkey, user-verified: always allowed.</summary>
+    public const string Passkey = EnrolmentMethods.Passkey;
+
+    /// <summary>A security key: while the Tenant allows them.</summary>
+    public const string SecurityKey = EnrolmentMethods.SecurityKey;
+
+    /// <summary>An authenticator app: while the Tenant allows TOTP.</summary>
+    public const string Totp = EnrolmentMethods.Totp;
+
+    /// <summary>
+    /// The methods held, strongest first, the order the challenge asks for them and the picker lists them: Passkey, security key,
+    /// authenticator app.
+    /// </summary>
+    public static IReadOnlyList<string> Ordered(bool passkey, bool securityKey, bool totp)
+    {
+        List<string> methods = [];
+        if (passkey)
+        {
+            methods.Add(Passkey);
+        }
+
+        if (securityKey)
+        {
+            methods.Add(SecurityKey);
+        }
+
+        if (totp)
+        {
+            methods.Add(Totp);
+        }
+
+        return methods.AsReadOnly();
+    }
+
+    /// <summary>The step a method's challenge stands at, or null for a name that isn't a method.</summary>
+    public static string? StepOf(string? method) => method switch
+    {
+        Passkey => SignInSteps.MfaPasskey,
+        SecurityKey => SignInSteps.MfaSecurityKey,
+        Totp => SignInSteps.MfaTotp,
+        _ => null,
+    };
+}
+
+/// <summary>How "Try another method" or a choice at "Choose another method" ended (Story 6.7b).</summary>
+public enum MfaChoiceStatus
+{
+    /// <summary>The transaction moved to the picker or to the chosen method's step.</summary>
+    Moved,
+
+    /// <summary>The User doesn't hold the method, or the Tenant doesn't allow it: nothing was written.</summary>
+    Unavailable,
+}
+
+/// <summary>A choice's result (Story 6.7b): its status, and the transaction's step version and expiry after it.</summary>
+public sealed record MfaChoiceResult(MfaChoiceStatus Status, int StepVersion, DateTimeOffset ExpiresAt);
 
 /// <summary>
 /// A challenge code's result (Story 6.7a): its status, the transaction's step version and expiry after it, and the Session it
@@ -57,20 +123,73 @@ public sealed record MfaChallengeResult(
 /// <summary>
 /// Sign-in's second-factor challenge (Story 6.7a, FR-25, AD-29), each call one command in the caller's Tenant context, on a
 /// transaction that holds its User in place of a Session (<see cref="SignInTransaction.MfaUserId"/>) after the first factor under
-/// an MFA policy of Always. The authenticator app's code here; the method picker and WebAuthn challenges are Story 6.7b's.
+/// an MFA policy of Always. The authenticator app's code (Story 6.7a); from Story 6.7b, the method picker and the security key
+/// and Passkey challenges, each a second factor's assertion limited to the held User's own credentials of that kind.
 /// </summary>
 public interface IMfaChallenge
 {
     /// <summary>
     /// Whether the context Tenant's MFA policy would send <paramref name="userId"/> to this challenge after a first factor: the
-    /// policy is Always, it allows TOTP, and the User holds an authenticator app. The same question sign-in and sign-up ask, so
-    /// Session reuse refuses a Session without <c>mfa</c> only for a User who would be challenged. It writes nothing.
+    /// policy is Always and (Story 6.7b) the User holds a method the Tenant allows: a Passkey always, a security key or an
+    /// authenticator app while allowed. The same question sign-in and sign-up ask, so Session reuse refuses a Session without
+    /// <c>mfa</c> only for a User who would be challenged. It writes nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     Task<bool> ChallengesAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// "Verify" at "Enter your code" (<see cref="SignInTransaction.MfaPending"/>): <paramref name="code"/>, whitespace removed,
+    /// The methods the held User of <paramref name="transaction"/> may pass the challenge with (Story 6.7b): those they hold and
+    /// the Tenant allows, strongest first (<see cref="MfaMethods.Ordered"/>). Empty when the transaction holds no challenge. "Try
+    /// another method" shows only with two or more. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<IReadOnlyList<string>> MethodsAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// "Try another method" (<paramref name="method"/> null) or a row at "Choose another method" (Story 6.7b), from the MFA step
+    /// the transaction stands at: null moves to <see cref="SignInSteps.MfaChoice"/>, and a method the User holds and the Tenant
+    /// allows to its step (<see cref="MfaMethods.StepOf"/>), any pending assertion challenge dropped. Any other name is
+    /// <see cref="MfaChoiceStatus.Unavailable"/>, with nothing written. The failures so far stand.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at an MFA step. Nothing is written.</exception>
+    [StateChanging]
+    Task<MfaChoiceResult> ChooseAsync(CommandContext context, SignInTransaction transaction, string? method, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// "Use security key" or "Use passkey" (Story 6.7b): a fresh 32-byte challenge, stored as its SHA-256 for
+    /// 5 minutes in the Passkey offer's columns and replacing any earlier one, and the request options for a second factor's
+    /// assertion at <paramref name="relyingParty"/>: <c>allowCredentials</c> the held User's credentials of the step's kind, with
+    /// their transports, and user verification discouraged for a security key, required for a Passkey. Null, with nothing
+    /// written, when the User holds none of that kind any more.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at a security key or Passkey challenge. Nothing is written.</exception>
+    [StateChanging]
+    Task<WebAuthnRequestOptions?> BeginWebAuthnAsync(
+        CommandContext context, SignInTransaction transaction, WebAuthnRelyingParty relyingParty, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The browser's assertion at the security key or Passkey challenge (Story 6.7b), the transaction's row locked first. A
+    /// retired challenge is <see cref="MfaChallengeStatus.Exhausted"/>, unchecked, with nothing written. Otherwise the stored
+    /// challenge is consumed first; none, an expired one, or no readable <paramref name="assertion"/> is
+    /// <see cref="MfaChallengeStatus.Incorrect"/>, uncounted. The asserted credential must be the held User's own of the step's
+    /// kind, locked (the User's row, then the credential's); then the assertion is verified as a second factor's (user presence
+    /// always, user verification for a Passkey, a user handle only if given and then the User's) and its counter advanced by
+    /// compare-and-set. Any refusal there (another User's credential, the other kind, a failed ceremony) writes
+    /// <see cref="AuthenticationEvents.MfaFailed"/> and is counted, the <see cref="MfaChallenge.MaxFailures"/>th
+    /// <see cref="MfaChallengeStatus.Exhausted"/>. Verified, it completes as <see cref="VerifyTotpAsync"/>'s right code does.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at a security key or Passkey challenge. Nothing is written.</exception>
+    [StateChanging]
+    Task<MfaChallengeResult> FinishWebAuthnAsync(
+        CommandContext context,
+        SignInTransaction transaction,
+        WebAuthnRelyingParty relyingParty,
+        WebAuthnAssertion? assertion,
+        Secret<string>? presentedSession,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// "Verify" at "Enter your code" (<see cref="SignInTransaction.MfaStep"/> <see cref="SignInSteps.MfaTotp"/>): <paramref name="code"/>, whitespace removed,
     /// checked against the held User's authenticator app for the current RFC 6238 step or one either side, never one at or below
     /// the factor's last used step. Right, in the caller's one command: the factor's last used step recorded (an operational
     /// write), the User's hold and the database Connection checked, the Session started on the User's own Connection with

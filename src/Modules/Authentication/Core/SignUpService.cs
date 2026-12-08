@@ -95,7 +95,8 @@ internal sealed class SignUpService(
         """;
 
     // Story 6.7a: a User the Tenant's MFA policy sends to a second-factor challenge records no authentication and no Session:
-    // the transaction holds the User, and stands at "Enter your code". The same guards as RecordAuthenticated.
+    // the transaction holds the User, and stands at the challenge's first step (Story 6.7b: the strongest method held). The same
+    // guards as RecordAuthenticated.
     private const string RecordMfa =
         """
         UPDATE signin_transaction
@@ -103,7 +104,7 @@ internal sealed class SignUpService(
             step_version = step_version + 1, expires_at = @expires_at
         WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL
           AND @registered = ANY (completed_steps) AND NOT (@step = ANY (completed_steps)) AND NOT (@mfa = ANY (completed_steps))
-          AND signup_user_id = @user_id AND signup_credential_id = @credential_id
+          AND mfa_user_id IS NULL AND signup_user_id = @user_id AND signup_credential_id = @credential_id
         RETURNING step_version
         """;
 
@@ -531,8 +532,9 @@ internal sealed class SignUpService(
             return (SessionHold.Allowed, null, enrollingVersion, enrollingUntil, true, false);
         }
 
-        // Story 6.7a: under Always, a User who holds an authenticator app the Tenant allows passes its code first, with no Session.
-        if (await _mfa.ChallengesAsync(context, tenantId, userId, cancellationToken))
+        // Story 6.7a: under Always, a User who holds a method the Tenant allows passes its challenge first, with no Session (Story
+        // 6.7b: any method, the strongest asked for first).
+        if (await _mfa.FirstStepAsync(context, tenantId, userId, cancellationToken) is { } mfaStep)
         {
             var challengedUntil = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
             var challengedVersion = await StepAsync(
@@ -543,7 +545,7 @@ internal sealed class SignUpService(
                 ("tenant_id", tenantId),
                 ("id", transactionId),
                 ("step", SignInSteps.Authenticated),
-                ("mfa", SignInSteps.MfaTotp),
+                ("mfa", mfaStep),
                 ("registered", SignInSteps.Registered),
                 ("user_id", userId),
                 ("credential_id", credentialId),

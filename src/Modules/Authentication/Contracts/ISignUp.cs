@@ -118,8 +118,8 @@ public enum SignUpStatus
 
     /// <summary>
     /// As <see cref="Authenticated"/>, but the Tenant's MFA policy (Always) sends the User, who holds an authenticator app the
-    /// Tenant allows, to a second-factor challenge (Story 6.7a): no Session; the transaction holds the User at
-    /// <see cref="SignInSteps.MfaTotp"/>.
+    /// Tenant allows (Story 6.7b: any method it allows), to a second-factor challenge (Story 6.7a): no Session; the transaction
+    /// holds the User at the strongest method's step.
     /// </summary>
     MfaRequired,
 }
@@ -138,7 +138,7 @@ public sealed record SignUpResult(
 /// <see cref="PasskeyOffered"/> when the authentication recorded the Passkey offer, which the transaction now stands at. Story
 /// 6.5a: <see cref="EnrolmentRequired"/> when the Tenant's MFA policy sent the User to enrol a first Factor instead, with no
 /// Session; the transaction stands at <see cref="SignInSteps.EnrolmentChoice"/>. Story 6.7a: <see cref="MfaRequired"/> when it
-/// sent the User to a second-factor challenge instead, with no Session; the transaction stands at <see cref="SignInSteps.MfaTotp"/>.
+/// sent the User to a second-factor challenge instead, with no Session; the transaction stands at the strongest method's step.
 /// </summary>
 public sealed record ContinuedSignUp(
     int StepVersion,

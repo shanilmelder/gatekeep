@@ -38,12 +38,16 @@ export interface LoginData {
   passkeyOptions: PasskeyRequestOptions | null;
 }
 
-/** Story 6.3: Passkey sign-in's request options, as the server sends them with the challenge as base64url. None is listed. */
+/**
+ * Story 6.3: Passkey sign-in's request options, as the server sends them with the challenge as base64url. None is listed at
+ * Login. Story 6.7b: an MFA challenge's list the held User's credentials of the one kind, with their transports.
+ */
 export interface PasskeyRequestOptions {
   challenge: string;
   rpId: string;
   timeout: number;
   userVerification: string;
+  allowCredentials?: { type: string; id: string; transports: string[] }[];
 }
 
 /** The password policy the strength meter checks (Story 4.7). */
@@ -213,10 +217,35 @@ export interface EnrolmentTotpData {
   error: string | null;
 }
 
-/** "Enter your code"'s props (Story 6.7a): the MFA challenge's error code, or null. */
+/**
+ * "Enter your code"'s props (Story 6.7a): the MFA challenge's error code, or null. Story 6.7b: whether the User holds another
+ * method, which shows "Try another method".
+ */
 export interface MfaTotpData {
   tenant: string;
   error: string | null;
+  otherMethods: boolean;
+}
+
+/**
+ * Story 6.7b: "Use your security key"'s and "Use your passkey"'s props at the MFA challenge: an error's code, or null, whether
+ * the User holds another method, and the request options when the step answers their request, or null when it only shows the
+ * card.
+ */
+export interface MfaWebAuthnData {
+  tenant: string;
+  error: string | null;
+  otherMethods: boolean;
+  options: PasskeyRequestOptions | null;
+}
+
+/** A method the MFA challenge can ask for (Story 6.7b). */
+export type MfaMethod = 'passkey' | 'security_key' | 'totp';
+
+/** Story 6.7b: "Choose another method"'s props: the held User's methods, in the server's order. */
+export interface MfaChoiceData {
+  tenant: string;
+  methods: MfaMethod[];
 }
 
 /**
@@ -277,6 +306,9 @@ export type Step = StepMeta &
     | { step: 'enrolment_totp'; data: EnrolmentTotpData }
     | { step: 'enrolment_security_key'; data: EnrolmentSecurityKeyData }
     | { step: 'mfa_totp'; data: MfaTotpData }
+    | { step: 'mfa_security_key'; data: MfaWebAuthnData }
+    | { step: 'mfa_passkey'; data: MfaWebAuthnData }
+    | { step: 'mfa_choice'; data: MfaChoiceData }
   );
 
 type StepName = Step['step'];
@@ -385,6 +417,16 @@ export const ENROLMENT_TOTP_ERRORS: readonly string[] = Object.freeze(['code_inc
 /** "Enter your code"'s error codes (Story 6.7a): a wrong, reused or malformed code, alike, or the challenge's last wrong code. */
 export const MFA_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect', 'code_attempts_exhausted']);
 
+/**
+ * Story 6.7b: the security key challenge's error codes: a refused key (or an expired challenge), or the sign-in's last failure;
+ * and the Passkey challenge's.
+ */
+export const MFA_SECURITY_KEY_ERRORS: readonly string[] = Object.freeze(['security_key_failed', 'code_attempts_exhausted']);
+export const MFA_PASSKEY_ERRORS: readonly string[] = Object.freeze(['passkey_failed', 'code_attempts_exhausted']);
+
+/** Story 6.7b: the MFA methods this client has a row for; any other the server lists is left out. */
+export const MFA_METHODS: readonly MfaMethod[] = Object.freeze(['passkey', 'security_key', 'totp']);
+
 /** "Use your security key"'s error codes (Story 6.6): a key already set up, or any other refusal. */
 export const ENROLMENT_SECURITY_KEY_ERRORS: readonly string[] = Object.freeze(['security_key_registered', 'security_key_failed']);
 
@@ -490,16 +532,42 @@ const readPasskeyOptions = (value: unknown): PasskeyCreationOptions | undefined 
   };
 };
 
-/** Story 6.3: Passkey sign-in's request options, or undefined when any part doesn't fit. A listed credential doesn't. */
-const readPasskeyRequestOptions = (value: unknown): PasskeyRequestOptions | undefined => {
+/**
+ * Story 6.3: Passkey sign-in's request options, or undefined when any part doesn't fit. A listed credential doesn't. Story 6.7b:
+ * with `listed`, an MFA challenge's, which must list at least one credential, each well formed.
+ */
+const readPasskeyRequestOptions = (value: unknown, listed = false): PasskeyRequestOptions | undefined => {
   if (!isRecord(value)) return undefined;
   const rpId = text(value.rpId);
   const userVerification = text(value.userVerification);
   const timeout = typeof value.timeout === 'number' && Number.isInteger(value.timeout) && value.timeout > 0 ? value.timeout : undefined;
-  const none = value.allowCredentials === undefined || (Array.isArray(value.allowCredentials) && value.allowCredentials.length === 0);
-  return rpId === undefined || userVerification === undefined || timeout === undefined || !isBase64Url(value.challenge) || !none
-    ? undefined
-    : { challenge: value.challenge, rpId, timeout, userVerification };
+  if (rpId === undefined || userVerification === undefined || timeout === undefined || !isBase64Url(value.challenge)) return undefined;
+  if (!listed) {
+    const none = value.allowCredentials === undefined || (Array.isArray(value.allowCredentials) && value.allowCredentials.length === 0);
+    return none ? { challenge: value.challenge, rpId, timeout, userVerification } : undefined;
+  }
+  const allowed = value.allowCredentials;
+  if (
+    !Array.isArray(allowed) ||
+    allowed.length === 0 ||
+    !allowed.every(
+      (c) => isRecord(c) && c.type === 'public-key' && isBase64Url(c.id) && Array.isArray(c.transports) && c.transports.every((t) => typeof t === 'string'),
+    )
+  ) {
+    return undefined;
+  }
+  const allowCredentials = (allowed as { type: string; id: string; transports: string[] }[]).map((c) => ({ type: c.type, id: c.id, transports: [...c.transports] }));
+  return { challenge: value.challenge, rpId, timeout, userVerification, allowCredentials };
+};
+
+/** Story 6.7b: a security key or Passkey challenge's props, or undefined when they don't fit the screen. */
+const readMfaWebAuthn = (data: Record<string, unknown>, meta: StepMeta, errors: readonly string[]): MfaWebAuthnData | undefined => {
+  const tenant = text(data.tenant);
+  const error = knownCode(data.error, errors);
+  const otherMethods = data.otherMethods === true;
+  // A missing or null options is the card alone; options that don't fit are an unreadable step.
+  const options = data.options === undefined || data.options === null ? null : readPasskeyRequestOptions(data.options, true);
+  return tenant === undefined || error === undefined || options === undefined || !live(meta) ? undefined : { tenant, error, otherMethods, options };
 };
 
 /** Each step's props reader: undefined when the data, or the step's meta, doesn't fit the screen. */
@@ -653,7 +721,22 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
   mfa_totp: (data, meta) => {
     const tenant = text(data.tenant);
     const error = knownCode(data.error, MFA_TOTP_ERRORS);
-    return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error };
+    // Story 6.7b: only the server's true shows "Try another method".
+    const otherMethods = data.otherMethods === true;
+    return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error, otherMethods };
+  },
+  // Story 6.7b: the security key and Passkey challenges, on the live transaction, with their options when they answer them.
+  mfa_security_key: (data, meta) => readMfaWebAuthn(data, meta, MFA_SECURITY_KEY_ERRORS),
+  mfa_passkey: (data, meta) => readMfaWebAuthn(data, meta, MFA_PASSKEY_ERRORS),
+  // Story 6.7b: "Choose another method", on the live transaction: the methods this client has a row for, in order, once each.
+  // A list with none of them leaves nothing to choose, so it is unreadable.
+  mfa_choice: (data, meta) => {
+    const tenant = text(data.tenant);
+    if (tenant === undefined || !Array.isArray(data.methods) || !data.methods.every((method) => typeof method === 'string') || !live(meta)) return undefined;
+    const listed = data.methods as string[];
+    const known: readonly string[] = MFA_METHODS;
+    const methods = listed.filter((method, index): method is MfaMethod => known.includes(method) && listed.indexOf(method) === index);
+    return methods.length === 0 ? undefined : { tenant, methods };
   },
   // Story 6.6: "Use your security key", on the live transaction, with its options when it answers their request.
   enrolment_security_key: (data, meta) => {

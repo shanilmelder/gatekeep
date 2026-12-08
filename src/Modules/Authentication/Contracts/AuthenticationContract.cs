@@ -83,7 +83,7 @@ public static class AuthenticationContract
             enqueuer,
             gate ?? throw new ArgumentNullException(nameof(gate)),
             CreateEnrolmentGate(audit, time, enqueuer, custody),
-            CreateMfaChallengeGate(audit, custody));
+            CreateMfaChallengeGate(audit));
 
     /// <summary>
     /// Password sign-in through Hosted Login (Story 4.9) over the Kernel audit port. <paramref name="time"/> sets every
@@ -108,7 +108,7 @@ public static class AuthenticationContract
             enqueuer,
             gate ?? throw new ArgumentNullException(nameof(gate)),
             CreateEnrolmentGate(audit, time, enqueuer, custody),
-            CreateMfaChallengeGate(audit, custody));
+            CreateMfaChallengeGate(audit));
     }
 
     /// <summary>
@@ -164,23 +164,30 @@ public static class AuthenticationContract
             DirectoryContract.CreateDirectory(audit, time));
 
     /// <summary>
-    /// Sign-in's authenticator app challenge at Hosted Login (Story 6.7a) over the Kernel audit port: the stored seed decrypted
-    /// under the Tenant's <c>totp</c> key through <paramref name="custody"/>, the host's, only for the check; the Session started or
-    /// rotated through Sessions' own <c>ISessions</c>, after the User's hold and the database Connection are checked.
+    /// Sign-in's MFA challenge at Hosted Login (Story 6.7a) over the Kernel audit port: the stored seed decrypted under the
+    /// Tenant's <c>totp</c> key through <paramref name="custody"/>, the host's, only for the check; from Story 6.7b the method
+    /// picker and the security key and Passkey challenges, each a second factor's assertion verified by
+    /// <paramref name="verifier"/>, the host's stateless WebAuthn adapter; the Session started or rotated through Sessions' own
+    /// <c>ISessions</c>, after the User's hold and the database Connection are checked.
     /// </summary>
-    public static IMfaChallenge CreateMfaChallenge(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
+    public static IMfaChallenge CreateMfaChallenge(
+        IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody, IWebAuthnVerifier verifier) =>
         new MfaChallengeService(
             audit ?? throw new ArgumentNullException(nameof(audit)),
             time ?? throw new ArgumentNullException(nameof(time)),
             SessionsContract.CreateSessions(audit, time),
             IdentityContract.CreatePasskeys(audit),
             IdentityContract.CreateTotpFactors(audit, custody),
+            verifier ?? throw new ArgumentNullException(nameof(verifier)),
             CreateEnrolmentCompletion(audit, time, enqueuer, custody),
-            CreateMfaChallengeGate(audit, custody));
+            CreateMfaChallengeGate(audit));
 
-    /// <summary>Story 6.7a's gate: whether the Tenant's policy sends a User holding an allowed authenticator app to its challenge.</summary>
-    private static MfaChallengeGate CreateMfaChallengeGate(IAuditAppender audit, IKeyCustody? custody) =>
-        new(TenancyContract.CreateTenants(audit), IdentityContract.CreateTotpFactors(audit, custody));
+    /// <summary>
+    /// Story 6.7a's gate, from Story 6.7b for every method: whether the Tenant's policy sends a User holding an allowed method to
+    /// its challenge, and which step comes first.
+    /// </summary>
+    private static MfaChallengeGate CreateMfaChallengeGate(IAuditAppender audit) =>
+        new(TenancyContract.CreateTenants(audit), IdentityContract.CreatePasskeys(audit));
 
     private static EnrolmentGate CreateEnrolmentGate(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
         new(

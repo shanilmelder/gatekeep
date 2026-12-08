@@ -103,6 +103,16 @@ public static class TenantKeyedTypes
         ["Gatekeep.Modules.Protocol.Contracts.TotpLimits.Source"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.TotpLimits.TenantPolicy"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.TotpLimits.SourcePolicy"] = KeyScope.Tenant,
+        // Story 6.7b: refused security key and Passkey assertions at the MFA challenge, counted in each Tenant's own
+        // tenant_attempt rows, never by account or credential.
+        ["Gatekeep.Modules.Protocol.Contracts.MfaSecurityKeyLimits.Tenant"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.MfaSecurityKeyLimits.Source"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.MfaSecurityKeyLimits.TenantPolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.MfaSecurityKeyLimits.SourcePolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits.Tenant"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits.Source"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits.TenantPolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits.SourcePolicy"] = KeyScope.Tenant,
         // Story 4.11: password reset requests, counted in each Tenant's own tenant_attempt rows. The recipient key is an
         // address, counted for every address alike before any lookup, so it can't reveal an account.
         ["Gatekeep.Modules.Protocol.Contracts.PasswordResetLimits.Tenant"] = KeyScope.Tenant,

@@ -1,7 +1,8 @@
 // The browser's own WebAuthn API and nothing else (Story 6.1): the Passkey offer's options become the
 // PublicKeyCredentialCreationOptions navigator.credentials.create takes, and the credential it returns becomes the JSON
 // the server verifies; and for Passkey sign-in at Login (Story 6.3) the request options and the assertion get returns,
-// from autofill (conditional mediation) or the "Sign in with a passkey" sheet. Binary values cross as base64url with no
+// from autofill (conditional mediation) or the "Sign in with a passkey" sheet; and (Story 6.7b) a security key's or Passkey's
+// assertion at the MFA challenge. Binary values cross as base64url with no
 // padding. Hosted Login carries no WebAuthn library.
 
 import type { PasskeyCreationOptions, PasskeyRequestOptions } from './step';
@@ -95,14 +96,22 @@ export async function createWithSheet(options: PasskeyCreationOptions): Promise<
   };
 }
 
-/** Story 6.3: the server's request options, as navigator.credentials.get takes them. No credential is listed. */
+/**
+ * Story 6.3: the server's request options, as navigator.credentials.get takes them, with the user verification it asks for. No
+ * credential is listed at Login; (Story 6.7b) an MFA challenge lists the held User's credentials of its kind, with their
+ * transports.
+ */
 function requestOptions(options: PasskeyRequestOptions): PublicKeyCredentialRequestOptions {
   return {
     challenge: fromBase64Url(options.challenge),
     rpId: options.rpId,
     timeout: options.timeout,
     userVerification: options.userVerification as UserVerificationRequirement,
-    allowCredentials: [],
+    allowCredentials: (options.allowCredentials ?? []).map((c) => ({
+      type: 'public-key',
+      id: fromBase64Url(c.id),
+      ...(c.transports.length > 0 ? { transports: c.transports as AuthenticatorTransport[] } : {}),
+    })),
   };
 }
 

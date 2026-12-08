@@ -232,9 +232,49 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
     /// "Enter your code" (Story 6.7a): sign-in's authenticator app challenge after the first factor under Always, at
     /// <paramref name="stepVersion"/> with the transaction's CSRF token. <paramref name="error"/> is <see cref="MfaTotpErrors.Incorrect"/>
     /// after a wrong, reused or malformed code, alike, and <see cref="MfaTotpErrors.AttemptsExhausted"/> once the challenge is retired.
+    /// From Story 6.7b, <paramref name="otherMethods"/> shows "Try another method": the User holds two or more methods.
     /// </summary>
-    public static StepResponse MfaTotp(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null) =>
-        new(StepNames.MfaTotp, stepVersion, expiresInSeconds, new MfaTotpData(tenant, error), csrfToken);
+    public static StepResponse MfaTotp(
+        string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null, bool otherMethods = false) =>
+        new(StepNames.MfaTotp, stepVersion, expiresInSeconds, new MfaTotpData(tenant, error, otherMethods), csrfToken);
+
+    /// <summary>
+    /// "Use your security key" at the MFA challenge (Story 6.7b), at <paramref name="stepVersion"/> with the transaction's CSRF
+    /// token. <paramref name="options"/> are a second factor's request options when this answers a request for them, else null;
+    /// <paramref name="error"/> is <see cref="MfaSecurityKeyErrors.Failed"/> after a refused assertion, or
+    /// <see cref="MfaSecurityKeyErrors.AttemptsExhausted"/> once the challenge is retired; <paramref name="otherMethods"/> shows
+    /// "Try another method".
+    /// </summary>
+    public static StepResponse MfaSecurityKey(
+        string tenant,
+        int stepVersion,
+        int expiresInSeconds,
+        string csrfToken,
+        string? error = null,
+        bool otherMethods = false,
+        PasskeyRequestOptionsData? options = null) =>
+        new(StepNames.MfaSecurityKey, stepVersion, expiresInSeconds, new MfaWebAuthnData(tenant, error, otherMethods, options), csrfToken);
+
+    /// <summary>
+    /// "Use your passkey" at the MFA challenge (Story 6.7b), as <see cref="MfaSecurityKey"/>, its error
+    /// <see cref="MfaPasskeyErrors.Failed"/> or <see cref="MfaPasskeyErrors.AttemptsExhausted"/>.
+    /// </summary>
+    public static StepResponse MfaPasskey(
+        string tenant,
+        int stepVersion,
+        int expiresInSeconds,
+        string csrfToken,
+        string? error = null,
+        bool otherMethods = false,
+        PasskeyRequestOptionsData? options = null) =>
+        new(StepNames.MfaPasskey, stepVersion, expiresInSeconds, new MfaWebAuthnData(tenant, error, otherMethods, options), csrfToken);
+
+    /// <summary>
+    /// "Choose another method" (Story 6.7b): the methods the held User may pass the challenge with, strongest first, at
+    /// <paramref name="stepVersion"/> with the transaction's CSRF token. Never a method the User doesn't hold or the Tenant disallows.
+    /// </summary>
+    public static StepResponse MfaChoice(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, IReadOnlyList<string> methods) =>
+        new(StepNames.MfaChoice, stepVersion, expiresInSeconds, new MfaChoiceData(tenant, methods), csrfToken);
 
     /// <summary>
     /// "Use your security key" (Story 6.6): a security key's enrolment, at <paramref name="stepVersion"/> with the transaction's
@@ -335,6 +375,15 @@ public static class StepNames
 
     /// <summary>"Enter your code", sign-in's authenticator app challenge after the first factor under Always (Story 6.7a).</summary>
     public const string MfaTotp = "mfa_totp";
+
+    /// <summary>"Use your security key", sign-in's security key challenge after the first factor under Always (Story 6.7b).</summary>
+    public const string MfaSecurityKey = "mfa_security_key";
+
+    /// <summary>"Use your passkey", sign-in's Passkey challenge after the first factor under Always (Story 6.7b).</summary>
+    public const string MfaPasskey = "mfa_passkey";
+
+    /// <summary>"Choose another method", the MFA challenge's method picker (Story 6.7b).</summary>
+    public const string MfaChoice = "mfa_choice";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -458,6 +507,33 @@ public static class MfaTotpErrors
     public const string AttemptsExhausted = EnrolmentCodeErrors.AttemptsExhausted;
 }
 
+/// <summary>The errors "Use your security key" at the MFA challenge shows (Story 6.7b).</summary>
+public static class MfaSecurityKeyErrors
+{
+    /// <summary>"That key didn't work. Try again.": any refused assertion, an expired or missing challenge included.</summary>
+    public const string Failed = SecurityKeyErrors.Failed;
+
+    /// <summary>"Too many attempts. Try again later, or use another method.": the challenge took its last failure.</summary>
+    public const string AttemptsExhausted = EnrolmentCodeErrors.AttemptsExhausted;
+}
+
+/// <summary>The errors "Use your passkey" at the MFA challenge shows (Story 6.7b).</summary>
+public static class MfaPasskeyErrors
+{
+    /// <summary>"That passkey didn't work. Try again or use another method.": any refused assertion.</summary>
+    public const string Failed = PasskeyErrors.Failed;
+
+    /// <summary>"Too many attempts. Try again later, or use another method.": the challenge took its last failure.</summary>
+    public const string AttemptsExhausted = EnrolmentCodeErrors.AttemptsExhausted;
+}
+
+/// <summary>The code "Choose another method"'s refusal is sent as (Story 6.7b), with 400.</summary>
+public static class MfaChoiceErrors
+{
+    /// <summary>A method the User doesn't hold, or the Tenant doesn't allow: nothing was written.</summary>
+    public const string MethodUnavailable = "method_unavailable";
+}
+
 /// <summary>The code "Save your recovery codes"'s error is sent as (Story 6.2).</summary>
 public static class RecoveryCodesErrors
 {
@@ -485,7 +561,8 @@ public sealed record LoginData(string Tenant, string? Email, string? Error, bool
 /// <summary>
 /// Passkey sign-in's request options for <c>navigator.credentials.get</c> (Story 6.3), in WebAuthn's JSON form: the challenge
 /// base64url with no padding, the resolved Tenant's RP ID, user verification required and no credential listed, alike for
-/// every caller. Login carries them only in the answer to their own request, never in a page.
+/// every caller. Login carries them only in the answer to their own request, never in a page. From Story 6.7b also the MFA
+/// challenge's, which list the held User's credentials of one kind and ask user verification only of a Passkey.
 /// </summary>
 public sealed record PasskeyRequestOptionsData(string Challenge, string RpId, long Timeout, string UserVerification, IReadOnlyList<PasskeyCredentialData> AllowCredentials);
 
@@ -557,8 +634,21 @@ public sealed record EnrolmentChoiceData(string Tenant, IReadOnlyList<string> Me
 /// <summary>"Scan with your app"'s props (Story 6.5b): the Tenant's display name and an error's code, or null. Never the seed.</summary>
 public sealed record EnrolmentTotpData(string Tenant, string? Error);
 
-/// <summary>"Enter your code"'s props (Story 6.7a): the Tenant's display name and an error's code, or null. Never a code or seed.</summary>
-public sealed record MfaTotpData(string Tenant, string? Error);
+/// <summary>
+/// "Enter your code"'s props (Story 6.7a): the Tenant's display name and an error's code, or null. Never a code or seed. From
+/// Story 6.7b, whether "Try another method" shows.
+/// </summary>
+public sealed record MfaTotpData(string Tenant, string? Error, bool OtherMethods = false);
+
+/// <summary>
+/// "Use your security key"'s and "Use your passkey"'s props at the MFA challenge (Story 6.7b): the Tenant's display name, an
+/// error's code, or null, whether "Try another method" shows, and a second factor's request options when the step answers a
+/// request for them, else null.
+/// </summary>
+public sealed record MfaWebAuthnData(string Tenant, string? Error, bool OtherMethods, PasskeyRequestOptionsData? Options = null);
+
+/// <summary>"Choose another method"'s props (Story 6.7b): the held User's methods, strongest first, such as <c>passkey</c>.</summary>
+public sealed record MfaChoiceData(string Tenant, IReadOnlyList<string> Methods);
 
 /// <summary>
 /// "Use your security key"'s props (Story 6.6): the Tenant's display name, an error's code, or null, and the creation options when

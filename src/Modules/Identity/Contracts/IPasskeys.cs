@@ -17,6 +17,17 @@ public sealed record PasskeyAccount(Guid UserId, byte[] Handle, string? Email, I
 /// </summary>
 public sealed record PasskeySignInCredential(Guid CredentialRow, Guid UserId, byte[] PublicKey, uint SignCount, bool BackupEligible, byte[] UserHandle);
 
+/// <summary>
+/// The second-factor methods a User holds that the Tenant allows (Story 6.7b): a Passkey always, a security key only while the
+/// Tenant allows them, and an authenticator app only while it allows TOTP. Under an MFA policy of Always, the challenge asks for
+/// the strongest first, in the order Passkey, security key, authenticator app.
+/// </summary>
+public sealed record HeldMethods(bool Passkey, bool SecurityKey, bool Totp)
+{
+    /// <summary>Whether any is held.</summary>
+    public bool Any => Passkey || SecurityKey || Totp;
+}
+
 /// <summary>How storing a verified Passkey, or (Story 6.6) security key, ended (Story 6.1).</summary>
 public enum PasskeyAddStatus
 {
@@ -53,6 +64,38 @@ public interface IPasskeys
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     Task<bool> HoldsPasskeyOrFactorAsync(
         CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The methods the User <paramref name="userId"/> of the context's Tenant holds and the Tenant allows (Story 6.7b): a Passkey
+    /// always, a security key only while <paramref name="securityKeyAllowed"/>, an authenticator app (<c>totp_factor</c>) only
+    /// while <paramref name="totpAllowed"/>; none for an unknown, another Tenant's or a deleted User's credentials. The same
+    /// counting as <see cref="HoldsPasskeyOrFactorAsync"/>. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<HeldMethods> MethodsAsync(
+        CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The live User <paramref name="userId"/>'s credentials of <paramref name="kind"/> in the context's Tenant, with the
+    /// transports each reported, oldest first (Story 6.7b): the only ones a second factor's assertion lists. Empty for an
+    /// unknown, another Tenant's or a deleted User. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    /// <exception cref="ArgumentException">The kind isn't one.</exception>
+    Task<IReadOnlyList<WebAuthnCredentialDescriptor>> CredentialsAsync(
+        CommandContext context, Guid userId, WebAuthnCredentialUse kind, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The credential whose ID is <paramref name="credentialId"/>, for a second factor's assertion (Story 6.7b): only when it is
+    /// the live User <paramref name="userId"/>'s own and of <paramref name="kind"/>. The User's row, then the credential's, are
+    /// locked <c>FOR UPDATE</c>, in the order <see cref="LockForSignInAsync"/> takes them, until the caller's transaction ends.
+    /// Null for an ID that is empty or over 1,023 bytes, another User's or another Tenant's credential, one of the other kind,
+    /// or a deleted User. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    /// <exception cref="ArgumentException">The kind isn't one.</exception>
+    Task<PasskeySignInCredential?> LockForSecondFactorAsync(
+        CommandContext context, Guid userId, byte[] credentialId, WebAuthnCredentialUse kind, CancellationToken cancellationToken);
 
     /// <summary>
     /// Stores <paramref name="credential"/>, which the caller verified, as a credential of <paramref name="kind"/> of the live

@@ -14,8 +14,14 @@
 // browser's excluded-credential answer and the server's both showing "This key is already set up.", and any other failure
 // "That key didn't work. Try again.". Story 6.7a: "Enter your code", the authenticator app challenge after the password: its
 // copy and `code-input`, an empty field sending nothing, a wrong code showing "That code is incorrect.", a code over the limit
-// the limited answer, and the right one following the redirect.
+// the limited answer, and the right one following the redirect. Story 6.7b: the security key and Passkey challenges and "Choose
+// another method": "Use your security key" with its options asked for ahead, listing only the User's key, a virtual roaming key
+// holding it asserting with no user verification and following the redirect, a cancelled sheet staying with no error and any
+// other failure "That key didn't work. Try again."; "Try another method" only for a User holding another method, leading to
+// "Choose another method" with the held methods in order (one the client has no row for left out), and a row leading to that
+// method's challenge; and "Use your passkey"'s copy.
 
+import { generateKeyPairSync } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type CDPSession, type Page, type Request } from '@playwright/test';
 import { watchCsp } from './csp-watch';
@@ -63,6 +69,14 @@ const text = {
   mfaTitle: 'Enter your code',
   mfaBody: 'Enter the 6-digit code from your authenticator app.',
   mfaVerify: 'Verify',
+  mfaTryAnother: 'Try another method',
+  mfaChoiceTitle: 'Choose another method',
+  mfaSecurityKeyTitle: 'Use your security key',
+  mfaSecurityKeyBody: 'Insert your key and touch it when it flashes.',
+  mfaSecurityKeyUse: 'Use security key',
+  mfaPasskeyTitle: 'Use your passkey',
+  mfaPasskeyBody: 'Confirm with your fingerprint, face or screen lock.',
+  mfaPasskeyUse: 'Use passkey',
   genericErrorTitle: 'Something went wrong',
 };
 
@@ -84,6 +98,9 @@ const SECURITY_KEY_CSRF = 'fixture-csrf-security-key';
 const SECURITY_KEY_CHALLENGE = Buffer.alloc(32, 8).toString('base64url');
 const MFA_TOTP_CSRF = 'fixture-csrf-mfa-totp';
 const MFA_CODE = '246802';
+const MFA_SECURITY_KEY_CSRF = 'fixture-csrf-mfa-security-key';
+const MFA_KEY_CHALLENGE = Buffer.alloc(32, 10).toString('base64url');
+const MFA_KEY_CREDENTIAL = Buffer.alloc(16, 12);
 
 const card = (page: Page) => page.locator('[data-hosted-card]');
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -163,6 +180,35 @@ async function sheetEndsWith(page: Page, name: string) {
       value: () => Promise.reject(new DOMException('The sheet ended.', errorName)),
     });
   }, name);
+}
+
+/** Story 6.7b: the browser's sheet for an assertion ending as `name` does, before the page's scripts run. */
+async function assertionEndsWith(page: Page, name: string) {
+  await page.addInitScript((errorName) => {
+    Object.defineProperty(navigator.credentials, 'get', {
+      configurable: true,
+      value: () => Promise.reject(new DOMException('The sheet ended.', errorName)),
+    });
+  }, name);
+}
+
+/**
+ * Story 6.7b: a virtual roaming key over USB with no resident key or user verification, presenting automatically, holding the
+ * User's security key the stubbed options list (not discoverable, so it returns no user handle).
+ */
+async function addHeldSecurityKey(page: Page) {
+  const { cdp, id } = await addSecurityKey(page);
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  await cdp.send('WebAuthn.addCredential', {
+    authenticatorId: id,
+    credential: {
+      credentialId: MFA_KEY_CREDENTIAL.toString('base64'),
+      isResidentCredential: false,
+      rpId: 'localhost',
+      privateKey: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
+      signCount: 0,
+    },
+  });
 }
 
 /** The required offer's card: the copy, Create passkey, and no "Not now". */
@@ -752,6 +798,116 @@ for (const scheme of ['light', 'dark'] as const) {
       await card(page).getByRole('button', { name: text.mfaVerify, exact: true }).click();
       expect((await limited).status()).toBe(429);
       await expect(heading(page)).toHaveText(text.genericErrorTitle);
+      await expectAxe(page);
+    });
+  });
+
+  test.describe(`The security key and Passkey challenges in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    test('"Use your security key": its icon, copy and "Try another method", its options asked for ahead listing only the User\'s key', async ({ page }) => {
+      const options = apiPost(page, '/login/api/mfa/security-key/options');
+      const response = await open(page, 'mfa_security_key');
+      expect(response.status()).toBe(200);
+
+      await expect(heading(page)).toHaveText(text.mfaSecurityKeyTitle);
+      await expect(card(page)).toContainText(text.mfaSecurityKeyBody);
+      await expect(page.getByTestId('security-key-icon')).toBeVisible();
+      await expect(card(page).getByRole('button', { name: text.mfaSecurityKeyUse })).toBeVisible();
+      await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toBeVisible();
+      await expect(page).toHaveTitle(`${text.mfaSecurityKeyTitle} – ${TENANT}`);
+      const request = await options;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 3 });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(MFA_SECURITY_KEY_CSRF);
+      await expectAxe(page);
+    });
+
+    test('A User holding only a key sees no "Try another method"', async ({ page }) => {
+      await open(page, 'mfa_security_key_only');
+      await expect(heading(page)).toHaveText(text.mfaSecurityKeyTitle);
+      await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toHaveCount(0);
+      await expect(page.getByTestId('mfa-try-another')).toHaveCount(0);
+    });
+
+    test('The User\'s key asserts with no user verification and the redirect is followed', async ({ page }) => {
+      await addHeldSecurityKey(page);
+      const options = page.waitForResponse((response) => isApi('/login/api/mfa/security-key/options')(response.request()));
+      await open(page, 'mfa_security_key');
+      await options;
+      const asserted = apiPost(page, '/login/api/mfa/security-key');
+      await card(page).getByRole('button', { name: text.mfaSecurityKeyUse }).click();
+      const request = await asserted;
+      const body = request.postDataJSON();
+      expect(body.stepVersion).toBe(3);
+      expect(body.credential.rawId).toBe(MFA_KEY_CREDENTIAL.toString('base64url'));
+      const client = JSON.parse(Buffer.from(body.credential.response.clientDataJSON, 'base64url').toString('utf8'));
+      expect(client.type).toBe('webauthn.get');
+      expect(client.challenge).toBe(MFA_KEY_CHALLENGE);
+      // A key holding no discoverable credential returns no user handle; the server knows the User from the transaction.
+      expect(body.credential.response.userHandle).toBeNull();
+      expect(request.headers()['x-gatekeep-csrf']).toBe(MFA_SECURITY_KEY_CSRF);
+      await page.waitForURL((url) => url.pathname === '/login/' && url.searchParams.get('fixture') === 'generic_error');
+      await expect(heading(page)).toHaveText(text.genericErrorTitle);
+    });
+
+    test('A cancelled sheet stays with no error and sends nothing; any other failure shows "That key didn\'t work. Try again."', async ({ page }) => {
+      await assertionEndsWith(page, 'NotAllowedError');
+      const options = page.waitForResponse((response) => isApi('/login/api/mfa/security-key/options')(response.request()));
+      await open(page, 'mfa_security_key');
+      await options;
+      const seen = fetches(page);
+      await card(page).getByRole('button', { name: text.mfaSecurityKeyUse }).click();
+      await expect(heading(page)).toHaveText(text.mfaSecurityKeyTitle);
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      // The card shown again asks for fresh options, as the challenge was spent, but never posts an assertion.
+      await page.waitForTimeout(300);
+      expect(seen.filter((request) => new URL(request.url()).pathname === '/login/api/mfa/security-key')).toEqual([]);
+      await expect(page).toHaveTitle(`${text.mfaSecurityKeyTitle} – ${TENANT}`);
+    });
+
+    test('A failed sheet shows "That key didn\'t work. Try again."', async ({ page }) => {
+      await assertionEndsWith(page, 'SecurityError');
+      const options = page.waitForResponse((response) => isApi('/login/api/mfa/security-key/options')(response.request()));
+      await open(page, 'mfa_security_key');
+      await options;
+      await card(page).getByRole('button', { name: text.mfaSecurityKeyUse }).click();
+      await expect(page.getByTestId('mfa-security-key-error')).toHaveText(text.securityKeyFailed);
+      await expect(page).toHaveTitle(`Error: ${text.mfaSecurityKeyTitle} – ${TENANT}`);
+      await expectAxe(page);
+    });
+
+    test('"Try another method" lists the held methods in order; a row leads to that method\'s challenge', async ({ page }) => {
+      await open(page, 'mfa_security_key');
+      const choose = apiPost(page, '/login/api/mfa/choose');
+      await card(page).getByRole('button', { name: text.mfaTryAnother }).click();
+      expect((await choose).postDataJSON()).toEqual({ stepVersion: 3, method: null });
+
+      await expect(heading(page)).toHaveText(text.mfaChoiceTitle);
+      await expect(page).toHaveTitle(`${text.mfaChoiceTitle} – ${TENANT}`);
+      // One row per method, in order; the method this client has no row for is left out.
+      const rows = card(page).getByRole('button');
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(0)).toHaveAccessibleName(new RegExp(`^${text.passkeyRow}\\s*${text.passkeyRowSubtitle}$`));
+      await expect(rows.nth(1)).toHaveAccessibleName(new RegExp(`^${text.securityKeyRow}\\s*${text.securityKeyRowSubtitle}$`));
+      await expect(rows.nth(2)).toHaveAccessibleName(new RegExp(`^${text.totpRow}\\s*${text.totpRowSubtitle}$`));
+      await expectAxe(page);
+
+      const chosen = apiPost(page, '/login/api/mfa/choose');
+      await rows.nth(2).click();
+      expect((await chosen).postDataJSON()).toEqual({ stepVersion: 4, method: 'totp' });
+      await expect(heading(page)).toHaveText(text.mfaTitle);
+      await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toBeVisible();
+      await expectAxe(page);
+    });
+
+    test('"Use your passkey": its copy and "Try another method"', async ({ page }) => {
+      const response = await open(page, 'mfa_passkey');
+      expect(response.status()).toBe(200);
+      await expect(heading(page)).toHaveText(text.mfaPasskeyTitle);
+      await expect(card(page)).toContainText(text.mfaPasskeyBody);
+      await expect(card(page).getByRole('button', { name: text.mfaPasskeyUse })).toBeVisible();
+      await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toBeVisible();
+      await expect(page).toHaveTitle(`${text.mfaPasskeyTitle} – ${TENANT}`);
       await expectAxe(page);
     });
   });

@@ -194,6 +194,9 @@ public sealed class TenantKeyedTypeTests
         "Gatekeep.Modules.Protocol.Contracts.EmailCodeLimits",
         // Story 6.5b: and wrong authenticator app codes.
         "Gatekeep.Modules.Protocol.Contracts.TotpLimits",
+        // Story 6.7b: and refused security key and Passkey assertions at the MFA challenge.
+        "Gatekeep.Modules.Protocol.Contracts.MfaSecurityKeyLimits",
+        "Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits",
         "Gatekeep.Modules.Notifications.Contracts.NotificationsContract",
     ];
 

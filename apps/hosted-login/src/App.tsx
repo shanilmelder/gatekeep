@@ -11,7 +11,10 @@ import {
   postExtend,
   postIdentifier,
   postLogout,
+  postMfaChoose,
   postMfaTotp,
+  postMfaWebAuthn,
+  postMfaWebAuthnOptions,
   postNewLink,
   postPasskey,
   postPasskeyOptions,
@@ -37,7 +40,7 @@ import {
 import { useExpiry } from './expiry';
 import { LOGIN_PATH, forgetQuery, go, goBack, leaveForApplication, queryToken } from './navigate';
 import { downloadRecoveryCodes, onPageLifecycle } from './recoveryCodes';
-import { invalidStep, type EnrolmentMethod, type Step } from './step';
+import { invalidStep, type EnrolmentMethod, type MfaMethod, type Step } from './step';
 import { StepScreen, isFailed } from './StepScreen';
 import {
   conditionalMediationAvailable,
@@ -64,6 +67,9 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
   'enrolment_totp',
   'enrolment_security_key',
   'mfa_totp',
+  'mfa_security_key',
+  'mfa_passkey',
+  'mfa_choice',
 ]);
 
 /**
@@ -170,20 +176,32 @@ export function App({ initial }: { initial: Step }) {
 
   // Story 6.1: options for the card on screen, fetched ahead, and again for each card shown after a cancel or a failure,
   // since every create consumes the challenge. An answer for a card since replaced is dropped. Story 6.6: "Use your security
-  // key"'s options alike, so its sheet also opens within the click's activation.
+  // key"'s options alike, so its sheet also opens within the click's activation; and (Story 6.7b) the MFA challenge's security
+  // key and Passkey request options.
   useEffect(() => {
     prefetched.current = null;
-    if ((step.step !== 'passkey' && step.step !== 'enrolment_security_key') || step.csrfToken === null || step.data.options !== null) return;
+    if (
+      (step.step !== 'passkey' && step.step !== 'enrolment_security_key' && step.step !== 'mfa_security_key' && step.step !== 'mfa_passkey') ||
+      step.csrfToken === null ||
+      step.data.options !== null
+    )
+      return;
     const forShown = shownCount.current;
     const shownStep = step.step;
-    const fetchOptions = shownStep === 'passkey' ? postPasskeyOptions : postEnrolmentSecurityKeyOptions;
+    const fetchOptions =
+      shownStep === 'passkey'
+        ? postPasskeyOptions
+        : shownStep === 'enrolment_security_key'
+          ? postEnrolmentSecurityKeyOptions
+          : (stepVersion: number, csrfToken: string, tenant: string) =>
+              postMfaWebAuthnOptions(shownStep === 'mfa_security_key' ? 'security_key' : 'passkey', stepVersion, csrfToken, tenant);
     let current = true;
     void fetchOptions(step.stepVersion, step.csrfToken, step.data.tenant).then((offer) => {
       if (
         current &&
         shownCount.current === forShown &&
         offer.step === shownStep &&
-        (offer.step === 'passkey' || offer.step === 'enrolment_security_key') &&
+        (offer.step === 'passkey' || offer.step === 'enrolment_security_key' || offer.step === 'mfa_security_key' || offer.step === 'mfa_passkey') &&
         offer.data.options !== null &&
         offer.csrfToken !== null
       )
@@ -607,6 +625,55 @@ export function App({ initial }: { initial: Step }) {
     finish(await postEnrolmentSecurityKey(offered.stepVersion, credential, offered.csrfToken, offered.data.tenant));
   }
 
+  /**
+   * Story 6.7b: "Use security key" or "Use passkey" at the MFA challenge, as "Use security key" works at enrolment: the browser's
+   * sheet opens at once with the request options fetched ahead, or after an options request, listing only the User's credentials
+   * of that kind, and the sheet and the assertion are one action. A cancelled sheet returns to the card with no error and sends
+   * nothing; any other failure of the sheet shows the step's failed error, also sending nothing.
+   */
+  async function onMfaWebAuthnUse() {
+    if ((step.step !== 'mfa_security_key' && step.step !== 'mfa_passkey') || step.csrfToken === null || inFlight.current) return;
+    const shownStep = step.step;
+    const kind = shownStep === 'mfa_security_key' ? 'security_key' : 'passkey';
+    const failedError = shownStep === 'mfa_security_key' ? 'security_key_failed' : 'passkey_failed';
+    inFlight.current = true;
+    const sentOn = shownCount.current;
+    setPending(true);
+    const finish = (next: Step) => {
+      setPending(false);
+      inFlight.current = false;
+      if (shownCount.current === sentOn) show(next);
+    };
+
+    // No await before the sheet when options are ready: it must open within the click's user activation.
+    const ready = prefetched.current;
+    prefetched.current = null;
+    const offered =
+      ready !== null && ready.shown === sentOn && Date.now() - ready.at < PASSKEY_OPTIONS_LIFE_MS
+        ? ready.offer
+        : await postMfaWebAuthnOptions(kind, step.stepVersion, step.csrfToken, step.data.tenant);
+    if (offered.step !== shownStep || (offered.step !== 'mfa_security_key' && offered.step !== 'mfa_passkey') || offered.data.options === null || offered.csrfToken === null) {
+      finish(offered);
+      return;
+    }
+
+    const card = (error: string | null): Step => ({ ...offered, data: { ...offered.data, options: null, error } });
+    let credential: PasskeyAssertion | null;
+    try {
+      credential = await getWithSheet(offered.data.options, new AbortController().signal);
+    } catch (error) {
+      finish(card(isCancelled(error) ? null : failedError));
+      return;
+    }
+
+    if (credential === null) {
+      finish(card(failedError));
+      return;
+    }
+
+    finish(await postMfaWebAuthn(kind, offered.stepVersion, credential, offered.csrfToken, offered.data.tenant));
+  }
+
   /** Story 6.3: ends a Passkey sign-in begun on the card shown at `sentOn`, showing its answer unless a newer step replaced it. */
   function endPasskey(sentOn: number, next: Step) {
     setPending(false);
@@ -746,6 +813,20 @@ export function App({ initial }: { initial: Step }) {
     void send(() => postMfaTotp(stepVersion, typed, csrfToken, step.data.tenant));
   }
 
+  /** Story 6.7b: "Try another method" at an MFA challenge: "Choose another method". */
+  function onMfaTryAnother() {
+    if ((step.step !== 'mfa_totp' && step.step !== 'mfa_security_key' && step.step !== 'mfa_passkey') || step.csrfToken === null || inFlight.current) return;
+    const { stepVersion, csrfToken } = step;
+    void send(() => postMfaChoose(stepVersion, null, csrfToken, step.data.tenant));
+  }
+
+  /** Story 6.7b: a row at "Choose another method": that method's challenge. */
+  function onMfaChoose(method: MfaMethod) {
+    if (step.step !== 'mfa_choice' || step.csrfToken === null) return;
+    const { stepVersion, csrfToken } = step;
+    void send(() => postMfaChoose(stepVersion, method, csrfToken, step.data.tenant));
+  }
+
   /** Story 6.5a: a Factor choice's row. */
   function onChooseMethod(method: EnrolmentMethod) {
     if (step.step !== 'enrolment_choice' || step.csrfToken === null) return;
@@ -815,6 +896,9 @@ export function App({ initial }: { initial: Step }) {
     totpSetup,
     onTotpVerify,
     onMfaTotpVerify,
+    onMfaTryAnother,
+    onMfaChoose,
+    onMfaWebAuthnUse: () => void onMfaWebAuthnUse(),
     onSecurityKeyUse: () => void onSecurityKeyUse(),
     stayed,
     pending,

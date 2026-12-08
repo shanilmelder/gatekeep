@@ -57,9 +57,17 @@ internal sealed class TokenEndpointServices(
     IEnrolment? enrolment = null,
     EmailCodeLimits? emailCodeLimits = null,
     TotpLimits? totpLimits = null,
-    ISecurityKeyEnrolment? securityKeyEnrolment = null)
+    ISecurityKeyEnrolment? securityKeyEnrolment = null,
+    MfaSecurityKeyLimits? mfaSecurityKeyLimits = null,
+    MfaPasskeyLimits? mfaPasskeyLimits = null)
 {
-    /// <summary>Sign-in's authenticator app challenge at "Enter your code" (Story 6.7a).</summary>
+    /// <summary>The limits refused security key assertions at the MFA challenge count under (Story 6.7b).</summary>
+    public MfaSecurityKeyLimits MfaSecurityKeyLimits { get; } = mfaSecurityKeyLimits ?? MfaSecurityKeyLimits.Default;
+
+    /// <summary>The limits refused Passkey assertions at the MFA challenge count under (Story 6.7b).</summary>
+    public MfaPasskeyLimits MfaPasskeyLimits { get; } = mfaPasskeyLimits ?? MfaPasskeyLimits.Default;
+
+    /// <summary>Sign-in's MFA challenge: the authenticator app (Story 6.7a), the picker, security key and Passkey (Story 6.7b).</summary>
     public IMfaChallenge MfaChallenge { get; } = mfaChallenge ?? throw new ArgumentNullException(nameof(mfaChallenge));
 
     /// <summary>A security key's enrolment at "Use your security key" (Story 6.6).</summary>

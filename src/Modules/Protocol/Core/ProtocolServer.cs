@@ -54,6 +54,8 @@ internal static class ProtocolServer
         services.TryAddSingleton(PasskeySignInLimits.Default);
         services.TryAddSingleton(EmailCodeLimits.Default);
         services.TryAddSingleton(TotpLimits.Default);
+        services.TryAddSingleton(MfaSecurityKeyLimits.Default);
+        services.TryAddSingleton(MfaPasskeyLimits.Default);
 
         // Story 4.9: the one hashing gate this instance holds, shared by sign-up and sign-in.
         services.TryAddSingleton(provider => AuthenticationContract.CreatePasswordHashGate(
@@ -77,12 +79,14 @@ internal static class ProtocolServer
                 provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetRequiredService<IPasswordHashGate>(),
                 provider.GetService<IKeyCustody>()),
-            // Story 6.7a: sign-in's authenticator app challenge, decrypting the stored seed through the host's custody.
+            // Story 6.7a: sign-in's authenticator app challenge, decrypting the stored seed through the host's custody. Story
+            // 6.7b: and its security key and Passkey challenges, verified by the host's stateless WebAuthn adapter.
             AuthenticationContract.CreateMfaChallenge(
                 provider.GetRequiredService<IAuditAppender>(),
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
-                provider.GetService<IKeyCustody>()),
+                provider.GetService<IKeyCustody>(),
+                provider.GetRequiredService<IWebAuthnVerifier>()),
             provider.GetService<ILoggerFactory>(),
             provider.GetRequiredService<SignUpLimits>(),
             // Story 4.9: password sign-in, through the same gate, and its limits. Story 6.5a: an enrolment's email code through
@@ -143,7 +147,10 @@ internal static class ProtocolServer
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetRequiredService<IWebAuthnVerifier>(),
-                provider.GetService<IKeyCustody>())));
+                provider.GetService<IKeyCustody>()),
+            // Story 6.7b: the limits refused security key and Passkey assertions at the MFA challenge count under.
+            provider.GetRequiredService<MfaSecurityKeyLimits>(),
+            provider.GetRequiredService<MfaPasskeyLimits>()));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

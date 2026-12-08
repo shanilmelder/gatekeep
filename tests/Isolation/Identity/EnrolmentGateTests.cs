@@ -44,8 +44,9 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
     }
 
     [Fact]
-    public async Task Under_Always_a_User_who_holds_a_Passkey_signs_in_as_before()
+    public async Task Under_Always_a_User_who_holds_a_Passkey_needs_no_enrolment_and_is_challenged_for_it()
     {
+        // Story 6.7b: the Passkey holder is held at "Use your passkey", with no Session, rather than signed in after the password.
         var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
         var (user, _) = await flow.AddPasswordUserAsync(Email);
         await EnrolmentFlow.AddPasskeyRowAsync(flow, user);
@@ -55,8 +56,8 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
         var (_, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email);
         using var _ = step;
 
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
-        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd']::text[]"));
+        Assert.Equal(StepNames.MfaPasskey, SignUpFlow.Name(step));
+        Assert.Equal(0L, await flow.RowsAsync("user_session", $"user_id = '{user}'"));
         Assert.Equal(0L, await flow.RowsAsync("email_code"));
         Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
     }
@@ -76,7 +77,9 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
         var (_, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email);
         using var _ = step;
 
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
+        // Story 6.7b: no enrolment, but the Passkey's challenge, alone: no other method is allowed to pick instead.
+        Assert.Equal(StepNames.MfaPasskey, SignUpFlow.Name(step));
+        Assert.False(SignUpFlow.Data(step).GetProperty("otherMethods").GetBoolean());
         Assert.Equal(0L, await flow.RowsAsync("email_code"));
         Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
     }

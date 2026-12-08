@@ -334,6 +334,8 @@ internal static class CanaryFlows
         new("protocol.security_key_enrolment", [], SecurityKeyEnrolmentAsync),
         // Story 6.7a: the MFA challenge after a password sign-in under Always: an authenticator app's code starts the Session.
         new("protocol.mfa_totp", [], MfaTotpChallengeAsync),
+        // Story 6.7b: the MFA challenge for a security key: "Try another method", the picker, the key's options and assertion.
+        new("protocol.mfa_security_key", [], MfaSecurityKeyChallengeAsync),
         // Story 4.11: a password reset, its link and the new password, through Hosted Login's own routes.
         new("protocol.password_reset", [], PasswordResetAsync),
         // Story 4.13: RP-Initiated Logout, its confirmation and "Log out", through the end-session endpoint and Hosted Login.
@@ -2846,6 +2848,84 @@ internal static class CanaryFlows
         Assert.False(alone.IsMatch(captured.Text), "A TOTP code reached the Hosted log.");
         Assert.False(alone.IsMatch(responses.ToString()), "A TOTP code reached a Hosted Login response.");
 
+        Assert.Equal(failing ? 1L : 0L, await flow.EventsAsync(Identity.MfaFlow.FailedEvent));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd','mfa']::text[]"));
+    }
+
+    /// <summary>
+    /// Story 6.7b: a password sign-in under Always for a User holding a Passkey, a security key and an authenticator app, held at
+    /// "Use your passkey"; "Try another method", the security key's row, its options and its assertion, through Hosted Login's own
+    /// routes. The assertion holds only public material, so the planted values are the password, the client secret and the new
+    /// Session's cookie. Failing, a first assertion signed by another key is refused with <c>security_key_failed</c> and logged as
+    /// authentication.mfa.failed.
+    /// </summary>
+    private static async Task MfaSecurityKeyChallengeAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const string hostA = "canary-a.mfa-key.test";
+        const string hostB = "canary-b.mfa-key.test";
+        const string email = "canary.mfa-key@example.test";
+
+        var flow = await Identity.SignUpFlow.CreateAsync(context.Postgres, context.Bao, hostA, hostB);
+        run.Database = flow.Database.Name;
+        run.Plant("role-password", PostgresFixture.Password);
+        run.Plant("client-secret", flow.Flow.ClientA.Secret);
+        var password = run.Plant("mfa-key-password");
+        var (user, _) = await flow.AddPasswordUserAsync(email, await Gatekeep.Modules.Authentication.Contracts.AuthenticationContract.HashPasswordAsync(
+            new Gatekeep.Kernel.Secrets.Secret<string>(password.Value)));
+        await Identity.EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+        using var passkey = await Identity.MfaWebAuthnFlow.AddAsync(flow, user, "passkey");
+        using var key = await Identity.MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+
+        var captured = new CapturedConsole();
+        var responses = new StringBuilder();
+        var time = new Identity.MidStepTime();
+        await using (var host = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, time: time, logging: logging =>
+        {
+            logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
+            logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
+            logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
+        }))
+        {
+            await Identity.MfaFlow.AddFactorAsync(flow, host, user);
+            var browser = await flow.BeginAsync(host, hostA);
+            using var step = await browser.IdentifyAsync(email);
+            using var challenge = await browser.LogInAsync(step, password.Value);
+            responses.AppendLine(challenge.RootElement.GetRawText());
+            Assert.Equal("mfa_passkey", challenge.RootElement.GetProperty("step").GetString());
+
+            using var choice = await Identity.MfaWebAuthnFlow.ChooseAsync(browser, challenge, null);
+            responses.AppendLine(choice.RootElement.GetRawText());
+            Assert.Equal("mfa_choice", choice.RootElement.GetProperty("step").GetString());
+            using var security = await Identity.MfaWebAuthnFlow.ChooseAsync(browser, choice, "security_key");
+            responses.AppendLine(security.RootElement.GetRawText());
+            Assert.Equal("mfa_security_key", security.RootElement.GetProperty("step").GetString());
+
+            if (failing)
+            {
+                using var options = await Identity.MfaWebAuthnFlow.OptionsAsync(
+                    browser, security, Gatekeep.Modules.Protocol.Contracts.ProtocolContract.MfaSecurityKeyOptionsPath);
+                responses.AppendLine(options.RootElement.GetRawText());
+                using var refused = await Identity.MfaWebAuthnFlow.AssertAsync(
+                    browser, options, Gatekeep.Modules.Protocol.Contracts.ProtocolContract.MfaSecurityKeyPath,
+                    key.Assert(Identity.MfaWebAuthnFlow.Options(options), browser.Http.Origin, new Admins.AssertionTweaks { OtherKey = true, OmitUserHandle = true }));
+                responses.AppendLine(refused.RootElement.GetRawText());
+                Assert.Equal("security_key_failed", refused.RootElement.GetProperty("data").GetProperty("error").GetString());
+            }
+
+            using var fresh = await Identity.MfaWebAuthnFlow.OptionsAsync(
+                browser, security, Gatekeep.Modules.Protocol.Contracts.ProtocolContract.MfaSecurityKeyOptionsPath);
+            responses.AppendLine(fresh.RootElement.GetRawText());
+            using var redirect = await Identity.MfaWebAuthnFlow.AssertAsync(
+                browser, fresh, Gatekeep.Modules.Protocol.Contracts.ProtocolContract.MfaSecurityKeyPath,
+                key.Assert(Identity.MfaWebAuthnFlow.Options(fresh), browser.Http.Origin, new Admins.AssertionTweaks { UserVerified = false, OmitUserHandle = true }));
+            responses.AppendLine(redirect.RootElement.GetRawText());
+            Assert.Equal("redirect", redirect.RootElement.GetProperty("step").GetString());
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
+        }
+
+        run.Capture("mfa challenge responses", responses.ToString());
+        run.Capture("Hosted log", captured.Text);
+        Assert.Contains("login/api/mfa/security-key", captured.Text, StringComparison.Ordinal);
         Assert.Equal(failing ? 1L : 0L, await flow.EventsAsync(Identity.MfaFlow.FailedEvent));
         Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd','mfa']::text[]"));
     }
