@@ -16,8 +16,8 @@ namespace Gatekeep.Adapters.Postgres.Migrations;
 /// restore</c> clears it. No role may insert or delete a row. It changes no earlier migration.
 /// </summary>
 [DbContext(typeof(MigrationsContext))]
-[Migration("20261220000000_CreateDeploymentRestore")]
-public sealed class Migration20261220000000CreateDeploymentRestore : Migration
+[Migration("20261222000000_CreateDeploymentRestore")]
+public sealed class Migration20261222000000CreateDeploymentRestore : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) =>
         migrationBuilder.Sql(
