@@ -2,6 +2,7 @@
 title: 'Story 6.6: Enrol a security key'
 type: 'feature'
 created: '2026-12-08'
+baseline_revision: '26bfd866f55041591c02b98736ee77694e5298b1'
 status: 'ready-for-dev'
 review_loop_iteration: 0
 followup_review_recommended: false
