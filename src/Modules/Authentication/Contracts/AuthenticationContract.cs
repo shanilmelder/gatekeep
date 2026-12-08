@@ -82,7 +82,8 @@ public static class AuthenticationContract
             TenancyContract.CreateTenants(audit),
             enqueuer,
             gate ?? throw new ArgumentNullException(nameof(gate)),
-            CreateEnrolmentGate(audit, time, enqueuer, custody));
+            CreateEnrolmentGate(audit, time, enqueuer, custody),
+            CreateMfaChallengeGate(audit, custody));
 
     /// <summary>
     /// Password sign-in through Hosted Login (Story 4.9) over the Kernel audit port. <paramref name="time"/> sets every
@@ -106,7 +107,8 @@ public static class AuthenticationContract
             TenancyContract.CreateTenants(audit),
             enqueuer,
             gate ?? throw new ArgumentNullException(nameof(gate)),
-            CreateEnrolmentGate(audit, time, enqueuer, custody));
+            CreateEnrolmentGate(audit, time, enqueuer, custody),
+            CreateMfaChallengeGate(audit, custody));
     }
 
     /// <summary>
@@ -160,6 +162,24 @@ public static class AuthenticationContract
             custody,
             IdentityContract.CreateIdentity(audit, time),
             DirectoryContract.CreateDirectory(audit, time));
+
+    /// <summary>
+    /// Sign-in's authenticator app challenge at Hosted Login (Story 6.7a) over the Kernel audit port: the stored seed decrypted
+    /// under the Tenant's <c>totp</c> key through <paramref name="custody"/>, the host's, only for the check; the Session started or
+    /// rotated through Sessions' own <c>ISessions</c>, after the User's hold and the database Connection are checked.
+    /// </summary>
+    public static IMfaChallenge CreateMfaChallenge(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
+        new MfaChallengeService(
+            audit ?? throw new ArgumentNullException(nameof(audit)),
+            time ?? throw new ArgumentNullException(nameof(time)),
+            SessionsContract.CreateSessions(audit, time),
+            IdentityContract.CreatePasskeys(audit),
+            IdentityContract.CreateTotpFactors(audit, custody),
+            CreateEnrolmentCompletion(audit, time, enqueuer, custody));
+
+    /// <summary>Story 6.7a's gate: whether the Tenant's policy sends a User holding an allowed authenticator app to its challenge.</summary>
+    private static MfaChallengeGate CreateMfaChallengeGate(IAuditAppender audit, IKeyCustody? custody) =>
+        new(TenancyContract.CreateTenants(audit), IdentityContract.CreateTotpFactors(audit, custody));
 
     private static EnrolmentGate CreateEnrolmentGate(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
         new(

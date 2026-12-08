@@ -141,6 +141,11 @@
 //   as a key the Tenant already holds does; from enrolment_security_key_refusing, the step with security_key_failed.
 // - POST /login/api/transaction/extend from any of them: that step with a fresh life.
 //
+// Story 6.7a: the authenticator app challenge after the password; mfa_totp is "Enter your code".
+// - POST /login/api/mfa/totp from it: MFA_CODE gets the redirect; LIMITED_CODE the limited 429 Generic error
+//   temporarily_unavailable; any other code the step with code_incorrect, as a wrong, reused or malformed code alike.
+// - POST /login/api/transaction/extend from it: the step with a fresh life.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -477,6 +482,18 @@ const enrolmentTotp = (error = null, csrfToken = ENROLMENT_TOTP_CSRF) => ({
   csrfToken,
 });
 
+/** Story 6.7a: "Enter your code"'s CSRF token and the code it accepts. */
+export const MFA_TOTP_CSRF = 'fixture-csrf-mfa-totp';
+export const MFA_CODE = '246802';
+
+const mfaTotp = (error = null) => ({
+  step: 'mfa_totp',
+  stepVersion: 3,
+  expiresInSeconds: LIFE,
+  data: { tenant: 'Northwind', error },
+  csrfToken: MFA_TOTP_CSRF,
+});
+
 const passkeyRequired = (error = null, options = null) => passkey(error, options, PASSKEY_REQUIRED_CSRF, true);
 
 /**
@@ -619,6 +636,7 @@ const fixtures = {
   enrolment_totp_reveal_failing: JSON.stringify(enrolmentTotp(null, ENROLMENT_TOTP_FAIL_CSRF)),
   enrolment_totp_reveal_malformed: JSON.stringify(enrolmentTotp(null, ENROLMENT_TOTP_MALFORMED_CSRF)),
   enrolment_security_key: JSON.stringify(enrolmentSecurityKey()),
+  mfa_totp: JSON.stringify(mfaTotp()),
   enrolment_security_key_registered: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REGISTERED_CSRF)),
   enrolment_security_key_refusing: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REFUSE_CSRF)),
   recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
@@ -676,6 +694,7 @@ function answer(pathname, body, csrf, origin) {
     if (csrf === PASSKEY_REQUIRED_CSRF) return passkeyRequired();
     if (csrf === ENROLMENT_TOTP_CSRF || csrf === ENROLMENT_TOTP_FAIL_CSRF || csrf === ENROLMENT_TOTP_MALFORMED_CSRF) return enrolmentTotp(null, csrf);
     if (SECURITY_KEY_CSRFS.includes(csrf)) return enrolmentSecurityKey(null, null, csrf);
+    if (csrf === MFA_TOTP_CSRF) return mfaTotp();
     if (csrf === RECOVERY_CSRF || csrf === RECOVERY_FAIL_CSRF || csrf === RECOVERY_MALFORMED_CSRF) return recoveryCodes(null, csrf);
     if (csrf === SIGNUP_CSRF) return signup('new.user@example.com');
     if (csrf === VERIFY_CSRF) return verifyEmail();
@@ -771,6 +790,11 @@ function answer(pathname, body, csrf, origin) {
       return csrf === SECURITY_KEY_CSRF && createdHere(body.credential, origin, SECURITY_KEY_CHALLENGE)
         ? recoveryCodes()
         : enrolmentSecurityKey('security_key_failed', null, csrf);
+    case '/login/api/mfa/totp':
+      if (csrf !== MFA_TOTP_CSRF) return login();
+      return body.code === MFA_CODE
+        ? { step: 'redirect', stepVersion: 4, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
+        : mfaTotp('code_incorrect');
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -791,7 +815,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two and Story 6.6's two. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two, Story 6.6's two and Story 6.7a's one. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -824,6 +848,7 @@ const API_PATHS = new Set([
   '/login/api/enrolment/totp/confirm',
   '/login/api/enrolment/security-key/options',
   '/login/api/enrolment/security-key',
+  '/login/api/mfa/totp',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -835,6 +860,7 @@ const OK_FIXTURES = new Set([
   'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed', 'login_passkey_refusing',
   'enrolment_code', 'enrolment_choice', 'passkey_required', 'enrolment_totp', 'enrolment_totp_reveal_failing',
   'enrolment_totp_reveal_malformed', 'enrolment_security_key', 'enrolment_security_key_registered', 'enrolment_security_key_refusing',
+  'mfa_totp',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -865,7 +891,7 @@ const server = createServer((request, response) => {
               ? [LOGOUT_CSRF]
               : url.pathname === '/login/api/setup/complete'
                 ? [SETUP_CSRF]
-                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF, ENROLMENT_CODE_CSRF, ENROLMENT_CHOICE_CSRF, PASSKEY_REQUIRED_CSRF, ENROLMENT_TOTP_CSRF, ENROLMENT_TOTP_FAIL_CSRF, ENROLMENT_TOTP_MALFORMED_CSRF, ...SECURITY_KEY_CSRFS];
+                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF, ENROLMENT_CODE_CSRF, ENROLMENT_CHOICE_CSRF, PASSKEY_REQUIRED_CSRF, ENROLMENT_TOTP_CSRF, ENROLMENT_TOTP_FAIL_CSRF, ENROLMENT_TOTP_MALFORMED_CSRF, ...SECURITY_KEY_CSRFS, MFA_TOTP_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {
@@ -878,7 +904,8 @@ const server = createServer((request, response) => {
         return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
       }
       // Story 6.5a: a wrong code over the source's limit gets the existing limited answer, as Host.Hosted answers it.
-      if (url.pathname === '/login/api/enrolment/email-code' && body?.code === LIMITED_CODE) {
+      // Story 6.7a: and the authenticator app challenge's.
+      if ((url.pathname === '/login/api/enrolment/email-code' || url.pathname === '/login/api/mfa/totp') && body?.code === LIMITED_CODE) {
         const limited = { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } };
         return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
       }

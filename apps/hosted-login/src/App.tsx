@@ -11,6 +11,7 @@ import {
   postExtend,
   postIdentifier,
   postLogout,
+  postMfaTotp,
   postNewLink,
   postPasskey,
   postPasskeyOptions,
@@ -62,6 +63,7 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
   'enrolment_choice',
   'enrolment_totp',
   'enrolment_security_key',
+  'mfa_totp',
 ]);
 
 /**
@@ -736,6 +738,14 @@ export function App({ initial }: { initial: Step }) {
     void send(() => postEnrolmentTotpConfirm(stepVersion, typed, csrfToken, step.data.tenant));
   }
 
+  /** Story 6.7a: "Verify" at "Enter your code", the authenticator app challenge. An empty field sends nothing. */
+  function onMfaTotpVerify() {
+    if (step.step !== 'mfa_totp' || step.csrfToken === null || code === '') return;
+    const { stepVersion, csrfToken } = step;
+    const typed = code;
+    void send(() => postMfaTotp(stepVersion, typed, csrfToken, step.data.tenant));
+  }
+
   /** Story 6.5a: a Factor choice's row. */
   function onChooseMethod(method: EnrolmentMethod) {
     if (step.step !== 'enrolment_choice' || step.csrfToken === null) return;
@@ -804,6 +814,7 @@ export function App({ initial }: { initial: Step }) {
     onChooseMethod,
     totpSetup,
     onTotpVerify,
+    onMfaTotpVerify,
     onSecurityKeyUse: () => void onSecurityKeyUse(),
     stayed,
     pending,

@@ -192,4 +192,24 @@ public interface ITotpFactors
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
     [StateChanging]
     Task<TotpFactorAddStatus> AddAsync(CommandContext context, Guid userId, KeyCiphertext ciphertext, long usedStep, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the User <paramref name="userId"/> holds an authenticator app (Story 6.7a), whatever the Tenant allows. It reads no
+    /// seed and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<bool> HoldsAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Story 6.7a's challenge: <paramref name="code"/> checked against the User <paramref name="userId"/>'s stored authenticator app
+    /// at <paramref name="now"/>, by <see cref="TotpCodes.Match"/> with the factor's last used step, so a code at or below it is
+    /// refused as a wrong one is. The factor's row is locked until the caller's transaction ends, and its seed decrypted only for
+    /// the check, its buffer zeroed. A match is recorded by a compare-and-set of the last used step and when it was used, an
+    /// operational write with no audit event; a lost race is a miss. The matched step, or null for no factor, a wrong code or a
+    /// code already used.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    /// <exception cref="KeyCustodyException">Custody failed or didn't answer, or the stored ciphertext isn't a seed. Nothing is written.</exception>
+    [StateChanging]
+    Task<long?> UseAsync(CommandContext context, Guid userId, Secret<string> code, DateTimeOffset now, CancellationToken cancellationToken);
 }

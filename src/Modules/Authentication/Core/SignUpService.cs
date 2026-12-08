@@ -29,7 +29,8 @@ internal sealed class SignUpService(
     ITenants tenants,
     IJobEnqueuer enqueuer,
     IPasswordHashGate gate,
-    EnrolmentGate enrolment) : ISignUp
+    EnrolmentGate enrolment,
+    MfaChallengeGate mfa) : ISignUp
 {
     /// <summary>A password sign-up's one authentication method (RFC 8176).</summary>
     private static readonly IReadOnlyList<string> PasswordAmr = ["pwd"];
@@ -93,6 +94,19 @@ internal sealed class SignUpService(
         RETURNING step_version
         """;
 
+    // Story 6.7a: a User the Tenant's MFA policy sends to a second-factor challenge records no authentication and no Session:
+    // the transaction holds the User, and stands at "Enter your code". The same guards as RecordAuthenticated.
+    private const string RecordMfa =
+        """
+        UPDATE signin_transaction
+        SET completed_steps = array_append(completed_steps, @mfa), mfa_user_id = @user_id,
+            step_version = step_version + 1, expires_at = @expires_at
+        WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL
+          AND @registered = ANY (completed_steps) AND NOT (@step = ANY (completed_steps)) AND NOT (@mfa = ANY (completed_steps))
+          AND signup_user_id = @user_id AND signup_credential_id = @credential_id
+        RETURNING step_version
+        """;
+
     private const string Slide =
         """
         UPDATE signin_transaction
@@ -109,6 +123,7 @@ internal sealed class SignUpService(
     private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
     private readonly IPasswordHashGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
     private readonly EnrolmentGate _enrolment = enrolment ?? throw new ArgumentNullException(nameof(enrolment));
+    private readonly MfaChallengeGate _mfa = mfa ?? throw new ArgumentNullException(nameof(mfa));
 
     public async Task<SignupPolicy> ReadPolicyAsync(CommandContext context, Guid? applicationId, CancellationToken cancellationToken)
     {
@@ -282,7 +297,13 @@ internal sealed class SignUpService(
             return new SignUpResult(SignUpStatus.EnrolmentRequired, [], authenticated.StepVersion, authenticated.ExpiresAt);
         }
 
-        if (authenticated is not (_, { } session, var authenticatedVersion, var authenticatedUntil, _))
+        if (authenticated.Challenged)
+        {
+            // Story 6.7a: the Tenant's MFA policy sends the User to a second-factor challenge first, with no Session.
+            return new SignUpResult(SignUpStatus.MfaRequired, [], authenticated.StepVersion, authenticated.ExpiresAt);
+        }
+
+        if (authenticated is not (_, { } session, var authenticatedVersion, var authenticatedUntil, _, _))
         {
             return new SignUpResult(SignUpStatus.Registered, [], stepVersion, expiresAt);
         }
@@ -343,7 +364,13 @@ internal sealed class SignUpService(
                 return new ContinuedSignUp(authenticated.StepVersion, authenticated.ExpiresAt, null, Blocked: false, EnrolmentRequired: true);
             }
 
-            if (authenticated is not (_, { } session, var stepVersion, var expiresAt, _))
+            if (authenticated.Challenged)
+            {
+                // Story 6.7a: the Tenant's MFA policy sends the User to a second-factor challenge first, with no Session.
+                return new ContinuedSignUp(authenticated.StepVersion, authenticated.ExpiresAt, null, Blocked: false, MfaRequired: true);
+            }
+
+            if (authenticated is not (_, { } session, var stepVersion, var expiresAt, _, _))
             {
                 // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
                 return new ContinuedSignUp(
@@ -394,7 +421,13 @@ internal sealed class SignUpService(
                 return new LinkVerification(true, null, Blocked: false, authenticated.StepVersion, EnrolmentRequired: true);
             }
 
-            if (authenticated is not (_, { } session, var stepVersion, _, _))
+            if (authenticated.Challenged)
+            {
+                // Story 6.7a: the Tenant's MFA policy sends the User to a second-factor challenge first, with no Session.
+                return new LinkVerification(true, null, Blocked: false, authenticated.StepVersion, MfaRequired: true);
+            }
+
+            if (authenticated is not (_, { } session, var stepVersion, _, _, _))
             {
                 // Story 5.5: a User an Admin deleted meanwhile is no account: no Session, and not Blocked either.
                 return new LinkVerification(true, null, Blocked: authenticated.Hold == SessionHold.Blocked);
@@ -453,7 +486,7 @@ internal sealed class SignUpService(
     /// Dev Tenant's verification off), nothing proved the email, so it stands at <see cref="SignInSteps.EnrolmentCodeSent"/>
     /// instead and an email code goes out.
     /// </summary>
-    private async Task<(SessionHold Hold, StartedSession? Session, int StepVersion, DateTimeOffset ExpiresAt, bool Enrolling)> AuthenticateAsync(
+    private async Task<(SessionHold Hold, StartedSession? Session, int StepVersion, DateTimeOffset ExpiresAt, bool Enrolling, bool Challenged)> AuthenticateAsync(
         CommandContext context,
         Guid tenantId,
         Guid transactionId,
@@ -468,7 +501,7 @@ internal sealed class SignUpService(
         var hold = await _identity.HoldForSessionAsync(context, userId, cancellationToken);
         if (hold != SessionHold.Allowed)
         {
-            return (hold, null, 0, default, false);
+            return (hold, null, 0, default, false, false);
         }
 
         if (await _enrolment.RequiresAsync(context, tenantId, userId, cancellationToken))
@@ -495,7 +528,27 @@ internal sealed class SignUpService(
                 await _enrolment.SendCodeAsync(context, userId, transactionId, cancellationToken);
             }
 
-            return (SessionHold.Allowed, null, enrollingVersion, enrollingUntil, true);
+            return (SessionHold.Allowed, null, enrollingVersion, enrollingUntil, true, false);
+        }
+
+        // Story 6.7a: under Always, a User who holds an authenticator app the Tenant allows passes its code first, with no Session.
+        if (await _mfa.ChallengesAsync(context, tenantId, userId, cancellationToken))
+        {
+            var challengedUntil = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
+            var challengedVersion = await StepAsync(
+                context,
+                RecordMfa,
+                "The sign-in transaction can't hold its MFA challenge.",
+                cancellationToken,
+                ("tenant_id", tenantId),
+                ("id", transactionId),
+                ("step", SignInSteps.Authenticated),
+                ("mfa", SignInSteps.MfaTotp),
+                ("registered", SignInSteps.Registered),
+                ("user_id", userId),
+                ("credential_id", credentialId),
+                ("expires_at", challengedUntil));
+            return (SessionHold.Allowed, null, challengedVersion, challengedUntil, false, true);
         }
 
         var session = await _sessions.StartOrRotateAsync(
@@ -516,7 +569,7 @@ internal sealed class SignUpService(
             ("user_id", userId),
             ("credential_id", credentialId),
             ("expires_at", expiresAt));
-        return (SessionHold.Allowed, session, stepVersion, expiresAt, false);
+        return (SessionHold.Allowed, session, stepVersion, expiresAt, false, false);
     }
 
     /// <summary>The verification email, enqueued in the caller's command, with the link as the job's Transit-encrypted credential.</summary>

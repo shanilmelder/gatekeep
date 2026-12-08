@@ -673,7 +673,7 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     [InlineData("authorization", "application_id,id,subject,tenant_id,user_session_id")]
     [InlineData("token", "application_id,authorization_id,expiration_date,subject,tenant_id")]
     [InlineData("password_history", "tenant_id,user_id")]
-    [InlineData("signin_transaction", "application_id,authenticated_session_id,enrolling_user_id,expires_at,identifier,signup_user_id,tenant_id")]
+    [InlineData("signin_transaction", "application_id,authenticated_session_id,enrolling_user_id,expires_at,identifier,mfa_user_id,signup_user_id,tenant_id")]
     [InlineData("user_role", "tenant_id,user_id")]
     [InlineData("webauthn_credential", "tenant_id,user_id")]
     [InlineData("recovery_code", "tenant_id,user_id")]

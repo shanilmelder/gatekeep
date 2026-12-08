@@ -137,6 +137,12 @@ internal static class ProtocolServer
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetRequiredService<IWebAuthnVerifier>(),
+                provider.GetService<IKeyCustody>()),
+            // Story 6.7a: sign-in's authenticator app challenge, decrypting the stored seed through the host's custody.
+            AuthenticationContract.CreateMfaChallenge(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetService<IKeyCustody>())));
         services.AddScoped<TokenRequestTransaction>();
 

@@ -229,6 +229,14 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.EnrolmentTotp, stepVersion, expiresInSeconds, new EnrolmentTotpData(tenant, error), csrfToken);
 
     /// <summary>
+    /// "Enter your code" (Story 6.7a): sign-in's authenticator app challenge after the first factor under Always, at
+    /// <paramref name="stepVersion"/> with the transaction's CSRF token. <paramref name="error"/> is <see cref="MfaTotpErrors.Incorrect"/>
+    /// after a wrong, reused or malformed code, alike.
+    /// </summary>
+    public static StepResponse MfaTotp(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null) =>
+        new(StepNames.MfaTotp, stepVersion, expiresInSeconds, new MfaTotpData(tenant, error), csrfToken);
+
+    /// <summary>
     /// "Use your security key" (Story 6.6): a security key's enrolment, at <paramref name="stepVersion"/> with the transaction's
     /// CSRF token. <paramref name="options"/> are its creation options when this answers a request for them, else null, and
     /// <paramref name="error"/> one of <see cref="SecurityKeyErrors"/> after a refused registration.
@@ -324,6 +332,9 @@ public static class StepNames
 
     /// <summary>"Use your security key", a security key's enrolment after "Secure your account" (Story 6.6).</summary>
     public const string EnrolmentSecurityKey = "enrolment_security_key";
+
+    /// <summary>"Enter your code", sign-in's authenticator app challenge after the first factor under Always (Story 6.7a).</summary>
+    public const string MfaTotp = "mfa_totp";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -434,6 +445,13 @@ public static class EnrolmentTotpErrors
     public const string Incorrect = EnrolmentCodeErrors.Incorrect;
 }
 
+/// <summary>The errors "Enter your code" shows (Story 6.7a).</summary>
+public static class MfaTotpErrors
+{
+    /// <summary>"That code is incorrect.": a wrong code, one already used, or input that isn't six digits, alike.</summary>
+    public const string Incorrect = EnrolmentCodeErrors.Incorrect;
+}
+
 /// <summary>The code "Save your recovery codes"'s error is sent as (Story 6.2).</summary>
 public static class RecoveryCodesErrors
 {
@@ -532,6 +550,9 @@ public sealed record EnrolmentChoiceData(string Tenant, IReadOnlyList<string> Me
 
 /// <summary>"Scan with your app"'s props (Story 6.5b): the Tenant's display name and an error's code, or null. Never the seed.</summary>
 public sealed record EnrolmentTotpData(string Tenant, string? Error);
+
+/// <summary>"Enter your code"'s props (Story 6.7a): the Tenant's display name and an error's code, or null. Never a code or seed.</summary>
+public sealed record MfaTotpData(string Tenant, string? Error);
 
 /// <summary>
 /// "Use your security key"'s props (Story 6.6): the Tenant's display name, an error's code, or null, and the creation options when

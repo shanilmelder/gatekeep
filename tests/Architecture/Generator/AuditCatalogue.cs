@@ -52,7 +52,8 @@ internal static class AuditCatalogue
         // (SignInTests, EventClassTests); Story 6.3: a Passkey sign-in authentication.passkey_signin.succeeded, and one refused
         // after the credential's own signature authentication.passkey_signin.failed (PasskeySignInTests, EventClassTests); Story
         // 6.5a: a User sent to a first-Factor enrolment authentication.enrolment.required, and an email code spent by wrong attempts
-        // authentication.email_code.failed (EnrolmentGateTests, EmailCodeTests).
+        // authentication.email_code.failed (EnrolmentGateTests, EmailCodeTests); Story 6.7a: a wrong or reused authenticator app code
+        // at the MFA challenge authentication.mfa.failed (MfaChallengeTests).
         new("SignIn", "Sign-ins and failures", null),
         // Story 4.11: a completed reset writes identity.password.reset (PasswordResetTests, EventClassTests).
         new("PasswordReset", "Password resets", null),

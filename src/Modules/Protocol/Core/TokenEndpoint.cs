@@ -56,8 +56,12 @@ internal sealed class TokenEndpointServices(
     IEnrolment? enrolment = null,
     EmailCodeLimits? emailCodeLimits = null,
     TotpLimits? totpLimits = null,
-    ISecurityKeyEnrolment? securityKeyEnrolment = null)
+    ISecurityKeyEnrolment? securityKeyEnrolment = null,
+    IMfaChallenge? mfaChallenge = null)
 {
+    /// <summary>Sign-in's authenticator app challenge at "Enter your code" (Story 6.7a).</summary>
+    public IMfaChallenge MfaChallenge { get; } = mfaChallenge ?? throw new ArgumentNullException(nameof(mfaChallenge));
+
     /// <summary>A security key's enrolment at "Use your security key" (Story 6.6).</summary>
     public ISecurityKeyEnrolment SecurityKeyEnrolment { get; } = securityKeyEnrolment ?? throw new ArgumentNullException(nameof(securityKeyEnrolment));
 

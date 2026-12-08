@@ -13,6 +13,7 @@ import {
   LoggedOutScreen,
   LoginScreen,
   LogoutScreen,
+  MfaTotpScreen,
   StillSignedInScreen,
   PasswordChangedScreen,
   PasskeyOfferScreen,
@@ -91,6 +92,8 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.enrolmentTotpTitle;
     case 'enrolment_security_key':
       return messages.enrolmentSecurityKeyTitle;
+    case 'mfa_totp':
+      return messages.mfaTotpTitle;
   }
 }
 
@@ -179,6 +182,8 @@ export interface StepControls {
   /** Story 6.5b: "Scan with your app"'s setup, or null until it arrives, and its "Verify & continue". */
   totpSetup: TotpSetup | null;
   onTotpVerify: () => void;
+  /** Story 6.7a: "Enter your code"'s "Verify", the authenticator app challenge after the password. */
+  onMfaTotpVerify: () => void;
   /** Story 6.6: "Use your security key"'s "Use security key", which opens the browser's sheet. */
   onSecurityKeyUse: () => void;
   /** "Stay signed in" with no page to go back to: the confirmation becomes "You're still signed in.". */
@@ -425,6 +430,17 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           pending={controls.pending}
         />
       );
+    case 'mfa_totp':
+      return (
+        <MfaTotpScreen
+          tenant={{ name: step.data.tenant }}
+          code={controls.code}
+          onCodeChange={controls.onCodeChange}
+          onVerify={controls.onMfaTotpVerify}
+          error={step.data.error === 'code_incorrect' ? messages.enrolmentTotpIncorrect : undefined}
+          pending={controls.pending}
+        />
+      );
     case 'redirect':
       // The page is leaving by a top-level GET: nothing to show meanwhile.
       return null;
@@ -449,7 +465,8 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
 /**
  * Whether the step shows a failed submit: a field error, "We haven't seen that yet", (Story 6.1) a passkey that didn't work,
  * (Story 6.2) Continue with the codes not confirmed saved, (Story 6.5a) a wrong, expired or exhausted email code,
- * (Story 6.5b) a wrong authenticator app code, or (Story 6.6) a security key already set up or that didn't work.
+ * (Story 6.5b) a wrong authenticator app code, (Story 6.6) a security key already set up or that didn't work, or (Story 6.7a) a
+ * wrong challenge code.
  */
 export function isFailed(step: Step): boolean {
   return (
@@ -464,7 +481,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'recovery_codes' ||
       step.step === 'enrolment_code' ||
       step.step === 'enrolment_totp' ||
-      step.step === 'enrolment_security_key') &&
+      step.step === 'enrolment_security_key' ||
+      step.step === 'mfa_totp') &&
     step.data.error !== null
   );
 }

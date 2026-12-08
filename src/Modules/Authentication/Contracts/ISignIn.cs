@@ -37,6 +37,13 @@ public enum SignInStatus
     /// and an email code went out, with <c>authentication.enrolment.required</c> and <c>authentication.email_code.sent</c>.
     /// </summary>
     EnrolmentRequired,
+
+    /// <summary>
+    /// The correct password of a verified User the Tenant's MFA policy (Always) sends to a second-factor challenge, holding an
+    /// authenticator app the Tenant allows (Story 6.7a): no Session or cookie; the transaction holds the User
+    /// (<see cref="SignInTransaction.MfaUserId"/>) and records <see cref="SignInSteps.MfaTotp"/>.
+    /// </summary>
+    MfaRequired,
 }
 
 /// <summary>
@@ -70,7 +77,8 @@ public interface ISignIn
     /// That of a blocked User (Story 5.4) is <see cref="SignInStatus.Blocked"/>, checked first, writing nothing. From Story 6.5a,
     /// that of a verified User the Tenant's MFA policy sends to enrolment is <see cref="SignInStatus.EnrolmentRequired"/>, with no
     /// Session and an email code sent; a custody failure while issuing the code throws
-    /// <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/>, and the caller keeps nothing.
+    /// <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/>, and the caller keeps nothing. From Story 6.7a, that of a verified
+    /// User holding an authenticator app the Tenant allows, under Always, is <see cref="SignInStatus.MfaRequired"/>, with no Session.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the Password step. Nothing is kept.</exception>
     [StateChanging]
