@@ -58,7 +58,8 @@ internal static class AuditCatalogue
         new("PasswordReset", "Password resets", null),
         new("EmailChange", "Email changes", "16.8"),
         // Story 6.1: a Passkey created from Hosted Login's offer writes identity.passkey.created (PasskeyCreateTests,
-        // EventClassTests).
+        // EventClassTests); Story 6.5b: an authenticator app confirmed as a first Factor identity.totp_factor.added
+        // (TotpEnrolmentTests).
         new("Factor", "Factor events", null),
         // Story 6.2: confirming the Recovery Codes a first enrolment issued writes identity.recovery_codes.issued
         // (RecoveryCodeIssueTests, EventClassTests).

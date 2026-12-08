@@ -4,6 +4,8 @@ import {
   postEnrolmentChoose,
   postEnrolmentCode,
   postEnrolmentCodeResend,
+  postEnrolmentTotpConfirm,
+  postEnrolmentTotpReveal,
   postExtend,
   postIdentifier,
   postLogout,
@@ -27,6 +29,7 @@ import {
   postSignupBack,
   postSignupOpen,
   postVerifiedContinue,
+  type TotpSetup,
 } from './api';
 import { useExpiry } from './expiry';
 import { LOGIN_PATH, forgetQuery, go, goBack, leaveForApplication, queryToken } from './navigate';
@@ -54,6 +57,7 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
   'recovery_codes',
   'enrolment_code',
   'enrolment_choice',
+  'enrolment_totp',
 ]);
 
 /**
@@ -91,7 +95,8 @@ function emailOf(step: Step): string {
  * browser's sheet with the same options. A cancelled sheet returns to the card with no error and sends nothing; a refused
  * sign-in shows its message in a Banner. Every finish, and every step change, ends the pending request and fetches anew.
  * Story 6.5a: the enrolment email check posts the code typed (never on its own: only Continue or Enter sends it) and asks
- * for a new code; the Factor choice posts the row chosen; a required Passkey offer has no "Not now".
+ * for a new code; the Factor choice posts the row chosen; a required Passkey offer has no "Not now". Story 6.5b: "Scan with
+ * your app" asks for its setup (kept in memory only, dropped with the step or the page) and posts the code typed.
  */
 export function App({ initial }: { initial: Step }) {
   const messages = useMessages();
@@ -131,8 +136,12 @@ export function App({ initial }: { initial: Step }) {
   // Story 6.2: the Recovery Codes, in memory only, and whether the saved box is ticked.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [codesSaved, setCodesSaved] = useState(false);
-  // Story 6.5a: the enrolment email check's code, as typed, its whitespace stripped.
+  // Story 6.5a: the enrolment email check's code, as typed, its whitespace stripped; from Story 6.5b also "Scan with your
+  // app"'s.
   const [code, setCode] = useState('');
+  // Story 6.5b: an authenticator app's setup, in memory only, and the step shown and page show it was last asked for.
+  const [totpSetup, setTotpSetup] = useState<TotpSetup | null>(null);
+  const totpAskedFor = useRef<string | null>(null);
   // Each page show restored from the back-forward cache, and whether the page is hidden now; and the step shown and page show
   // the codes were last asked for, so each is asked for once.
   const [pageShows, setPageShows] = useState(0);
@@ -265,6 +274,28 @@ export function App({ initial }: { initial: Step }) {
     // show is this render's; the answer is checked against the step count.
   }, [step, recoveryCodes, pageShows]);
 
+  // Story 6.5b: "Scan with your app"'s setup, asked for as the Recovery Codes are: once per step shown, and again after the
+  // back-forward cache. A wrong code answers the same step, which keeps the setup already on screen, so the QR and key don't
+  // change; the server holds the same seed until the transaction ends.
+  useEffect(() => {
+    if (step.step !== 'enrolment_totp' || step.csrfToken === null || totpSetup !== null || pageHidden.current) return;
+    const forShown = shownCount.current;
+    const key = `${forShown}:${pageShows}`;
+    if (totpAskedFor.current === key) return;
+    totpAskedFor.current = key;
+    void postEnrolmentTotpReveal(step.stepVersion, step.csrfToken, step.data.tenant).then((revealed) => {
+      if (shownCount.current !== forShown || pageHidden.current) {
+        totpAskedFor.current = null;
+        return;
+      }
+      if ('setup' in revealed) setTotpSetup(revealed.setup);
+      // The same step again, with no setup to show, would only ask again: it can't be read.
+      else if (revealed.step.step === 'enrolment_totp' && revealed.step.stepVersion === step.stepVersion) show(invalidStep(step.data.tenant));
+      else show(revealed.step);
+    });
+    // show is this render's; the answer is checked against the step count.
+  }, [step, totpSetup, pageShows]);
+
   // Story 6.2: the codes never outlive the page: hidden for good or put in the back-forward cache, they are dropped, and a
   // page restored from that cache asks for them again.
   useEffect(
@@ -273,6 +304,8 @@ export function App({ initial }: { initial: Step }) {
         () => {
           pageHidden.current = true;
           setRecoveryCodes(null);
+          // Story 6.5b: nor does an authenticator app's setup.
+          setTotpSetup(null);
         },
         () => {
           pageHidden.current = false;
@@ -313,6 +346,8 @@ export function App({ initial }: { initial: Step }) {
       setRecoveryCodes(null);
       setCodesSaved(false);
     }
+    // Story 6.5b: the setup stays only while "Scan with your app" does, a wrong code's answer included.
+    if (next.step !== 'enrolment_totp') setTotpSetup(null);
     // Story 4.8: the terms box starts unticked on a Signup reached from another step, or asking for other terms.
     if (next.step !== 'signup' || step.step !== 'signup' || step.data.termsUrl !== next.data.termsUrl) setTermsAccepted(false);
   }
@@ -633,6 +668,14 @@ export function App({ initial }: { initial: Step }) {
     if (next?.step === 'enrolment_code' && next.data.resent) setSends((n) => n + 1);
   }
 
+  /** Story 6.5b: "Verify & continue" at "Scan with your app". An empty field, or no setup on screen, sends nothing. */
+  function onTotpVerify() {
+    if (step.step !== 'enrolment_totp' || step.csrfToken === null || code === '' || totpSetup === null) return;
+    const { stepVersion, csrfToken } = step;
+    const typed = code;
+    void send(() => postEnrolmentTotpConfirm(stepVersion, typed, csrfToken, step.data.tenant));
+  }
+
   /** Story 6.5a: a Factor choice's row. */
   function onChooseMethod(method: EnrolmentMethod) {
     if (step.step !== 'enrolment_choice' || step.csrfToken === null) return;
@@ -699,6 +742,8 @@ export function App({ initial }: { initial: Step }) {
     onCodeContinue,
     onCodeResend: () => void onCodeResend(),
     onChooseMethod,
+    totpSetup,
+    onTotpVerify,
     stayed,
     pending,
     resending,

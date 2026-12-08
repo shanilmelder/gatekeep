@@ -137,4 +137,16 @@ public static class IdentityEvents
         "A User confirmed they saved the Recovery Codes their first enrolment issued; only from then do the codes count. The User is Actor and target; no code.",
         AuditOutcome.Success,
         TenantLogClass.RecoveryCode);
+
+    /// <summary>
+    /// Written when a User enrols an authenticator app at a first-Factor enrolment (Story 6.5b, FR-26, FR-48), in the same
+    /// command that stores the factor, starts the User's Session, ends every other Session of the User
+    /// (<c>sessions.access.revoked</c>) and enqueues the security notification. The User is both Actor and target. It holds no
+    /// detail: never the seed, its ciphertext or a code.
+    /// </summary>
+    public static readonly AuditEventDefinition TotpFactorAdded = new(
+        new AuditTypeCode("identity.totp_factor.added"),
+        "A User enrolled an authenticator app; their other Sessions ended and a security notice was sent. The User is Actor and target; no seed or code.",
+        AuditOutcome.Success,
+        TenantLogClass.Factor);
 }

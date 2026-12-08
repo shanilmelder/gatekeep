@@ -119,10 +119,31 @@ public static class AuthenticationContract
 
     /// <summary>
     /// A first-Factor enrolment's email code check and method choice at Hosted Login (Story 6.5a) over the Kernel audit port. Codes
-    /// are HMAC'd through <paramref name="custody"/>, the host's, and a new one goes out through <paramref name="enqueuer"/>.
+    /// are HMAC'd through <paramref name="custody"/>, the host's, and a new one goes out through <paramref name="enqueuer"/>. From
+    /// Story 6.5b, an authenticator app's enrolment: its seed encrypted and decrypted under the Tenant's <c>totp</c> key through the
+    /// same custody, the factor stored by Identity, and the enrolment completed by the path a Passkey's completes by.
     /// </summary>
     public static IEnrolment CreateEnrolment(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
-        new EnrolmentService(time, CreateEmailCodes(audit, time, custody), CreateEnrolmentGate(audit, time, enqueuer, custody));
+        new EnrolmentService(
+            time,
+            CreateEmailCodes(audit, time, custody),
+            CreateEnrolmentGate(audit, time, enqueuer, custody),
+            TenancyContract.CreateTenants(audit),
+            IdentityContract.CreatePasskeys(audit),
+            IdentityContract.CreateTotpFactors(audit, custody),
+            CreateEnrolmentCompletion(audit, time, enqueuer, custody));
+
+    /// <summary>The one completion a new second method finishes by (Stories 6.1, 6.5a and 6.5b).</summary>
+    private static EnrolmentCompletion CreateEnrolmentCompletion(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
+        new(
+            audit,
+            time,
+            SessionsContract.CreateSessions(audit, time),
+            enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)),
+            IdentityContract.CreateRecoveryCodes(audit, custody),
+            custody,
+            IdentityContract.CreateIdentity(audit, time),
+            DirectoryContract.CreateDirectory(audit, time));
 
     private static EnrolmentGate CreateEnrolmentGate(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
         new(
@@ -161,16 +182,11 @@ public static class AuthenticationContract
     public static IPasskeyOffer CreatePasskeyOffer(
         IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IWebAuthnVerifier verifier, IKeyCustody? custody) =>
         new PasskeyOfferService(
-            audit,
             time,
             SessionsContract.CreateSessions(audit, time),
             IdentityContract.CreatePasskeys(audit),
-            enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)),
             verifier ?? throw new ArgumentNullException(nameof(verifier)),
-            IdentityContract.CreateRecoveryCodes(audit, custody),
-            custody,
-            IdentityContract.CreateIdentity(audit, time),
-            DirectoryContract.CreateDirectory(audit, time));
+            CreateEnrolmentCompletion(audit, time, enqueuer, custody));
 
     /// <summary>
     /// Passkey sign-in at Hosted Login's Login step (Story 6.3) over the Kernel audit port. Assertions are verified by

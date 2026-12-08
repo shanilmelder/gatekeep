@@ -1,0 +1,54 @@
+/*
+ * Story 6.5b: an authenticator app's setup key, labelled, in mono groups of 4 beside Copy. The row stacks when narrow (reflow),
+ * and "Open in authenticator app" shows only on a narrow viewport, where the scanning app may be on this device.
+ */
+
+.setupKey {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gk-space-4);
+  min-width: 0;
+  text-align: start;
+}
+
+.label {
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gk-space-8);
+}
+
+.key {
+  flex: 1 1 12ch;
+  min-width: 0;
+  padding: var(--gk-space-8) var(--gk-space-12);
+  font-family: var(--gk-font-code-family);
+  font-size: var(--gk-font-code-size);
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+  color: var(--gk-color-tx2);
+  background: var(--gk-color-sf);
+  border-radius: var(--gk-radius-control);
+  user-select: all;
+}
+
+.copy {
+  flex: none;
+}
+
+.open {
+  display: none;
+  color: var(--gk-color-ac-tx);
+  font-weight: 600;
+}
+
+@media (max-width: 480px) {
+  .open {
+    display: inline-block;
+    padding-block: var(--gk-space-8);
+  }
+}

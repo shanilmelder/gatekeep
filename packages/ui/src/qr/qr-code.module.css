@@ -1,0 +1,14 @@
+/*
+ * Story 6.5b: an authenticator app's setup QR. Its own colours are fixed in qr-code.tsx (dark on white in every theme); only
+ * its frame comes from the tokens.
+ */
+
+.qr {
+  display: block;
+  width: 100%;
+  max-width: 200px;
+  height: auto;
+  margin-inline: auto;
+  border: 1px solid var(--gk-color-bd);
+  border-radius: var(--gk-radius-control);
+}

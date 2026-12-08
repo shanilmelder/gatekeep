@@ -309,5 +309,7 @@ public static class ManagementContract
         ["email_code"] = "Credential-equivalent HMACs: a User's one-time email codes, which live 10 minutes.",
         // Story 6.2: never exported, as a code is never shown again.
         ["recovery_code"] = "Credential-equivalent HMACs: a User's Recovery Codes, which are never shown again.",
+        // Story 6.5b: never exported, as a seed is a credential.
+        ["totp_factor"] = "Credential-equivalent: an authenticator app's seed, as ciphertext, decrypted only at the moment of use.",
     };
 }

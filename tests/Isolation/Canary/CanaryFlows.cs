@@ -328,6 +328,8 @@ internal static class CanaryFlows
         new("protocol.sign_in", [], PasswordSignInAsync),
         // Story 6.5a: a first-Factor enrolment under Always: the emailed code, the choice and the required Passkey.
         new("protocol.enrolment", [], FirstFactorEnrolmentAsync),
+        // Story 6.5b: an authenticator app as that first Factor: the choice, the setup's reveal and the confirming code.
+        new("protocol.totp_enrolment", [], TotpEnrolmentAsync),
         // Story 4.11: a password reset, its link and the new password, through Hosted Login's own routes.
         new("protocol.password_reset", [], PasswordResetAsync),
         // Story 4.13: RP-Initiated Logout, its confirmation and "Log out", through the end-session endpoint and Hosted Login.
@@ -2693,6 +2695,82 @@ internal static class CanaryFlows
         Assert.False(alone.IsMatch(responses.ToString()), "The email code reached a Hosted Login response.");
         Assert.Equal(0L, await flow.CountAsync(
             $"SELECT count(*) FROM email_code WHERE tenant_id = '{flow.TenantA}' AND position(convert_to('{code}', 'UTF8') in code_hmac) > 0"));
+    }
+
+    /// <summary>
+    /// Story 6.5b: a password sign-in under Always, the emailed code, the authenticator app's choice, its setup's reveal and the
+    /// confirming code, through Hosted Login's own routes, the clock held mid-step. The seed (as hex) and the setup key are
+    /// planted once the reveal returns them: no log line, audit row, job payload or table holds either, the database only the
+    /// seed's Transit ciphertext. The reveal's own answer, the one place the setup key belongs, is not captured. The 6-digit
+    /// code is checked directly, as the email code is.
+    /// </summary>
+    private static async Task TotpEnrolmentAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const string hostA = "canary-a.totp.test";
+        const string hostB = "canary-b.totp.test";
+        const string email = "canary.totp@example.test";
+
+        var flow = await Identity.SignUpFlow.CreateAsync(context.Postgres, context.Bao, hostA, hostB);
+        run.Database = flow.Database.Name;
+        run.Plant("role-password", PostgresFixture.Password);
+        run.Plant("client-secret", flow.Flow.ClientA.Secret);
+        var password = run.Plant("totp-password");
+        var (user, _) = await flow.AddPasswordUserAsync(email, await Gatekeep.Modules.Authentication.Contracts.AuthenticationContract.HashPasswordAsync(
+            new Gatekeep.Kernel.Secrets.Secret<string>(password.Value)));
+        await Identity.EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+
+        var captured = new CapturedConsole();
+        var responses = new StringBuilder();
+        var time = new Identity.MidStepTime();
+        string code;
+        await using (var host = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, time: time, logging: logging =>
+        {
+            logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
+            logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
+            logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
+        }))
+        {
+            var browser = await flow.BeginAsync(host, hostA);
+            using var step = await browser.IdentifyAsync(email);
+            using var codeStep = await browser.LogInAsync(step, password.Value);
+            using var choice = await Identity.EnrolmentFlow.SubmitCodeAsync(browser, codeStep, Identity.EnrolmentFlow.CodeFor(host, user));
+            using var totp = await Identity.EnrolmentFlow.ChooseAsync(browser, choice, "totp");
+            responses.AppendLine(totp.RootElement.GetRawText());
+            Assert.Equal("enrolment_totp", totp.RootElement.GetProperty("step").GetString());
+
+            // The reveal: its answer is the one place the setup key belongs, so it is read, never captured.
+            var revealed = await Identity.TotpFlow.RevealAsync(browser, totp);
+            var seed = await Identity.TotpFlow.SeedAsync(host, flow.TenantA, await Identity.TotpFlow.HeldCiphertextAsync(flow));
+            Assert.Equal(Identity.Totp.Base32(seed), revealed.SetupKey);
+            run.Plant("totp-setup-key", revealed.SetupKey);
+            run.Plant("totp-seed", Convert.ToHexStringLower(seed));
+            code = Identity.Totp.Compute(seed, time.Step);
+
+            var current = totp;
+            if (failing)
+            {
+                current = await Identity.TotpFlow.ConfirmAsync(browser, totp, Identity.TotpFlow.Wrong(seed, time.Step));
+                responses.AppendLine(current.RootElement.GetRawText());
+                Assert.Equal("code_incorrect", current.RootElement.GetProperty("data").GetProperty("error").GetString());
+            }
+
+            using var confirmed = await Identity.TotpFlow.ConfirmAsync(browser, current, code);
+            responses.AppendLine(confirmed.RootElement.GetRawText());
+            Assert.Equal("recovery_codes", confirmed.RootElement.GetProperty("step").GetString());
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
+            if (!ReferenceEquals(current, totp))
+            {
+                current.Dispose();
+            }
+        }
+
+        run.Capture("totp enrolment responses", responses.ToString());
+        run.Capture("Hosted log", captured.Text);
+        Assert.Contains("login/api/enrolment/totp/confirm", captured.Text, StringComparison.Ordinal);
+        var alone = new Regex($"(?<![0-9]){code}(?![0-9])");
+        Assert.False(alone.IsMatch(captured.Text), "The TOTP code reached the Hosted log.");
+        Assert.False(alone.IsMatch(responses.ToString()), "The TOTP code reached a Hosted Login response.");
+        Assert.Equal(1L, await flow.CountAsync($"SELECT count(*) FROM totp_factor WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}'"));
     }
 
     /// <summary>

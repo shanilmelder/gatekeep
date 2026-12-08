@@ -665,7 +665,7 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     /// authenticated Session. Story 5.7: a User's Roles are purged by their User. Story 5.9: and whether a deleted User's
     /// erasure was asked for, which erases its Log detail too. Story 6.1: a User's WebAuthn credentials are purged by their User.
     /// Story 6.2: and their Recovery Codes. Story 6.5a: and their email codes, which the expired-state purge also deletes by
-    /// expiry, and a sign-in transaction's enrolling User.
+    /// expiry, and a sign-in transaction's enrolling User. Story 6.5b: and their authenticator app.
     /// </summary>
     [Theory]
     [InlineData("user", "blocked_at,created_by_admin_at,deleted_at,email,email_verified_at,erase_requested_at,id,tenant_id")]
@@ -678,6 +678,7 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     [InlineData("webauthn_credential", "tenant_id,user_id")]
     [InlineData("recovery_code", "tenant_id,user_id")]
     [InlineData("email_code", "expires_at,tenant_id,user_id")]
+    [InlineData("totp_factor", "tenant_id,user_id")]
     public async Task Worker_may_delete_and_read_only_the_references_of_a_purged_table(string table, string columns)
     {
         var database = await postgres.NewMigratedDatabaseAsync();

@@ -45,7 +45,7 @@ public interface IPasskeys
 
     /// <summary>
     /// Whether the User <paramref name="userId"/> of the context's Tenant holds a Passkey or a Factor (Story 6.5a): any WebAuthn
-    /// credential, a Passkey or a security key, and from Story 6.5b a TOTP factor. Under an MFA policy of Always a User who holds
+    /// credential, a Passkey or a security key, or (Story 6.5b) an authenticator app (<c>totp_factor</c>). Under an MFA policy of Always a User who holds
     /// none enrols one before any Session. It writes nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>

@@ -66,6 +66,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `identity.passkey.created` | Identity | Success | A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data. | Factor events |
 | `identity.password.reset` | Identity | Success | A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target. | Password resets |
 | `identity.recovery_codes.issued` | Identity | Success | A User confirmed they saved the Recovery Codes their first enrolment issued; only from then do the codes count. The User is Actor and target; no code. | Recovery Code events |
+| `identity.totp_factor.added` | Identity | Success | A User enrolled an authenticator app; their other Sessions ended and a security notice was sent. The User is Actor and target; no seed or code. | Factor events |
 | `identity.user.blocked` | Identity | Success | An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target. | None |
 | `identity.user.created` | Identity | Success | An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email. | None |
 | `identity.user.deleted` | Identity | Success | An Admin deleted a User: hidden at once, every Session and Token Family of theirs ended, and their rows purged by an Operation. The Admin is Actor and the User the target; never the email. | None |
@@ -118,7 +119,7 @@ Each class a Tenant's Log must cover, and the codes that prove it. A pending cla
 | Sign-ins and failures | `authentication.email_code.failed`, `authentication.email_code.sent`, `authentication.enrolment.required`, `authentication.passkey_signin.failed`, `authentication.passkey_signin.succeeded`, `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
 | Password resets | `identity.password.reset` | Proved |
 | Email changes | None yet | Pending: Story 16.8 |
-| Factor events | `identity.passkey.created` | Proved |
+| Factor events | `identity.passkey.created`, `identity.totp_factor.added` | Proved |
 | Recovery Code events | `identity.recovery_codes.issued` | Proved |
 | Session and token revocation | `sessions.access.revoked` | Proved |
 | Admin changes | None yet | Pending: Story 8.2 |

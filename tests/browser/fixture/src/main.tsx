@@ -116,6 +116,10 @@ const HOSTED = [
   // Story 6.5a: the enrolment email check's code field, and the Factor choice's rows.
   'CodeInput',
   'MethodRow',
+  // Story 6.5b: an authenticator app's setup QR and its setup key.
+  'QrCode',
+  'SETUP_KEY_GROUP',
+  'SetupKey',
 ];
 // The admin entry's own exports, exactly: anything else it gains fails the check.
 const ADMIN_ONLY = [
