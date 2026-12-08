@@ -127,6 +127,7 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
     }
 
     [Fact]
+    [Trait("FR-48", "Factor added")]
     public async Task A_confirmed_authenticator_app_ends_every_other_Session_of_the_User_and_continues()
     {
         var (flow, user) = await SetUpAsync();
@@ -441,10 +442,11 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
         var before = await EnrolmentFlow.TransactionAsync(flow);
 
         // A's transaction cookie, carried to B's host, finds no transaction there, for the reveal and the confirm alike.
+        // Each refusal clears the cookie it was sent, so it is carried again for every path.
         var carried = new HostedBrowser(host, HostB);
-        carried.Cookies[ProtocolContract.TransactionCookie] = browser.Http.Cookies[ProtocolContract.TransactionCookie];
         foreach (var path in new[] { ProtocolContract.EnrolmentTotpPath, ProtocolContract.EnrolmentTotpConfirmPath })
         {
+            carried.Cookies[ProtocolContract.TransactionCookie] = browser.Http.Cookies[ProtocolContract.TransactionCookie];
             using var foreign = await carried.PostAsync(
                 path, new { stepVersion = SignUpBrowser.Version(step), code = Totp.Compute(seed, time.Step) }, SignUpBrowser.Csrf(step));
             Assert.Equal(HttpStatusCode.BadRequest, foreign.StatusCode);

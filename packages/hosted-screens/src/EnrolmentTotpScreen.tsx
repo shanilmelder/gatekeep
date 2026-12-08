@@ -33,7 +33,7 @@ export interface EnrolmentTotpScreenProps {
 
 /**
  * "Scan with your app" (Story 6.5b, EXPERIENCE.md, Hosted Login: enrolment, TOTP setup): "Use any authenticator app, then
- * enter the code.", numbered steps, the QR (dark on `#fff` in every theme, `role="img"` with its text alternative), the
+ * enter the code.", numbered steps, the QR (dark on white in every theme, `role="img"` with its text alternative), the
  * labelled "Setup key" in groups of 4 with Copy, which copies it unspaced, "Open in authenticator app" on a narrow viewport,
  * the `code-input` and the primary "Verify & continue". A wrong code shows under the field, with the same QR and key. The
  * setup comes only from props, and the screen keeps none of it.
