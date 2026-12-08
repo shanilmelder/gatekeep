@@ -26,6 +26,9 @@ import {
   postPasswordBack,
   postRecoveryCodesConfirm,
   postRecoveryCodesReveal,
+  postRecoveryLogin,
+  postRecoveryLoginBack,
+  postRecoveryLoginStart,
   postResend,
   postReset,
   postResetBack,
@@ -72,6 +75,7 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
   'mfa_passkey',
   'mfa_choice',
   'mfa_recovery_code',
+  'recovery_login',
 ]);
 
 /**
@@ -88,7 +92,13 @@ const PASSKEYS_SUPPORTED = typeof PublicKeyCredential !== 'undefined';
 
 /** The email a step carries, as its field starts. */
 function emailOf(step: Step): string {
-  return step.step === 'login' || step.step === 'signup' || step.step === 'password' || step.step === 'forgot_password' ? (step.data.email ?? '') : '';
+  return step.step === 'login' ||
+    step.step === 'signup' ||
+    step.step === 'password' ||
+    step.step === 'forgot_password' ||
+    step.step === 'recovery_login'
+    ? (step.data.email ?? '')
+    : '';
 }
 
 /**
@@ -371,7 +381,14 @@ export function App({ initial }: { initial: Step }) {
     // it can be corrected; anything else drops it, every answer to the Password step's Log in included (Story 4.9).
     if (next.step !== 'signup' && next.step !== 'reset_password' && next.step !== 'set_password') setPassword('');
     if (next.step !== 'reset_password' && next.step !== 'set_password') setConfirm('');
-    if (next.step === 'login' || next.step === 'signup' || next.step === 'password' || next.step === 'forgot_password') {
+    // Story 6.8b: Login's "Use a recovery code" keeps the email Login had typed, as Login keeps it coming back.
+    if (
+      next.step === 'login' ||
+      next.step === 'signup' ||
+      next.step === 'password' ||
+      next.step === 'forgot_password' ||
+      next.step === 'recovery_login'
+    ) {
       const carried = next.data.email;
       setEmail((typed) => carried ?? typed);
     }
@@ -421,6 +438,31 @@ export function App({ initial }: { initial: Step }) {
     if (step.step !== 'login' || step.csrfToken === null) return;
     const { stepVersion, csrfToken } = step;
     void send(() => postSignupOpen(stepVersion, email, csrfToken, step.data.tenant));
+  }
+
+  /** Story 6.8b: Login's "Use a recovery code": the email-and-code screen, the email typed kept. */
+  function onRecoveryLoginStart() {
+    if (step.step !== 'login' || step.csrfToken === null) return;
+    const { stepVersion, csrfToken } = step;
+    void send(() => postRecoveryLoginStart(stepVersion, csrfToken, step.data.tenant));
+  }
+
+  /**
+   * Story 6.8b: "Continue" at Login's "Use a recovery code". An empty code field, or a request already under way, sends nothing;
+   * the server checks and normalizes the rest. The shared `code` field is emptied by `show` on every answer.
+   */
+  function onRecoveryLoginContinue() {
+    if (step.step !== 'recovery_login' || step.csrfToken === null || inFlight.current || code.trim() === '') return;
+    const { stepVersion, csrfToken } = step;
+    const typed = code;
+    void send(() => postRecoveryLogin(stepVersion, email, typed, csrfToken, step.data.tenant));
+  }
+
+  /** Story 6.8b: "Back to login" at Login's "Use a recovery code". */
+  function onRecoveryLoginBack() {
+    if (step.step !== 'recovery_login' || step.csrfToken === null) return;
+    const { stepVersion, csrfToken } = step;
+    void send(() => postRecoveryLoginBack(stepVersion, csrfToken, step.data.tenant));
   }
 
   function onLogIn() {
@@ -916,6 +958,9 @@ export function App({ initial }: { initial: Step }) {
     onTotpVerify,
     onMfaTotpVerify,
     onMfaRecoveryCodeVerify,
+    onRecoveryLoginStart,
+    onRecoveryLoginContinue,
+    onRecoveryLoginBack,
     onMfaTryAnother,
     onMfaChoose,
     onMfaWebAuthnUse: () => void onMfaWebAuthnUse(),

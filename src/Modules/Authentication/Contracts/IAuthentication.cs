@@ -34,7 +34,8 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// held method's step (<see cref="MfaPasskey"/>, <see cref="MfaSecurityKey"/> or <see cref="MfaTotp"/>), "Try another method"
 /// <see cref="MfaChoice"/>, and a chosen method its step (from Story 6.8a, <see cref="MfaRecoveryCode"/> too). Each moves to the end of <c>completed_steps</c>, so the last is the
 /// one the transaction stands at (<see cref="SignInTransaction.MfaStep"/>), until the passed challenge records
-/// <see cref="Authenticated"/>.
+/// <see cref="Authenticated"/>. From Story 6.8b, "Use a recovery code" at Login records <see cref="RecoveryLogin"/>, and a
+/// Passkey-only User's valid code <see cref="PasskeyOffered"/> after it, the User held for a required Passkey.
 /// </summary>
 public static class SignInSteps
 {
@@ -132,6 +133,13 @@ public static class SignInSteps
     /// in place of the second factor, until one is used and records <see cref="Authenticated"/>.
     /// </summary>
     public const string MfaRecoveryCode = "mfa_recovery_code";
+
+    /// <summary>
+    /// Story 6.8b: "Use a recovery code" was chosen at Login: the transaction stands at the email-and-code screen. Back removes it.
+    /// A Passkey-only User's valid code then holds the User (<see cref="SignInTransaction.EnrollingUserId"/>) and records
+    /// <see cref="PasskeyOffered"/>, the required Passkey creation, with no Session until it records <see cref="Authenticated"/>.
+    /// </summary>
+    public const string RecoveryLogin = "recovery_login";
 
     /// <summary>The MFA challenge's steps (Stories 6.7a, 6.7b and 6.8a): its three challenges, its picker and the Recovery Code.</summary>
     public static IReadOnlyList<string> MfaSteps { get; } = [MfaPasskey, MfaSecurityKey, MfaTotp, MfaChoice, MfaRecoveryCode];
@@ -262,6 +270,12 @@ public sealed record SignInTransaction(
     /// </summary>
     public bool RecoveryCodesPending =>
         HasPassed(SignInSteps.Authenticated) && HasPassed(SignInSteps.RecoveryCodesOffered) && !HasPassed(SignInSteps.RecoveryCodes);
+
+    /// <summary>
+    /// Whether it stands at Login's "Use a recovery code" (Story 6.8b): chosen at Login, and no code used yet, so no User is held.
+    /// </summary>
+    public bool RecoveryLoginPending =>
+        CompletedSteps.Count == 1 && HasPassed(SignInSteps.RecoveryLogin) && EnrollingUserId is null && MfaUserId is null;
 
     /// <summary>Whether its sliding life has run out at <paramref name="now"/>.</summary>
     public bool IsExpiredAt(DateTimeOffset now) => ExpiresAt <= now;

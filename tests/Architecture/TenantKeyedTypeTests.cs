@@ -199,6 +199,8 @@ public sealed class TenantKeyedTypeTests
         "Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits",
         // Story 6.8a: and refused Recovery Codes at the MFA challenge.
         "Gatekeep.Modules.Protocol.Contracts.RecoveryCodeLimits",
+        // Story 6.8b: and refused Recovery Codes from Login.
+        "Gatekeep.Modules.Protocol.Contracts.RecoveryLoginLimits",
         "Gatekeep.Modules.Notifications.Contracts.NotificationsContract",
     ];
 

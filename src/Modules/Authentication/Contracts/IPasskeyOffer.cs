@@ -67,7 +67,8 @@ public interface IPasskeyOffer
     /// and the caller rolls the whole command back. On a refusal only the challenge's clearing is written. A null
     /// <paramref name="attestation"/> is a response the caller couldn't read: refused, its challenge consumed all the same.
     /// From Story 6.5a, an enrolment's offer (<see cref="SignInTransaction.PasskeyRequired"/>) also needs its User allowed a
-    /// Session and the database Connection enabled, and then starts the Session (<c>amr</c> <c>["pwd","mfa"]</c>), keeps it
+    /// Session and the database Connection enabled, and then starts the Session (<c>amr</c> <c>["pwd","mfa"]</c>, or from Story
+    /// 6.8b <c>["pop","user","mfa"]</c> after a Recovery Code from Login, where no password was proved), keeps it
     /// from the revocation, writes <see cref="AuthenticationEvents.SignInSucceeded"/>, records
     /// <see cref="SignInSteps.Authenticated"/> with it and clears the enrolling User; the result carries the Session. A User
     /// blocked or deleted meanwhile is <see cref="PasskeyOfferStatus.Blocked"/>, a disabled Connection

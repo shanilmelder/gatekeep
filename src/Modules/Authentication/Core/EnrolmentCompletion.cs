@@ -52,6 +52,12 @@ internal sealed class EnrolmentCompletion(
     /// </summary>
     public static readonly IReadOnlyList<string> EnrolledAmr = ["pwd", "mfa"];
 
+    /// <summary>
+    /// A Recovery Code from Login's Session (Story 6.8b, RFC 8176): no password was proved, so the Session records only the newly
+    /// created, user-verified Passkey, as a Passkey sign-in does.
+    /// </summary>
+    public static readonly IReadOnlyList<string> RecoveredAmr = ["pop", "user", "mfa"];
+
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
     private readonly TimeProvider _time = time ?? throw new ArgumentNullException(nameof(time));
     private readonly ISessions _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
@@ -91,16 +97,32 @@ internal sealed class EnrolmentCompletion(
     /// <see cref="AuthenticationEvents.SignInSucceeded"/>. Then every other Session and Token Family of the User ends for a
     /// credential change, never the new one nor <paramref name="keptSessionId"/>; the security notice is enqueued; and, unless the
     /// User holds a confirmed, unused Recovery Code, a new set is issued (HMACs only) and returned encrypted for the transaction.
+    /// The Session records <see cref="EnrolledAmr"/>.
+    /// </summary>
+    /// <exception cref="KeyCustodyException">The Recovery Codes couldn't be issued; the caller's rollback keeps nothing.</exception>
+    public Task<EnrolmentCompleted> CompleteAsync(
+        CommandContext context, Guid tenantId, Guid userId, Guid? enrolmentConnection, Guid? keptSessionId, CancellationToken cancellationToken) =>
+        CompleteAsync(context, tenantId, userId, enrolmentConnection, keptSessionId, EnrolledAmr, cancellationToken);
+
+    /// <summary>
+    /// <see cref="CompleteAsync(CommandContext, Guid, Guid, Guid?, Guid?, CancellationToken)"/>, the Session recording
+    /// <paramref name="amr"/> (Story 6.8b: <see cref="RecoveredAmr"/> after a Recovery Code from Login).
     /// </summary>
     /// <exception cref="KeyCustodyException">The Recovery Codes couldn't be issued; the caller's rollback keeps nothing.</exception>
     public async Task<EnrolmentCompleted> CompleteAsync(
-        CommandContext context, Guid tenantId, Guid userId, Guid? enrolmentConnection, Guid? keptSessionId, CancellationToken cancellationToken)
+        CommandContext context,
+        Guid tenantId,
+        Guid userId,
+        Guid? enrolmentConnection,
+        Guid? keptSessionId,
+        IReadOnlyList<string> amr,
+        CancellationToken cancellationToken)
     {
         StartedSession? started = null;
         if (enrolmentConnection is { } connectionId)
         {
             started = await _sessions.StartOrRotateAsync(
-                context, new NewSession(userId, EnrolledAmr, _time.GetUtcNow(), connectionId), presented: null, cancellationToken);
+                context, new NewSession(userId, amr, _time.GetUtcNow(), connectionId), presented: null, cancellationToken);
 
             // The sign-in completes with the Session: the Tenant's sign-in log records it as a password sign-in's would.
             await _audit.AppendAsync(

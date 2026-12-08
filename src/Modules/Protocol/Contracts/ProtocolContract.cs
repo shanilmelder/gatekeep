@@ -260,6 +260,19 @@ public static class ProtocolContract
     /// </summary>
     public const string MfaRecoveryCodePath = "/login/api/mfa/recovery-code";
 
+    /// <summary>"Use a recovery code" at Login (Story 6.8b): <c>{stepVersion}</c>, answered with the email-and-code screen.</summary>
+    public const string RecoveryLoginStartPath = "/login/api/recovery-login/start";
+
+    /// <summary>
+    /// "Continue" at Login's "Use a recovery code" (Story 6.8b): <c>{stepVersion, email, code}</c>, answered with the required
+    /// Passkey creation once a Passkey-only User's code is used, with no Session or cookie, else the screen again with
+    /// <c>recovery_code_invalid</c>, alike for every other address. Refused codes count under <see cref="RecoveryLoginLimits"/>.
+    /// </summary>
+    public const string RecoveryLoginPath = "/login/api/recovery-login";
+
+    /// <summary>Back at Login's "Use a recovery code" (Story 6.8b): <c>{stepVersion}</c>, answered with Login.</summary>
+    public const string RecoveryLoginBackPath = "/login/api/recovery-login/back";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -618,6 +631,28 @@ public sealed record RecoveryCodeLimits(
         "signin.recovery_code.source", Gatekeep.Kernel.Limits.SecurityLimits.RecoveryCodeSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
 
     public static RecoveryCodeLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits Login's refused Recovery Codes count under (Story 6.8b, NFR-6), modelled on <see cref="SignInLimits"/>: per
+/// source then per Tenant, never by account. Every refusal is counted, whatever its cause, input that isn't an address and a
+/// code included, so the count tells no account apart; past either the answer is 429, and a source or Tenant already past one
+/// gets 429 before any lookup. The defaults are <see cref="Default"/>, from <c>SecurityLimits</c>; a host registers its own only
+/// to test them.
+/// </summary>
+public sealed record RecoveryLoginLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Source)
+{
+    /// <summary>Refused Recovery Codes from Login per Tenant: <c>signin.recovery_login.tenant</c>, 300 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "signin.recovery_login.tenant", Gatekeep.Kernel.Limits.SecurityLimits.RecoveryLoginTenantFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    /// <summary>Refused Recovery Codes from Login per source: <c>signin.recovery_login.source</c>, 10 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy SourcePolicy = new(
+        "signin.recovery_login.source", Gatekeep.Kernel.Limits.SecurityLimits.RecoveryLoginSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    public static RecoveryLoginLimits Default { get; } = new(TenantPolicy, SourcePolicy);
 }
 
 /// <summary>

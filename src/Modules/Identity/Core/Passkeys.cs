@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Gatekeep.Kernel.Audit;
+using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Identity.Contracts;
@@ -113,7 +114,34 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         ORDER BY c.created_at, c.id
         """;
 
+    // Story 6.8b: a Passkey-only User by address, as password sign-in finds an account: live, not blocked, no active password,
+    // and at least one Passkey. One statement for every address, known or not.
+    private const string SelectPasskeyOnly =
+        """
+        SELECT u.id FROM "user" u
+        WHERE u.tenant_id = @tenant_id AND lower(u.email) = lower(@email) AND u.deleted_at IS NULL AND u.blocked_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active')
+          AND EXISTS (
+            SELECT 1 FROM webauthn_credential w WHERE w.tenant_id = u.tenant_id AND w.user_id = u.id AND w.kind = @passkey_kind)
+        """;
+
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
+
+    public async Task<Guid?> FindPasskeyOnlyUserAsync(CommandContext context, string email, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+
+        // An address no account can have still runs the statement, so it costs what any other does.
+        var address = string.IsNullOrWhiteSpace(email) || email.Length > SecurityLimits.MaxEmailLength ? string.Empty : email;
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectPasskeyOnly;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "email", address);
+        Add(command, "passkey_kind", PasskeyKind);
+        return await command.ExecuteScalarAsync(cancellationToken) is Guid userId ? userId : null;
+    }
 
     public async Task<HeldMethods> MethodsAsync(
         CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken)

@@ -346,6 +346,14 @@ export interface Messages {
   mfaRecoveryCodeHelper: string;
   mfaRecoveryCodeVerify: string;
   mfaRecoveryCodeInvalid: string;
+  /** Story 6.8b: Login's "Use a recovery code" link, shown always. */
+  loginRecoveryCode: string;
+  /**
+   * Story 6.8b: Login's "Use a recovery code" screen, for an account whose only sign-in is a lost Passkey: heading and body. Its
+   * fields reuse Login's email label and the recovery code field's label and helper; any refusal shows `mfaRecoveryCodeInvalid`.
+   */
+  recoveryLoginTitle: string;
+  recoveryLoginBody: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1650,6 +1658,9 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   mfaRecoveryCodeHelper: 'Format: XXXX-XXXX',
   mfaRecoveryCodeVerify: 'Verify',
   mfaRecoveryCodeInvalid: "That code isn't valid.",
+  loginRecoveryCode: 'Use a recovery code',
+  recoveryLoginTitle: 'Use a recovery code',
+  recoveryLoginBody: 'Enter your email and one of the recovery codes you saved.',
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

@@ -53,7 +53,8 @@ internal static class AuditCatalogue
         // after the credential's own signature authentication.passkey_signin.failed (PasskeySignInTests, EventClassTests); Story
         // 6.5a: a User sent to a first-Factor enrolment authentication.enrolment.required, and an email code spent by wrong attempts
         // authentication.email_code.failed (EnrolmentGateTests, EmailCodeTests); Story 6.7a: a wrong or reused authenticator app code
-        // at the MFA challenge authentication.mfa.failed (MfaChallengeTests).
+        // at the MFA challenge authentication.mfa.failed (MfaChallengeTests); Story 6.8b: a Recovery Code refused at Login
+        // authentication.recovery_login.failed (RecoveryLoginTests).
         new("SignIn", "Sign-ins and failures", null),
         // Story 4.11: a completed reset writes identity.password.reset (PasswordResetTests, EventClassTests).
         new("PasswordReset", "Password resets", null),
@@ -65,7 +66,7 @@ internal static class AuditCatalogue
         new("Factor", "Factor events", null),
         // Story 6.2: confirming the Recovery Codes a first enrolment issued writes identity.recovery_codes.issued
         // (RecoveryCodeIssueTests, EventClassTests); Story 6.8a: one used at the MFA challenge identity.recovery_code.used
-        // (MfaRecoveryCodeTests).
+        // (MfaRecoveryCodeTests), and from Story 6.8b at Login (RecoveryLoginTests).
         new("RecoveryCode", "Recovery Code events", null),
         new("SessionRevocation", "Session and token revocation", null),
         new("AdminChange", "Admin changes", "8.2"),

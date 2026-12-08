@@ -60,8 +60,16 @@ internal sealed class TokenEndpointServices(
     ISecurityKeyEnrolment? securityKeyEnrolment = null,
     MfaSecurityKeyLimits? mfaSecurityKeyLimits = null,
     MfaPasskeyLimits? mfaPasskeyLimits = null,
-    RecoveryCodeLimits? recoveryCodeLimits = null)
+    RecoveryCodeLimits? recoveryCodeLimits = null,
+    IRecoveryLogin? recoveryLogin = null,
+    RecoveryLoginLimits? recoveryLoginLimits = null)
 {
+    /// <summary>Login's "Use a recovery code", for a Passkey-only account (Story 6.8b).</summary>
+    public IRecoveryLogin RecoveryLogin { get; } = recoveryLogin ?? throw new ArgumentNullException(nameof(recoveryLogin));
+
+    /// <summary>The limits refused Recovery Codes from Login count under (Story 6.8b).</summary>
+    public RecoveryLoginLimits RecoveryLoginLimits { get; } = recoveryLoginLimits ?? RecoveryLoginLimits.Default;
+
     /// <summary>The limits refused Recovery Codes at the MFA challenge count under (Story 6.8a).</summary>
     public RecoveryCodeLimits RecoveryCodeLimits { get; } = recoveryCodeLimits ?? RecoveryCodeLimits.Default;
 

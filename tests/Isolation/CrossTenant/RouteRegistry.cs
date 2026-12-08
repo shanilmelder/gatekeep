@@ -258,6 +258,11 @@ public static class RouteRegistry
         // Story 6.8a: "Use a recovery code" at the MFA challenge, on the resolved Tenant's sign-in transaction.
         new("POST", "/login/api/mfa/recovery-code", CaseKind.HostResolved),
 
+        // Story 6.8b: "Use a recovery code" at Login, its "Continue" and its Back, on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/recovery-login/start", CaseKind.HostResolved),
+        new("POST", "/login/api/recovery-login", CaseKind.HostResolved),
+        new("POST", "/login/api/recovery-login/back", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

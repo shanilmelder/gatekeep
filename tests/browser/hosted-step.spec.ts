@@ -160,6 +160,7 @@ const login = {
   loginEmailLabel: 'Email address',
   continue: 'Continue',
   passkey: 'Sign in with a passkey',
+  recoveryCode: 'Use a recovery code',
   emailInvalid: 'Enter a valid email address.',
   expiryWarningTitle: 'Your session is about to expire.',
   keepGoing: 'Keep going',
@@ -205,7 +206,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(email(page)).toHaveAttribute('type', 'email');
       await expect(email(page)).toHaveAttribute('autocomplete', 'username webauthn');
       await expect(email(page)).toHaveValue('');
-      await expect(card(page).getByRole('button')).toHaveText([login.continue, login.passkey]);
+      // Story 6.8b: "Use a recovery code", always, last.
+      await expect(card(page).getByRole('button')).toHaveText([login.continue, login.passkey, login.recoveryCode]);
       await expect(card(page).getByRole('separator')).toHaveAccessibleName('OR');
       await expect(page.locator('a')).toHaveCount(0);
       await expect(page).toHaveTitle(`${login.loginTitle} – ${TENANT}`);

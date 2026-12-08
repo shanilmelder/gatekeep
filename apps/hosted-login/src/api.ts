@@ -102,6 +102,11 @@ export const MFA_PASSKEY_PATH = '/login/api/mfa/passkey';
 /** Story 6.8a: "Verify" at "Use a recovery code", a Recovery Code in place of the second factor. */
 export const MFA_RECOVERY_CODE_PATH = '/login/api/mfa/recovery-code';
 
+/** Story 6.8b: Login's "Use a recovery code", its "Continue" (an email and a code) and its Back. */
+export const RECOVERY_LOGIN_START_PATH = '/login/api/recovery-login/start';
+export const RECOVERY_LOGIN_PATH = '/login/api/recovery-login';
+export const RECOVERY_LOGIN_BACK_PATH = '/login/api/recovery-login/back';
+
 /** Story 6.5b: a setup key's shape (RFC 4648 Base32, uppercase, unpadded) and a QR path's (only moves, lines and closes). */
 const SETUP_KEY = /^[A-Z2-7]{16,128}$/;
 const QR_PATH = /^[Mhvz0-9 -]+$/;
@@ -154,7 +159,10 @@ type ApiPath =
   | typeof MFA_SECURITY_KEY_PATH
   | typeof MFA_PASSKEY_OPTIONS_PATH
   | typeof MFA_PASSKEY_PATH
-  | typeof MFA_RECOVERY_CODE_PATH;
+  | typeof MFA_RECOVERY_CODE_PATH
+  | typeof RECOVERY_LOGIN_START_PATH
+  | typeof RECOVERY_LOGIN_PATH
+  | typeof RECOVERY_LOGIN_BACK_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -389,6 +397,21 @@ export function postMfaTotp(stepVersion: number, code: string, csrfToken: string
 /** Story 6.8a: "Verify" at "Use a recovery code": the code as typed; the server normalizes hyphens, spaces and case. */
 export function postMfaRecoveryCode(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
   return post(MFA_RECOVERY_CODE_PATH, { stepVersion, code }, csrfToken, tenant);
+}
+
+/** Story 6.8b: "Use a recovery code" at Login: the email-and-code screen. */
+export function postRecoveryLoginStart(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(RECOVERY_LOGIN_START_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.8b: "Continue" at Login's "Use a recovery code": the email and the code as typed; the server normalizes both. */
+export function postRecoveryLogin(stepVersion: number, email: string, code: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(RECOVERY_LOGIN_PATH, { stepVersion, email, code }, csrfToken, tenant);
+}
+
+/** Story 6.8b: Back at Login's "Use a recovery code": Login again. */
+export function postRecoveryLoginBack(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(RECOVERY_LOGIN_BACK_PATH, { stepVersion }, csrfToken, tenant);
 }
 
 /**

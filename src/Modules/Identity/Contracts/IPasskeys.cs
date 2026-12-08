@@ -76,6 +76,16 @@ public interface IPasskeys
         CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The User with <paramref name="email"/>, compared case-insensitively as password sign-in finds an account, when that User
+    /// is Passkey-only (Story 6.8b, FR-27): live, not blocked, with no active password credential, and holding at least one
+    /// Passkey (<c>kind</c> <c>passkey</c>); null otherwise: an unknown address, another Tenant's, a deleted or blocked User,
+    /// one with a password, or one with no Passkey, alike. One statement whatever the answer, so the work doesn't tell them
+    /// apart. It locks nothing and writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<Guid?> FindPasskeyOnlyUserAsync(CommandContext context, string email, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The live User <paramref name="userId"/>'s credentials of <paramref name="kind"/> in the context's Tenant, with the
     /// transports each reported, oldest first (Story 6.7b): the only ones a second factor's assertion lists. Empty for an
     /// unknown, another Tenant's or a deleted User. It writes nothing.

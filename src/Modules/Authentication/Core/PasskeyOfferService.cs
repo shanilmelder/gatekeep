@@ -160,8 +160,15 @@ internal sealed class PasskeyOfferService(
 
         // Story 6.5a: the enrolled Passkey starts the Session the enrolment held back; then the other access ends, the notice is
         // queued and (Story 6.2) a first enrolment's Recovery Codes are issued, all through the shared completion.
+        // Story 6.8b: after a Recovery Code from Login no password was proved; the Session records the new Passkey alone.
         var completed = await _completion.CompleteAsync(
-            context, tenantId, account.UserId, enrolmentConnection, transaction.AuthenticatedSessionId, cancellationToken);
+            context,
+            tenantId,
+            account.UserId,
+            enrolmentConnection,
+            transaction.AuthenticatedSessionId,
+            transaction.HasPassed(SignInSteps.RecoveryLogin) ? EnrolmentCompletion.RecoveredAmr : EnrolmentCompletion.EnrolledAmr,
+            cancellationToken);
 
         var moved = await ResolveAsync(context, tenantId, transaction.Id, completed.RecoveryCodes, completed.Session?.SessionId, cancellationToken);
         return new PasskeyOfferResult(

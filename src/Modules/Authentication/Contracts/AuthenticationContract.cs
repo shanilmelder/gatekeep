@@ -253,6 +253,23 @@ public static class AuthenticationContract
             verifier ?? throw new ArgumentNullException(nameof(verifier)));
 
     /// <summary>
+    /// Login's "Use a recovery code" (Story 6.8b) over the Kernel audit port: a Passkey-only User found by Identity, the code
+    /// looked up by its HMAC under the Tenant's <c>hmac</c> key through <paramref name="custody"/>, the host's, and its use ending
+    /// the User's every Session through Sessions' own <c>ISessions</c> and enqueuing the security notice through
+    /// <paramref name="enqueuer"/>. <paramref name="time"/> slides the transaction's life. With no custody, a well-formed code
+    /// throws <see cref="KeyCustodyException"/> and nothing is kept.
+    /// </summary>
+    public static IRecoveryLogin CreateRecoveryLogin(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
+        new RecoveryLoginService(
+            audit ?? throw new ArgumentNullException(nameof(audit)),
+            time ?? throw new ArgumentNullException(nameof(time)),
+            SessionsContract.CreateSessions(audit, time),
+            IdentityContract.CreateIdentity(audit, time),
+            IdentityContract.CreatePasskeys(audit),
+            IdentityContract.CreateRecoveryCodes(audit, custody),
+            enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)));
+
+    /// <summary>
     /// "Save your recovery codes" after a first enrolment (Story 6.2) over the Kernel audit port: the pending set decrypted
     /// through <paramref name="custody"/>, the host's, at the moment it is shown, and the User's confirmation, which Identity
     /// records with its event. <paramref name="time"/> slides the transaction's life.

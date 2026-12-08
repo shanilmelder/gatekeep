@@ -24,7 +24,10 @@
 // code" row, last, leading to "Use a recovery code": its copy and `code-input-recovery` field (code type, no autocomplete,
 // capitalized as typed), an empty field sending nothing, a wrong code showing "That code isn't valid." on the field, and the
 // right one, typed in lower case without its hyphen, following the redirect; and a retired challenge's "Too many attempts." on
-// the field.
+// the field. Story 6.8b: Login's "Use a recovery code", for a Passkey-only account: the link on Login, opening the
+// email-and-code screen with the email typed kept, its copy and `code-input-recovery` field, an empty code sending nothing, a
+// wrong code showing "That code isn't valid." on the code field with the email kept, the right one going on to the required
+// Passkey creation, and "Back to login".
 
 import { generateKeyPairSync } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
@@ -90,6 +93,12 @@ const text = {
   mfaRecoveryCodeHelper: 'Format: XXXX-XXXX',
   mfaRecoveryCodeInvalid: "That code isn't valid.",
   genericErrorTitle: 'Something went wrong',
+  loginTitle: 'Welcome back',
+  emailLabel: 'Email address',
+  loginRecoveryCode: 'Use a recovery code',
+  recoveryLoginTitle: 'Use a recovery code',
+  recoveryLoginBody: 'Enter your email and one of the recovery codes you saved.',
+  backToLogin: 'Back to login',
 };
 
 /** The harness's values (hosted-step-server.mjs). */
@@ -115,6 +124,9 @@ const MFA_KEY_CHALLENGE = Buffer.alloc(32, 10).toString('base64url');
 const MFA_KEY_CREDENTIAL = Buffer.alloc(16, 12);
 const MFA_RECOVERY_CODE_CSRF = 'fixture-csrf-mfa-recovery-code';
 const MFA_RECOVERY_CODE = 'K7QM-2XRP';
+const LOGIN_CSRF = 'fixture-csrf-token';
+const RECOVERY_LOGIN_CSRF = 'fixture-csrf-recovery-login';
+const RECOVERY_LOGIN_CODE = 'H3TW-9PLC';
 
 const card = (page: Page) => page.locator('[data-hosted-card]');
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -1030,6 +1042,105 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page).toHaveTitle(`Error: ${text.mfaRecoveryCodeTitle} – ${TENANT}`);
       await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toBeVisible();
       await expectAxe(page);
+    });
+  });
+
+  test.describe(`Login's "Use a recovery code" in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    const emailField = (page: Page) => page.getByRole('textbox', { name: text.emailLabel });
+    const recoveryField = (page: Page) => page.getByRole('textbox', { name: text.mfaRecoveryCodeLabel });
+
+    test('"Use a recovery code" at Login opens the email-and-code screen, the email typed kept: its copy, fields and actions', async ({ page }) => {
+      await open(page, 'login');
+      const link = card(page).getByRole('button', { name: text.loginRecoveryCode });
+      await expect(link).toBeVisible();
+      await expectAxe(page);
+      await emailField(page).fill('passkey.only@example.com');
+
+      const started = apiPost(page, '/login/api/recovery-login/start');
+      await link.click();
+      const request = await started;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 1 });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(LOGIN_CSRF);
+
+      await expect(heading(page)).toHaveText(text.recoveryLoginTitle);
+      await expect(card(page)).toContainText(text.recoveryLoginBody);
+      await expect(page).toHaveTitle(`${text.recoveryLoginTitle} – ${TENANT}`);
+      await expect(emailField(page)).toHaveValue('passkey.only@example.com');
+      await expect(emailField(page)).toHaveAttribute('autocomplete', 'email');
+      const field = recoveryField(page);
+      await expect(field).toHaveValue('');
+      await expect(field).toHaveAccessibleDescription(text.mfaRecoveryCodeHelper);
+      // `code-input-recovery`, as at the challenge: never offered a saved value, nor corrected by the device.
+      await expect(field).toHaveAttribute('autocomplete', 'off');
+      await expect(field).toHaveAttribute('autocapitalize', 'characters');
+      await expect(field).toHaveAttribute('spellcheck', 'false');
+      expect(await field.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/i);
+      await expect(card(page).getByRole('button')).toHaveText([text.continue, text.backToLogin]);
+      // Story 6.9's "No codes? Recover by email" isn't built: no line for it.
+      await expect(card(page)).not.toContainText(/recover by email/i);
+      await expectAxe(page);
+    });
+
+    test('A wrong code shows "That code isn\'t valid." with the email kept; the right one, however typed, asks for a new Passkey', async ({ page }) => {
+      const response = await open(page, 'recovery_login');
+      expect(response.status()).toBe(200);
+      const seen = fetches(page);
+      const proceed = card(page).getByRole('button', { name: text.continue, exact: true });
+      await emailField(page).fill('passkey.only@example.com');
+
+      // An empty code sends nothing.
+      await proceed.click();
+      await page.waitForTimeout(300);
+      expect(seen).toEqual([]);
+
+      const field = recoveryField(page);
+      await field.fill('AAAA-AAAA');
+      const wrong = apiPost(page, '/login/api/recovery-login');
+      await proceed.click();
+      const request = await wrong;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 2, email: 'passkey.only@example.com', code: 'AAAA-AAAA' });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(RECOVERY_LOGIN_CSRF);
+
+      await expect(field).toHaveAccessibleDescription(text.mfaRecoveryCodeInvalid);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('');
+      await expect(emailField(page)).toHaveValue('passkey.only@example.com');
+      await expect(page).toHaveTitle(`Error: ${text.recoveryLoginTitle} – ${TENANT}`);
+      await expectAxe(page);
+
+      // The server normalizes case, hyphens and spaces: the code is sent as typed.
+      const typed = RECOVERY_LOGIN_CODE.replace('-', ' ').toLowerCase();
+      await field.fill(typed);
+      const right = apiPost(page, '/login/api/recovery-login');
+      await field.press('Enter');
+      expect((await right).postDataJSON()).toEqual({ stepVersion: 2, email: 'passkey.only@example.com', code: typed });
+      await expectRequiredOffer(page);
+      await expectAxe(page);
+    });
+
+    test('A refused code\'s step shows "That code isn\'t valid." on the code field, the email filled in', async ({ page }) => {
+      const response = await open(page, 'recovery_login_invalid');
+      expect(response.status()).toBe(200);
+      await expect(heading(page)).toHaveText(text.recoveryLoginTitle);
+      await expect(emailField(page)).toHaveValue('passkey.only@example.com');
+      const field = recoveryField(page);
+      await expect(field).toHaveAccessibleDescription(text.mfaRecoveryCodeInvalid);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(page).toHaveTitle(`Error: ${text.recoveryLoginTitle} – ${TENANT}`);
+      await expectAxe(page);
+    });
+
+    test('"Back to login" at "Use a recovery code" returns to Login', async ({ page }) => {
+      await open(page, 'recovery_login');
+      const back = apiPost(page, '/login/api/recovery-login/back');
+      await card(page).getByRole('button', { name: text.backToLogin }).click();
+      const request = await back;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 2 });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(RECOVERY_LOGIN_CSRF);
+      await expect(heading(page)).toHaveText(text.loginTitle);
     });
   });
 }
