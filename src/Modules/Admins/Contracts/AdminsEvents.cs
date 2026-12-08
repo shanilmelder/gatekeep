@@ -193,7 +193,7 @@ public static class AdminsEvents
     /// <c>revoked</c> (Story 1.26): removing a credential ends the Admin's other Sessions, and
     /// redeeming a Recovery Code, or from Story 1.32 a <c>recover-admin</c> enrolment, ends all of
     /// them. The Actor is the Admin who acted; the target is the Admin whose Session ended. From Story
-    /// 12.3 <c>gatekeep restore</c> ends every live Admin Session, unless it is a planned rollback, with the
+    /// 12.3 <c>gatekeep restore</c> ends every live Admin Session, unless told to keep access (UJ-4), with the
     /// system as Actor. Holds no Session ID.
     /// </summary>
     public static readonly AuditEventDefinition SessionRevoked = new(

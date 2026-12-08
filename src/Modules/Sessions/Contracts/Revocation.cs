@@ -81,7 +81,7 @@ public sealed record RevocationReason
 
     /// <summary>
     /// <c>gatekeep restore</c> ended every Session, Token Family and token of a Tenant from backup time (Story 12.3,
-    /// AD-18 step 3), unless it was a planned rollback.
+    /// AD-18 step 3), unless it was told to keep access (UJ-4).
     /// </summary>
     public static readonly RevocationReason Restore = new("restore");
 

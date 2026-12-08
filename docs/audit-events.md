@@ -39,7 +39,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `bootstrap.admin.created` | Admins | Success | The bootstrap token was claimed: the first Admin was created as Deployment Owner and bootstrap completed. Holds no token or hash. | None |
 | `bootstrap.token.issued` | Admins | Success | gatekeep init issued the first one-time bootstrap token. It expires 15 minutes after issue. Holds no token or hash. | None |
 | `bootstrap.token.reissued` | Admins | Success | gatekeep init reissued the bootstrap token, voiding the previous one. It expires 15 minutes after issue. Holds no token or hash. | None |
-| `deployment.restore.access_kept` | Operations | Success | A planned-rollback restore kept every Session, token and Admin Session from backup time valid and rotated no Signing Key. | None |
+| `deployment.restore.access_kept` | Operations | Success | A restore told to keep access kept every Session, token and Admin Session from backup time valid and rotated no Signing Key. | None |
 | `deployment.restore.completed` | Operations | Success | gatekeep restore restored the Deployment from an off-server backup of the same release and cleared the restore gate. Changes after the backup are lost. | None |
 | `directory.api.created` | Directory | Success | An API was created with its identifier, which can't be changed. Names the API only. | None |
 | `directory.api.grant_removed` | Directory | Success | A machine-to-machine Application's authorization on an API was removed: its next token for the API carries no Permission. Names the API only. Removing a grant that doesn't exist writes no event. | None |

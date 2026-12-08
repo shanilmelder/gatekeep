@@ -171,7 +171,7 @@ public static class AdminsContract
     /// <summary>
     /// Ends every live Admin Session of the Deployment as <c>revoked</c> (Story 12.3, AD-18 step 3), in the
     /// caller's Deployment <paramref name="context"/>: <c>gatekeep restore</c>, as <c>gk_cli</c>, unless it is a
-    /// planned rollback. One <see cref="AdminsEvents.SessionRevoked"/> per Session ended, with the system as Actor
+    /// restore told to keep access (UJ-4). One <see cref="AdminsEvents.SessionRevoked"/> per Session ended, with the system as Actor
     /// and the Session's Admin as target. Ended or expired Sessions don't change, so a repeat ends none.
     /// </summary>
     /// <returns>How many Sessions ended.</returns>

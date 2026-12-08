@@ -45,7 +45,7 @@ internal static partial class LogCatalogue
         new("bootstrap.admin.created", AuditOutcome.Success, "The bootstrap token was claimed: the first Admin was created as Deployment Owner and bootstrap completed. Holds no token or hash."),
         new("bootstrap.token.issued", AuditOutcome.Success, "gatekeep init issued the first one-time bootstrap token. It expires 15 minutes after issue. Holds no token or hash."),
         new("bootstrap.token.reissued", AuditOutcome.Success, "gatekeep init reissued the bootstrap token, voiding the previous one. It expires 15 minutes after issue. Holds no token or hash."),
-        new("deployment.restore.access_kept", AuditOutcome.Success, "A planned-rollback restore kept every Session, token and Admin Session from backup time valid and rotated no Signing Key."),
+        new("deployment.restore.access_kept", AuditOutcome.Success, "A restore told to keep access kept every Session, token and Admin Session from backup time valid and rotated no Signing Key."),
         new("deployment.restore.completed", AuditOutcome.Success, "gatekeep restore restored the Deployment from an off-server backup of the same release and cleared the restore gate. Changes after the backup are lost."),
         new("directory.api.created", AuditOutcome.Success, "An API was created with its identifier, which can't be changed. Names the API only."),
         new("directory.api.grant_removed", AuditOutcome.Success, "A machine-to-machine Application's authorization on an API was removed: its next token for the API carries no Permission. Names the API only. Removing a grant that doesn't exist writes no event."),
