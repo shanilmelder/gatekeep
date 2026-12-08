@@ -149,4 +149,16 @@ public static class IdentityEvents
         "A User enrolled an authenticator app; their other Sessions ended and a security notice was sent. The User is Actor and target; no seed or code.",
         AuditOutcome.Success,
         TenantLogClass.Factor);
+
+    /// <summary>
+    /// Written when a User enrols a WebAuthn security key at a first-Factor enrolment (Story 6.6, FR-26, FR-48), in the same
+    /// command that stores the credential as a security key, starts the User's Session, ends every other Session of the User
+    /// (<c>sessions.access.revoked</c>) and enqueues the security notification. The User is both Actor and target. It holds no
+    /// detail: never the credential ID, public key or any other credential byte.
+    /// </summary>
+    public static readonly AuditEventDefinition SecurityKeyAdded = new(
+        new AuditTypeCode("identity.security_key.added"),
+        "A User enrolled a security key; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data.",
+        AuditOutcome.Success,
+        TenantLogClass.Factor);
 }

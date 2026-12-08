@@ -135,6 +135,53 @@ public sealed class EventClassTests(PostgresFixture postgres)
             AuditCatalogue.TenantLogClasses.Single(c => c.Name == nameof(TenantLogClass.Factor)).Codes(Catalogue()));
     }
 
+    /// <summary>
+    /// Story 6.6's writer of the Factor class: a security key stored, as <c>gk_hosted</c>, puts <c>identity.security_key.added</c>
+    /// on the Tenant's Log, the User as Actor and target, with no detail, and never <c>identity.passkey.created</c>.
+    /// <c>SecurityKeyEnrolmentTests</c> drives the whole enrolment through Hosted Login with a real ceremony. Identity is reached
+    /// by reflection: this project reaches it only through other modules.
+    /// </summary>
+    [Fact]
+    public async Task A_security_key_stored_writes_the_Factor_class_to_the_Tenants_Log()
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        var tenantId = Guid.CreateVersion7();
+        var userId = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            postgres.SuperuserConnection(database),
+            TestTenants.InsertSql(tenantId)
+            + $"; INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{tenantId}', '{userId}', 'key.proof@example.com', now())");
+
+        var contract = Type.GetType("Gatekeep.Modules.Identity.Contracts.IdentityContract, Gatekeep.Modules.Identity", throwOnError: true)!;
+        var passkeys = contract.GetMethod("CreatePasskeys")!.Invoke(null, [AuditContract.CreateAppender()])!;
+        var add = passkeys.GetType().GetInterface("IPasskeys")!.GetMethod("AddAsync")!;
+        var credential = new Gatekeep.Kernel.WebAuthn.WebAuthnRegisteredCredential(
+            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), [1, 2, 3], 0, Guid.NewGuid(), ["usb"], false, false, false);
+        await using var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Hosted, database));
+        await using (var scope = await TenantScope.BeginAsync(source, tenantId, CancellationToken.None))
+        {
+            var task = (Task)add.Invoke(
+                passkeys,
+                [scope.CreateCommandContext(), userId, credential, Gatekeep.Kernel.WebAuthn.WebAuthnCredentialUse.SecurityKey, CancellationToken.None])!;
+            await task;
+            Assert.Equal("Added", task.GetType().GetProperty("Result")!.GetValue(task)!.ToString());
+            await scope.CommitAsync(CancellationToken.None);
+        }
+
+        var written = await PostgresFixture.ScalarAsync<long>(
+            postgres.SuperuserConnection(database),
+            $"SELECT count(*) FROM audit_event e WHERE tenant_id = '{tenantId}' AND type_code = 'identity.security_key.added' AND actor_kind = 'user' "
+            + $"AND actor_id = '{userId}' AND target_id = '{userId}' AND NOT EXISTS (SELECT 1 FROM audit_detail d WHERE d.tenant_id = e.tenant_id AND d.event_id = e.id)");
+        Assert.Equal(1L, written);
+        Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(
+            postgres.SuperuserConnection(database), $"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenantId}' AND type_code = 'identity.passkey.created'"));
+        Assert.Equal(1L, await PostgresFixture.ScalarAsync<long>(
+            postgres.SuperuserConnection(database), $"SELECT count(*) FROM webauthn_credential WHERE tenant_id = '{tenantId}' AND user_id = '{userId}' AND kind = 'security_key'"));
+        Assert.Contains(
+            "identity.security_key.added",
+            AuditCatalogue.TenantLogClasses.Single(c => c.Name == nameof(TenantLogClass.Factor)).Codes(Catalogue()));
+    }
+
     [Fact]
     public void Pending_class_whose_story_is_done_is_reported()
     {

@@ -166,7 +166,8 @@ export interface PasskeyCreationOptions {
   pubKeyCredParams: { type: string; alg: number }[];
   timeout: number;
   attestation: string;
-  authenticatorSelection: { residentKey: string; userVerification: string };
+  /** Story 6.6: a security key's selection also names `authenticatorAttachment` (`cross-platform`); a Passkey's doesn't. */
+  authenticatorSelection: { residentKey: string; userVerification: string; authenticatorAttachment?: 'platform' | 'cross-platform' };
   excludeCredentials: { type: string; id: string; transports: string[] }[];
 }
 
@@ -194,8 +195,11 @@ export interface EnrolmentCodeData {
   resent: boolean;
 }
 
-/** A method a User can enrol as their first Factor here (Story 6.5a): the Passkey, and (Story 6.5b) an authenticator app. */
-export type EnrolmentMethod = 'passkey' | 'totp';
+/**
+ * A method a User can enrol as their first Factor here (Story 6.5a): the Passkey, (Story 6.6) a security key, and (Story 6.5b)
+ * an authenticator app.
+ */
+export type EnrolmentMethod = 'passkey' | 'security_key' | 'totp';
 
 /** The Factor choice's props (Story 6.5a): the methods to list, in the server's order. */
 export interface EnrolmentChoiceData {
@@ -207,6 +211,16 @@ export interface EnrolmentChoiceData {
 export interface EnrolmentTotpData {
   tenant: string;
   error: string | null;
+}
+
+/**
+ * "Use your security key"'s props (Story 6.6): an error's code, or null, and the creation options when the step answers "Use
+ * security key"'s options request, or null when it only shows the card.
+ */
+export interface EnrolmentSecurityKeyData {
+  tenant: string;
+  error: string | null;
+  options: PasskeyCreationOptions | null;
 }
 
 /**
@@ -255,6 +269,7 @@ export type Step = StepMeta &
     | { step: 'enrolment_code'; data: EnrolmentCodeData }
     | { step: 'enrolment_choice'; data: EnrolmentChoiceData }
     | { step: 'enrolment_totp'; data: EnrolmentTotpData }
+    | { step: 'enrolment_security_key'; data: EnrolmentSecurityKeyData }
   );
 
 type StepName = Step['step'];
@@ -355,10 +370,13 @@ export const RECOVERY_CODES_ERRORS: readonly string[] = Object.freeze(['recovery
 export const ENROLMENT_CODE_ERRORS: readonly string[] = Object.freeze(['code_incorrect', 'code_expired', 'code_attempts_exhausted']);
 
 /** The Factor choice's methods this client has a row for (Story 6.5a); any other the server lists is left out. */
-export const ENROLMENT_METHODS: readonly EnrolmentMethod[] = Object.freeze(['passkey', 'totp']);
+export const ENROLMENT_METHODS: readonly EnrolmentMethod[] = Object.freeze(['passkey', 'security_key', 'totp']);
 
 /** "Scan with your app"'s error codes (Story 6.5b): a wrong code. */
 export const ENROLMENT_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect']);
+
+/** "Use your security key"'s error codes (Story 6.6): a key already set up, or any other refusal. */
+export const ENROLMENT_SECURITY_KEY_ERRORS: readonly string[] = Object.freeze(['security_key_registered', 'security_key_failed']);
 
 /** Email verification required's error codes (Story 4.7). */
 export const VERIFY_EMAIL_ERRORS: readonly string[] = Object.freeze(['not_verified_yet']);
@@ -410,6 +428,15 @@ const readPasskeyOptions = (value: unknown): PasskeyCreationOptions | undefined 
   const attestation = text(value.attestation);
   const residentKey = text(authenticatorSelection.residentKey);
   const userVerification = text(authenticatorSelection.userVerification);
+  // Story 6.6: absent or null for a Passkey; a security key's names its attachment, one of WebAuthn's two. Anything else is
+  // unreadable.
+  const rawAttachment = authenticatorSelection.authenticatorAttachment;
+  const attachment =
+    rawAttachment === undefined || rawAttachment === null
+      ? null
+      : rawAttachment === 'platform' || rawAttachment === 'cross-platform'
+        ? rawAttachment
+        : undefined;
   const timeout = typeof value.timeout === 'number' && Number.isInteger(value.timeout) && value.timeout > 0 ? value.timeout : undefined;
   const params = Array.isArray(value.pubKeyCredParams)
     ? value.pubKeyCredParams.every((p) => isRecord(p) && p.type === 'public-key' && typeof p.alg === 'number' && Number.isInteger(p.alg))
@@ -436,6 +463,7 @@ const readPasskeyOptions = (value: unknown): PasskeyCreationOptions | undefined 
     attestation === undefined ||
     residentKey === undefined ||
     userVerification === undefined ||
+    attachment === undefined ||
     excluded === undefined
   ) {
     return undefined;
@@ -447,7 +475,7 @@ const readPasskeyOptions = (value: unknown): PasskeyCreationOptions | undefined 
     pubKeyCredParams: params,
     timeout,
     attestation,
-    authenticatorSelection: { residentKey, userVerification },
+    authenticatorSelection: { residentKey, userVerification, ...(attachment === null ? {} : { authenticatorAttachment: attachment }) },
     excludeCredentials: excluded,
   };
 };
@@ -610,6 +638,14 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     const tenant = text(data.tenant);
     const error = knownCode(data.error, ENROLMENT_TOTP_ERRORS);
     return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error };
+  },
+  // Story 6.6: "Use your security key", on the live transaction, with its options when it answers their request.
+  enrolment_security_key: (data, meta) => {
+    const tenant = text(data.tenant);
+    const error = knownCode(data.error, ENROLMENT_SECURITY_KEY_ERRORS);
+    // A missing or null options is the card alone; options that don't fit are an unreadable step.
+    const options = data.options === undefined || data.options === null ? null : readPasskeyOptions(data.options);
+    return tenant === undefined || error === undefined || options === undefined || !live(meta) ? undefined : { tenant, error, options };
   },
   // Story 6.2: a step with no code in it, on the live transaction.
   recovery_codes: (data, meta) => {

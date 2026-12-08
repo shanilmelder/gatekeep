@@ -553,3 +553,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-copy-evidence-off-the-server.md`
   summary: Cap a retention cut at the chain's shipped position, so a range that never shipped isn't deleted.
   evidence: Story 7.2 review. Only a bucket outage longer than 90 days reaches it; the heartbeat (Story 11.3) would alert first.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-6-enrol-a-security-key.md`
+  summary: Add a way back from "Use your security key" (and "Scan with your app", the required Passkey offer) to the Factor choice, and tell a browser without WebAuthn apart from a key that failed.
+  evidence: Story 6.6 review (BH8), as Stories 6.5a and 6.5b deferred. The choice is made once per transaction, so a User without a key waits for it to expire or restarts sign-in.

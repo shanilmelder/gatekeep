@@ -49,6 +49,10 @@ function creationOptions(options: PasskeyCreationOptions): PublicKeyCredentialCr
     authenticatorSelection: {
       residentKey: options.authenticatorSelection.residentKey as ResidentKeyRequirement,
       userVerification: options.authenticatorSelection.userVerification as UserVerificationRequirement,
+      // Story 6.6: a security key's options steer the browser to a roaming authenticator.
+      ...(options.authenticatorSelection.authenticatorAttachment === undefined
+        ? {}
+        : { authenticatorAttachment: options.authenticatorSelection.authenticatorAttachment }),
     },
     excludeCredentials: options.excludeCredentials.map((c) => ({
       type: 'public-key',
@@ -61,6 +65,14 @@ function creationOptions(options: PasskeyCreationOptions): PublicKeyCredentialCr
 /** The ceremony the User or the browser ended without a credential: the card stays as it is, with no error. */
 export function isCancelled(error: unknown): boolean {
   return error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError');
+}
+
+/**
+ * Story 6.6: the browser's own answer to an authenticator that already holds one of the excluded credentials: the key is
+ * already set up.
+ */
+export function isAlreadyRegistered(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'InvalidStateError';
 }
 
 /**

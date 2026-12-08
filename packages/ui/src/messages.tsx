@@ -275,6 +275,18 @@ export interface Messages {
   /** Story 6.5b: the Factor choice's authenticator app row: title and subtitle. */
   methodTotpTitle: string;
   methodTotpSubtitle: string;
+  /** Story 6.6: the Factor choice's security key row: title and subtitle. */
+  methodSecurityKeyTitle: string;
+  methodSecurityKeySubtitle: string;
+  /**
+   * "Use your security key", a security key's enrolment (Story 6.6): heading, body, the primary "Use security key", a key the
+   * User already set up (the browser's own answer or the server's), and any other failure.
+   */
+  enrolmentSecurityKeyTitle: string;
+  enrolmentSecurityKeyBody: string;
+  enrolmentSecurityKeyUse: string;
+  enrolmentSecurityKeyRegistered: string;
+  enrolmentSecurityKeyFailed: string;
   /**
    * "Scan with your app", an authenticator app's enrolment (Story 6.5b): heading, subtitle, the three numbered steps and their
    * list's name, the QR's text alternative, the setup key's label and what its Copy copies, "Open in authenticator app", the
@@ -1558,6 +1570,13 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   methodPasskeySubtitle: 'Recommended · phishing-resistant',
   methodTotpTitle: 'Authenticator app',
   methodTotpSubtitle: '6-digit codes',
+  methodSecurityKeyTitle: 'Security key',
+  methodSecurityKeySubtitle: 'Use a USB or NFC key',
+  enrolmentSecurityKeyTitle: 'Use your security key',
+  enrolmentSecurityKeyBody: 'Insert your key and touch it when it flashes.',
+  enrolmentSecurityKeyUse: 'Use security key',
+  enrolmentSecurityKeyRegistered: 'This key is already set up.',
+  enrolmentSecurityKeyFailed: "That key didn't work. Try again.",
   enrolmentTotpTitle: 'Scan with your app',
   enrolmentTotpBody: 'Use any authenticator app, then enter the code.',
   enrolmentTotpStepsLabel: 'Steps',

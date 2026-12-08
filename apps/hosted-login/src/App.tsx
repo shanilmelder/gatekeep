@@ -4,6 +4,8 @@ import {
   postEnrolmentChoose,
   postEnrolmentCode,
   postEnrolmentCodeResend,
+  postEnrolmentSecurityKey,
+  postEnrolmentSecurityKeyOptions,
   postEnrolmentTotpConfirm,
   postEnrolmentTotpReveal,
   postExtend,
@@ -40,6 +42,7 @@ import {
   conditionalMediationAvailable,
   createWithSheet,
   getWithSheet,
+  isAlreadyRegistered,
   isCancelled,
   type PasskeyAssertion,
   type PasskeyCredential,
@@ -58,6 +61,7 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
   'enrolment_code',
   'enrolment_choice',
   'enrolment_totp',
+  'enrolment_security_key',
 ]);
 
 /**
@@ -163,14 +167,24 @@ export function App({ initial }: { initial: Step }) {
   }, [step]);
 
   // Story 6.1: options for the card on screen, fetched ahead, and again for each card shown after a cancel or a failure,
-  // since every create consumes the challenge. An answer for a card since replaced is dropped.
+  // since every create consumes the challenge. An answer for a card since replaced is dropped. Story 6.6: "Use your security
+  // key"'s options alike, so its sheet also opens within the click's activation.
   useEffect(() => {
     prefetched.current = null;
-    if (step.step !== 'passkey' || step.csrfToken === null || step.data.options !== null) return;
+    if ((step.step !== 'passkey' && step.step !== 'enrolment_security_key') || step.csrfToken === null || step.data.options !== null) return;
     const forShown = shownCount.current;
+    const shownStep = step.step;
+    const fetchOptions = shownStep === 'passkey' ? postPasskeyOptions : postEnrolmentSecurityKeyOptions;
     let current = true;
-    void postPasskeyOptions(step.stepVersion, step.csrfToken, step.data.tenant).then((offer) => {
-      if (current && shownCount.current === forShown && offer.step === 'passkey' && offer.data.options !== null && offer.csrfToken !== null)
+    void fetchOptions(step.stepVersion, step.csrfToken, step.data.tenant).then((offer) => {
+      if (
+        current &&
+        shownCount.current === forShown &&
+        offer.step === shownStep &&
+        (offer.step === 'passkey' || offer.step === 'enrolment_security_key') &&
+        offer.data.options !== null &&
+        offer.csrfToken !== null
+      )
         prefetched.current = { shown: forShown, at: Date.now(), offer };
     });
     return () => {
@@ -545,6 +559,52 @@ export function App({ initial }: { initial: Step }) {
     finish(await postPasskey(offered.stepVersion, credential, offered.csrfToken, offered.data.tenant));
   }
 
+  /**
+   * Story 6.6: "Use security key", as "Create passkey" works: the browser's sheet opens at once with the options fetched ahead,
+   * or after an options request, and the sheet and the registration are one action. A cancelled sheet returns to the card with
+   * no error and sends nothing; the browser's excluded-credential answer shows "This key is already set up.", and any other
+   * failure "That key didn't work. Try again.", each sending nothing.
+   */
+  async function onSecurityKeyUse() {
+    if (step.step !== 'enrolment_security_key' || step.csrfToken === null || inFlight.current) return;
+    inFlight.current = true;
+    const sentOn = shownCount.current;
+    setPending(true);
+    const finish = (next: Step) => {
+      setPending(false);
+      inFlight.current = false;
+      if (shownCount.current === sentOn) show(next);
+    };
+
+    // No await before the sheet when options are ready: it must open within the click's user activation.
+    const ready = prefetched.current;
+    prefetched.current = null;
+    const offered =
+      ready !== null && ready.shown === sentOn && Date.now() - ready.at < PASSKEY_OPTIONS_LIFE_MS
+        ? ready.offer
+        : await postEnrolmentSecurityKeyOptions(step.stepVersion, step.csrfToken, step.data.tenant);
+    if (offered.step !== 'enrolment_security_key' || offered.data.options === null || offered.csrfToken === null) {
+      finish(offered);
+      return;
+    }
+
+    const card = (error: string | null): Step => ({ ...offered, data: { ...offered.data, options: null, error } });
+    let credential: PasskeyCredential | null;
+    try {
+      credential = await createWithSheet(offered.data.options);
+    } catch (error) {
+      finish(card(isCancelled(error) ? null : isAlreadyRegistered(error) ? 'security_key_registered' : 'security_key_failed'));
+      return;
+    }
+
+    if (credential === null) {
+      finish(card('security_key_failed'));
+      return;
+    }
+
+    finish(await postEnrolmentSecurityKey(offered.stepVersion, credential, offered.csrfToken, offered.data.tenant));
+  }
+
   /** Story 6.3: ends a Passkey sign-in begun on the card shown at `sentOn`, showing its answer unless a newer step replaced it. */
   function endPasskey(sentOn: number, next: Step) {
     setPending(false);
@@ -744,6 +804,7 @@ export function App({ initial }: { initial: Step }) {
     onChooseMethod,
     totpSetup,
     onTotpVerify,
+    onSecurityKeyUse: () => void onSecurityKeyUse(),
     stayed,
     pending,
     resending,

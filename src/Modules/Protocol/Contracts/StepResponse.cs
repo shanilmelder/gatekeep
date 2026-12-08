@@ -229,6 +229,15 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.EnrolmentTotp, stepVersion, expiresInSeconds, new EnrolmentTotpData(tenant, error), csrfToken);
 
     /// <summary>
+    /// "Use your security key" (Story 6.6): a security key's enrolment, at <paramref name="stepVersion"/> with the transaction's
+    /// CSRF token. <paramref name="options"/> are its creation options when this answers a request for them, else null, and
+    /// <paramref name="error"/> one of <see cref="SecurityKeyErrors"/> after a refused registration.
+    /// </summary>
+    public static StepResponse EnrolmentSecurityKey(
+        string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null, PasskeyCreationOptionsData? options = null) =>
+        new(StepNames.EnrolmentSecurityKey, stepVersion, expiresInSeconds, new EnrolmentSecurityKeyData(tenant, error, options), csrfToken);
+
+    /// <summary>
     /// "Save your recovery codes" (Story 6.2): after a first enrolment issued the User's Recovery Codes, at
     /// <paramref name="stepVersion"/> with the transaction's CSRF token. It holds no code: the client asks for them at
     /// <see cref="ProtocolContract.RecoveryCodesPath"/>. <paramref name="error"/> is <see cref="RecoveryCodesErrors.Unsaved"/>
@@ -312,6 +321,9 @@ public static class StepNames
 
     /// <summary>"Scan with your app", an authenticator app's enrolment after "Secure your account" (Story 6.5b).</summary>
     public const string EnrolmentTotp = "enrolment_totp";
+
+    /// <summary>"Use your security key", a security key's enrolment after "Secure your account" (Story 6.6).</summary>
+    public const string EnrolmentSecurityKey = "enrolment_security_key";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -390,6 +402,16 @@ public static class PasskeyErrors
 {
     /// <summary>"That passkey didn't work. Try again or use another method.", alike for every refusal.</summary>
     public const string Failed = "passkey_failed";
+}
+
+/// <summary>The codes "Use your security key"'s errors are sent as (Story 6.6).</summary>
+public static class SecurityKeyErrors
+{
+    /// <summary>"This key is already set up.": the key holds a credential the registration excluded, or the Tenant holds its ID.</summary>
+    public const string Registered = "security_key_registered";
+
+    /// <summary>"That key didn't work. Try again.": any other refusal, an expired or missing challenge included.</summary>
+    public const string Failed = "security_key_failed";
 }
 
 /// <summary>The codes "Confirm it's your email"'s errors are sent as (Story 6.5a).</summary>
@@ -512,9 +534,15 @@ public sealed record EnrolmentChoiceData(string Tenant, IReadOnlyList<string> Me
 public sealed record EnrolmentTotpData(string Tenant, string? Error);
 
 /// <summary>
+/// "Use your security key"'s props (Story 6.6): the Tenant's display name, an error's code, or null, and the creation options when
+/// the step answers a request for them, else null.
+/// </summary>
+public sealed record EnrolmentSecurityKeyData(string Tenant, string? Error, PasskeyCreationOptionsData? Options = null);
+
+/// <summary>
 /// The creation options for <c>navigator.credentials.create</c> (Story 6.1), in WebAuthn's JSON form: every binary value
-/// base64url with no padding. The RP is the resolved Tenant's; attestation is always <c>none</c>; user verification is
-/// required; the User's existing credentials are excluded.
+/// base64url with no padding. The RP is the resolved Tenant's; attestation is always <c>none</c>; a Passkey's user verification
+/// is required, and (Story 6.6) a security key's discouraged; the User's existing credentials are excluded.
 /// </summary>
 public sealed record PasskeyCreationOptionsData(
     PasskeyRelyingPartyData Rp,
@@ -535,8 +563,11 @@ public sealed record PasskeyUserData(string Id, string Name, string DisplayName)
 /// <summary>An allowed algorithm: ES256 (-7) or RS256 (-257).</summary>
 public sealed record PasskeyPublicKeyParameterData(string Type, int Alg);
 
-/// <summary>A resident key and user verification are required.</summary>
-public sealed record PasskeyAuthenticatorSelectionData(string ResidentKey, string UserVerification);
+/// <summary>
+/// A Passkey's selection: a resident key and user verification required, and no attachment (null). From Story 6.6, a security
+/// key's: both discouraged, and <c>authenticatorAttachment</c> <c>cross-platform</c>.
+/// </summary>
+public sealed record PasskeyAuthenticatorSelectionData(string ResidentKey, string UserVerification, string? AuthenticatorAttachment = null);
 
 /// <summary>An existing credential the authenticator mustn't hold: its base64url ID and the transports it reported.</summary>
 public sealed record PasskeyCredentialData(string Type, string Id, IReadOnlyList<string> Transports);

@@ -79,7 +79,7 @@ describe('Props-only screens', () => {
   // Story 5.3 a setup link's Set password, Story 6.1 the Passkey offer's options, create and Not now, and Story 6.2 the
   // Recovery Codes' reveal and Continue, Story 6.3 Passkey sign-in's options and assertion at Login, and Story 6.5a the
   // enrolment email check's code and "Send a new code" and the Factor choice, and Story 6.5b an authenticator app's setup and
-  // its "Verify & continue", each a fixed path.
+  // its "Verify & continue", and Story 6.6 a security key's options and registration, each a fixed path.
   it('lets api.ts fetch only the Hosted Login API paths, once', async () => {
     const code = stripComments(await readFile(path.join(repository, 'apps/hosted-login/src/api.ts'), 'utf8'));
     assert.equal(code.match(/\bfetch\s*\(/g)?.length, 1);
@@ -88,6 +88,8 @@ describe('Props-only screens', () => {
       '/login/api/enrolment/choose',
       '/login/api/enrolment/email-code',
       '/login/api/enrolment/email-code/resend',
+      '/login/api/enrolment/security-key',
+      '/login/api/enrolment/security-key/options',
       '/login/api/enrolment/totp',
       '/login/api/enrolment/totp/confirm',
       '/login/api/identifier',

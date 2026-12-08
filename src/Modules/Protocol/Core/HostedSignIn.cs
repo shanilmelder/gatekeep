@@ -170,7 +170,8 @@ internal static class SignInStepResponses
     /// <summary>
     /// The transaction's current step, from the steps it records as passed: (Story 6.5a) while an enrolment holds its User,
     /// "Confirm it's your email" with <paramref name="attemptsLeft"/>, then "Secure your account" with <paramref name="methods"/>
-    /// (Story 6.5b: the Tenant's, else the Passkey alone), then (Story 6.5b) "Scan with your app"; (Story 6.1) the Passkey offer
+    /// (Story 6.5b: the Tenant's, else the Passkey alone), then (Story 6.5b) "Scan with your app" or (Story 6.6) "Use your security
+    /// key"; (Story 6.1) the Passkey offer
     /// while it is pending, required for an enrolment;
     /// (Story 6.2) "Save your recovery codes" while a first enrolment's codes are unconfirmed;
     /// once authenticated, the redirect that resumes the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
@@ -209,13 +210,23 @@ internal static class SignInStepResponses
         if (transaction.EnrolmentChoicePending)
         {
             return StepResponse.EnrolmentChoice(
-                tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), methods ?? EnrolmentMethods.Available(totpAllowed: false));
+                tenant.Name,
+                transaction.StepVersion,
+                expiresIn,
+                SignInCsrf.Derive(binding),
+                methods ?? EnrolmentMethods.Available(totpAllowed: false, securityKeyAllowed: false));
         }
 
         // Story 6.5b: an authenticator app chosen, "Scan with your app" until a correct code. Never the seed here.
         if (transaction.EnrolmentTotpPending)
         {
             return StepResponse.EnrolmentTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
+        }
+
+        // Story 6.6: a security key chosen, "Use your security key" until a key is registered. Never its options here.
+        if (transaction.EnrolmentSecurityKeyPending)
+        {
+            return StepResponse.EnrolmentSecurityKey(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
         }
 
         // Story 6.1: a verified sign-up stands at the Passkey offer until it is resolved, never at the redirect.
@@ -507,6 +518,10 @@ internal static partial class LoginEndpoints
         // Story 6.5b: an authenticator app's setup and its confirming code.
         endpoints.MapPost(ProtocolContract.EnrolmentTotpPath, (RequestDelegate)EnrolmentTotpRevealAsync);
         endpoints.MapPost(ProtocolContract.EnrolmentTotpConfirmPath, (RequestDelegate)EnrolmentTotpConfirmAsync);
+
+        // Story 6.6: a security key's creation options and its registration.
+        endpoints.MapPost(ProtocolContract.EnrolmentSecurityKeyOptionsPath, (RequestDelegate)EnrolmentSecurityKeyOptionsAsync);
+        endpoints.MapPost(ProtocolContract.EnrolmentSecurityKeyPath, (RequestDelegate)EnrolmentSecurityKeyAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).

@@ -45,7 +45,7 @@ internal static partial class LoginEndpoints
         }
 
         // The Tenant disallowed TOTP since the choice: no setup, and the choice again, its seed dropped.
-        if (await login.Services.Enrolment.WithdrawDisallowedTotpAsync(context, transaction, login.Cancellation) is { } withdrawn)
+        if (await login.Services.Enrolment.WithdrawDisallowedAsync(context, transaction, login.Cancellation) is { } withdrawn)
         {
             await AnswerChoiceAgainAsync(login, scope, context, binding, withdrawn.StepVersion, withdrawn.ExpiresAt);
             return;
@@ -199,7 +199,10 @@ internal static partial class LoginEndpoints
                 : StepResponse.Redirect(login.Tenant.Name, result.StepVersion, expiresIn, SignInStepResponses.ResumeLocation(transaction.Parameters)));
     }
 
-    /// <summary>The Factor choice again, at the transaction's moved version, with the methods the Tenant allows now.</summary>
+    /// <summary>
+    /// The Factor choice again, at the transaction's moved version, with the methods the Tenant allows now: after a chosen method
+    /// the Tenant disallowed since, an authenticator app (Story 6.5b) or a security key (Story 6.6).
+    /// </summary>
     private static async Task AnswerChoiceAgainAsync(
         Login login, TenantScope scope, CommandContext context, Secret<string> binding, int stepVersion, DateTimeOffset expiresAt)
     {

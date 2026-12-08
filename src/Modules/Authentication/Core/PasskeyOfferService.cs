@@ -153,7 +153,7 @@ internal sealed class PasskeyOfferService(
             enrolmentConnection = allowance.ConnectionId;
         }
 
-        if (await _passkeys.AddAsync(context, account.UserId, credential, cancellationToken) != PasskeyAddStatus.Added)
+        if (await _passkeys.AddAsync(context, account.UserId, credential, WebAuthnCredentialUse.Passkey, cancellationToken) != PasskeyAddStatus.Added)
         {
             return refused;
         }

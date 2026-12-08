@@ -1,7 +1,8 @@
 // Hosted Login's only network requests (Stories 4.2, 4.7, 4.9, 4.11, 4.13 and 5.3): Continue, Keep going, sign-up's, the Password step's, reset's,
 // Log out and Set password, from Story 6.1 the Passkey offer's, from Story 6.2 the Recovery Codes' reveal and Continue, and
 // from Story 6.3 Passkey sign-in's options and assertion at Login, and from Story 6.5a the enrolment email check's code and
-// "Send a new code" and the Factor choice, and from Story 6.5b an authenticator app's setup and its confirming code. Each is a
+// "Send a new code" and the Factor choice, and from Story 6.5b an authenticator app's setup and its confirming code, and from
+// Story 6.6 a security key's options and its registered credential. Each is a
 // same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers with a step, which the client renders as it
 // renders the page's own; only the Recovery Codes' reveal and (Story 6.5b) the authenticator app's setup may answer with a secret
 // instead, which the client keeps in memory only. The browser sends the Origin and the HttpOnly
@@ -84,6 +85,10 @@ export const ENROLMENT_CHOOSE_PATH = '/login/api/enrolment/choose';
 export const ENROLMENT_TOTP_PATH = '/login/api/enrolment/totp';
 export const ENROLMENT_TOTP_CONFIRM_PATH = '/login/api/enrolment/totp/confirm';
 
+/** Story 6.6: "Use security key"'s options request, and the credential the key created. */
+export const ENROLMENT_SECURITY_KEY_OPTIONS_PATH = '/login/api/enrolment/security-key/options';
+export const ENROLMENT_SECURITY_KEY_PATH = '/login/api/enrolment/security-key';
+
 /** Story 6.5b: a setup key's shape (RFC 4648 Base32, uppercase, unpadded) and a QR path's (only moves, lines and closes). */
 const SETUP_KEY = /^[A-Z2-7]{16,128}$/;
 const QR_PATH = /^[Mhvz0-9 -]+$/;
@@ -127,7 +132,9 @@ type ApiPath =
   | typeof ENROLMENT_CODE_RESEND_PATH
   | typeof ENROLMENT_CHOOSE_PATH
   | typeof ENROLMENT_TOTP_PATH
-  | typeof ENROLMENT_TOTP_CONFIRM_PATH;
+  | typeof ENROLMENT_TOTP_CONFIRM_PATH
+  | typeof ENROLMENT_SECURITY_KEY_OPTIONS_PATH
+  | typeof ENROLMENT_SECURITY_KEY_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -352,4 +359,14 @@ export async function postEnrolmentTotpReveal(stepVersion: number, csrfToken: st
 /** Story 6.5b: "Verify & continue" at "Scan with your app": the code as typed, its whitespace already stripped. */
 export function postEnrolmentTotpConfirm(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
   return post(ENROLMENT_TOTP_CONFIRM_PATH, { stepVersion, code }, csrfToken, tenant);
+}
+
+/** Story 6.6: "Use security key"'s options, at the step's version. The answer is the step carrying them, or another step. */
+export function postEnrolmentSecurityKeyOptions(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
+  return post(ENROLMENT_SECURITY_KEY_OPTIONS_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.6: the credential the security key created, as the Passkey offer's create request sends one, for the server to verify. */
+export function postEnrolmentSecurityKey(stepVersion: number, credential: PasskeyCredential, csrfToken: string, tenant: string): Promise<Step> {
+  return post(ENROLMENT_SECURITY_KEY_PATH, { stepVersion, credential }, csrfToken, tenant);
 }

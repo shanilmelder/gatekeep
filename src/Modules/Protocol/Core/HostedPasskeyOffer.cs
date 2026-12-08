@@ -203,7 +203,10 @@ internal static partial class LoginEndpoints
                 SignInStepResponses.ResumeLocation(transaction.Parameters)));
     }
 
-    /// <summary>The creation options in WebAuthn's JSON form, every binary value base64url with no padding.</summary>
+    /// <summary>
+    /// The creation options in WebAuthn's JSON form, every binary value base64url with no padding; from Story 6.6 a security key's
+    /// as well, with its <c>authenticatorAttachment</c>.
+    /// </summary>
     private static PasskeyCreationOptionsData OptionsData(WebAuthnCreationOptions options) =>
         new(
             new PasskeyRelyingPartyData(options.RelyingParty.Id, options.RelyingParty.Name),
@@ -212,7 +215,7 @@ internal static partial class LoginEndpoints
             [.. options.PublicKeyParameters.Select(p => new PasskeyPublicKeyParameterData(p.Type, p.Algorithm))],
             options.TimeoutMilliseconds,
             options.Attestation,
-            new PasskeyAuthenticatorSelectionData(options.ResidentKey, options.UserVerification),
+            new PasskeyAuthenticatorSelectionData(options.ResidentKey, options.UserVerification, options.AuthenticatorAttachment),
             [.. options.ExcludeCredentials.Select(c => new PasskeyCredentialData(c.Type, Base64Url.EncodeToString(c.Id), c.Transports))]);
 
     /// <summary>

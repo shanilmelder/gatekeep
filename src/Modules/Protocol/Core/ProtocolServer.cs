@@ -130,7 +130,14 @@ internal static class ProtocolServer
                 provider.GetService<IKeyCustody>()),
             provider.GetRequiredService<EmailCodeLimits>(),
             // Story 6.5b: the limits wrong authenticator app codes count under.
-            provider.GetRequiredService<TotpLimits>()));
+            provider.GetRequiredService<TotpLimits>(),
+            // Story 6.6: a security key's enrolment, verified by the same WebAuthn adapter, completing as the other methods do.
+            AuthenticationContract.CreateSecurityKeyEnrolment(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IJobEnqueuer>(),
+                provider.GetRequiredService<IWebAuthnVerifier>(),
+                provider.GetService<IKeyCustody>())));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

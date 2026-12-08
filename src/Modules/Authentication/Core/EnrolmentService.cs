@@ -25,12 +25,13 @@ internal sealed class EnrolmentGate(IAuditAppender audit, ITenants tenants, IPas
     private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
 
     /// <summary>
-    /// Whether <paramref name="userId"/> must enrol first: the Tenant's policy is Always and the User holds no Passkey or Factor.
-    /// Under Never, or for a User who holds one, nothing changes (Story 6.7 adds their challenge).
+    /// Whether <paramref name="userId"/> must enrol first: the Tenant's policy is Always and the User holds no Passkey, nor (Story
+    /// 6.6) any Factor the Tenant still allows, so a User whose only Factor was disallowed enrols a replacement. Under Never, or
+    /// for a User who holds one, nothing changes (Story 6.7 adds their challenge).
     /// </summary>
     public async Task<bool> RequiresAsync(CommandContext context, Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
-        await _tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is { Policy: MfaPolicy.Always }
-        && !await _passkeys.HoldsPasskeyOrFactorAsync(context, userId, cancellationToken);
+        await _tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is { Policy: MfaPolicy.Always } settings
+        && !await _passkeys.HoldsPasskeyOrFactorAsync(context, userId, settings.TotpAllowed, settings.SecurityKeyAllowed, cancellationToken);
 
     /// <summary>Writes <see cref="AuthenticationEvents.EnrolmentRequired"/>, the User as Actor and target, with no detail.</summary>
     public Task RecordRequiredAsync(CommandContext context, Guid userId, CancellationToken cancellationToken) =>
@@ -72,7 +73,9 @@ internal sealed class EnrolmentGate(IAuditAppender audit, ITenants tenants, IPas
 /// The email code check and the method choice of a first-Factor enrolment (Story 6.5a). The transaction moves only by guarded
 /// statements that require its enrolling User, so a later step can't be reached first. From Story 6.5b, an authenticator app's
 /// enrolment: the seed held on the transaction as ciphertext, revealed once per request, and a correct code that stores the
-/// factor and completes through <see cref="EnrolmentCompletion"/>, the path a Passkey completes by.
+/// factor and completes through <see cref="EnrolmentCompletion"/>, the path a Passkey completes by. From Story 6.6, the choice of a
+/// security key, whose registration is <see cref="SecurityKeyEnrolmentService"/>'s, and one withdrawal for either chosen method
+/// the Tenant disallowed since.
 /// </summary>
 internal sealed class EnrolmentService(
     TimeProvider time,
@@ -98,7 +101,7 @@ internal sealed class EnrolmentService(
         """
         tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND enrolling_user_id = @user_id
           AND @choice = ANY (completed_steps) AND NOT (@offered = ANY (completed_steps)) AND NOT (@totp = ANY (completed_steps))
-          AND NOT (@authenticated = ANY (completed_steps))
+          AND NOT (@security_key = ANY (completed_steps)) AND NOT (@authenticated = ANY (completed_steps))
         """;
 
     private const string RecordOffered =
@@ -115,6 +118,15 @@ internal sealed class EnrolmentService(
         UPDATE signin_transaction
         SET completed_steps = array_append(completed_steps, @totp), totp_seed_ciphertext = @seed,
             step_version = step_version + 1, expires_at = @expires_at
+        WHERE {AtChoice}
+        RETURNING step_version
+        """;
+
+    // Story 6.6: "Use your security key", its challenge stored only when the key's options are asked for. The choice is made once.
+    private const string RecordSecurityKey =
+        $"""
+        UPDATE signin_transaction
+        SET completed_steps = array_append(completed_steps, @security_key), step_version = step_version + 1, expires_at = @expires_at
         WHERE {AtChoice}
         RETURNING step_version
         """;
@@ -136,14 +148,16 @@ internal sealed class EnrolmentService(
         RETURNING step_version
         """;
 
-    // Story 6.5b: the Tenant disallowed TOTP after the choice. The transaction goes back to the choice, its seed dropped.
-    private const string RecordTotpWithdrawn =
+    // Story 6.5b: the Tenant disallowed the chosen method after the choice, TOTP or (Story 6.6) a security key. The transaction
+    // goes back to the choice, the step's held seed or pending challenge dropped.
+    private const string RecordWithdrawn =
         """
         UPDATE signin_transaction
-        SET completed_steps = array_remove(completed_steps, @totp), totp_seed_ciphertext = NULL,
+        SET completed_steps = array_remove(completed_steps, @withdrawn), totp_seed_ciphertext = NULL,
+            passkey_challenge_sha256 = NULL, passkey_challenge_expires_at = NULL,
             step_version = step_version + 1, expires_at = @expires_at
         WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND enrolling_user_id = @user_id
-          AND @totp = ANY (completed_steps) AND NOT (@authenticated = ANY (completed_steps))
+          AND @withdrawn = ANY (completed_steps) AND NOT (@authenticated = ANY (completed_steps))
         RETURNING step_version
         """;
 
@@ -184,7 +198,7 @@ internal sealed class EnrolmentService(
         ArgumentNullException.ThrowIfNull(context);
         var tenantId = context.TenantId ?? throw new InvalidOperationException("An enrolment is reached only in a Tenant context.");
         var settings = await _tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken);
-        return EnrolmentMethods.Available(settings is { TotpAllowed: true });
+        return EnrolmentMethods.Available(settings is { TotpAllowed: true }, settings is { SecurityKeyAllowed: true });
     }
 
     public async Task<MovedSignIn?> ChooseAsync(CommandContext context, SignInTransaction transaction, string method, CancellationToken cancellationToken)
@@ -203,6 +217,11 @@ internal sealed class EnrolmentService(
             var seed = await _totp.NewSeedAsync(context, cancellationToken);
             stepVersion = await StepAsync(
                 context, RecordTotp, tenantId, transaction!.Id, userId, expiresAt, cancellationToken, ("seed", seed.Value));
+        }
+        else if (method == EnrolmentMethods.SecurityKey)
+        {
+            // Story 6.6: "Use your security key". Its challenge comes with the key's options.
+            stepVersion = await StepAsync(context, RecordSecurityKey, tenantId, transaction!.Id, userId, expiresAt, cancellationToken);
         }
         else
         {
@@ -235,16 +254,26 @@ internal sealed class EnrolmentService(
         return new TotpSetup(new Secret<string>(key), account.Email);
     }
 
-    public async Task<MovedSignIn?> WithdrawDisallowedTotpAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
+    public async Task<MovedSignIn?> WithdrawDisallowedAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
     {
-        var (tenantId, userId) = Require(context, transaction, transaction?.EnrolmentTotpPending == true, "the authenticator app's setup");
-        if ((await MethodsAsync(context, cancellationToken)).Contains(EnrolmentMethods.Totp, StringComparer.Ordinal))
+        var (tenantId, userId) = Require(
+            context,
+            transaction,
+            transaction?.EnrolmentTotpPending == true || transaction?.EnrolmentSecurityKeyPending == true,
+            "a chosen method's enrolment");
+
+        // The step stood at, and the method whose allowance it needs.
+        var (method, step) = transaction!.EnrolmentTotpPending
+            ? (EnrolmentMethods.Totp, SignInSteps.EnrolmentTotp)
+            : (EnrolmentMethods.SecurityKey, SignInSteps.EnrolmentSecurityKey);
+        if ((await MethodsAsync(context, cancellationToken)).Contains(method, StringComparer.Ordinal))
         {
             return null;
         }
 
         var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
-        var stepVersion = await StepAsync(context, RecordTotpWithdrawn, tenantId, transaction!.Id, userId, expiresAt, cancellationToken);
+        var stepVersion = await StepAsync(
+            context, RecordWithdrawn, tenantId, transaction.Id, userId, expiresAt, cancellationToken, ("withdrawn", step));
         return new MovedSignIn(stepVersion, expiresAt);
     }
 
@@ -255,7 +284,7 @@ internal sealed class EnrolmentService(
         Require(context, transaction, transaction?.EnrolmentTotpPending == true, "the authenticator app's setup");
 
         // Story 6.5b: the Tenant may have disallowed TOTP since the choice. Then nothing is checked or stored.
-        if (await WithdrawDisallowedTotpAsync(context, transaction!, cancellationToken) is { } withdrawn)
+        if (await WithdrawDisallowedAsync(context, transaction!, cancellationToken) is { } withdrawn)
         {
             return new TotpEnrolmentResult(TotpEnrolmentStatus.Disallowed, withdrawn.StepVersion, withdrawn.ExpiresAt, Counted: false);
         }
@@ -354,6 +383,7 @@ internal sealed class EnrolmentService(
         Add(command, "choice", SignInSteps.EnrolmentChoice);
         Add(command, "offered", SignInSteps.PasskeyOffered);
         Add(command, "totp", SignInSteps.EnrolmentTotp);
+        Add(command, "security_key", SignInSteps.EnrolmentSecurityKey);
         Add(command, "authenticated", SignInSteps.Authenticated);
         Add(command, "expires_at", expiresAt);
         foreach (var (name, value) in parameters)

@@ -17,10 +17,10 @@ public sealed record PasskeyAccount(Guid UserId, byte[] Handle, string? Email, I
 /// </summary>
 public sealed record PasskeySignInCredential(Guid CredentialRow, Guid UserId, byte[] PublicKey, uint SignCount, bool BackupEligible, byte[] UserHandle);
 
-/// <summary>How storing a verified Passkey ended (Story 6.1).</summary>
+/// <summary>How storing a verified Passkey, or (Story 6.6) security key, ended (Story 6.1).</summary>
 public enum PasskeyAddStatus
 {
-    /// <summary>Stored, with <see cref="IdentityEvents.PasskeyCreated"/>.</summary>
+    /// <summary>Stored, with <see cref="IdentityEvents.PasskeyCreated"/>, or a security key's <see cref="IdentityEvents.SecurityKeyAdded"/>.</summary>
     Added,
 
     /// <summary>The Tenant already holds a credential with that ID: nothing was written.</summary>
@@ -44,24 +44,30 @@ public interface IPasskeys
     Task<PasskeyAccount?> FindAccountAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Whether the User <paramref name="userId"/> of the context's Tenant holds a Passkey or a Factor (Story 6.5a): any WebAuthn
-    /// credential, a Passkey or a security key, or (Story 6.5b) an authenticator app (<c>totp_factor</c>). Under an MFA policy of Always a User who holds
-    /// none enrols one before any Session. It writes nothing.
+    /// Whether the User <paramref name="userId"/> of the context's Tenant holds a Passkey or a Factor the Tenant still allows
+    /// (Story 6.5a): a Passkey always, as it satisfies Always on its own; from Story 6.6 a security key only while
+    /// <paramref name="securityKeyAllowed"/>, and (Story 6.5b) an authenticator app (<c>totp_factor</c>) only while
+    /// <paramref name="totpAllowed"/>. Under an MFA policy of Always a User who holds none enrols one before any Session, so a User
+    /// whose only Factor the Tenant disallowed enrols a replacement. It writes nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
-    Task<bool> HoldsPasskeyOrFactorAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+    Task<bool> HoldsPasskeyOrFactorAsync(
+        CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Stores <paramref name="credential"/>, which the caller verified, as a Passkey of the live User
-    /// <paramref name="userId"/>, and writes <see cref="IdentityEvents.PasskeyCreated"/>, the User as Actor and target, with
-    /// no detail. Only known transports are kept, and a backed-up flag without backup eligibility is stored as not backed
-    /// up. A credential ID the Tenant already holds is <see cref="PasskeyAddStatus.Duplicate"/>, and an unknown or deleted
-    /// User <see cref="PasskeyAddStatus.Missing"/>, each writing nothing.
+    /// Stores <paramref name="credential"/>, which the caller verified, as a credential of <paramref name="kind"/> of the live
+    /// User <paramref name="userId"/>, and writes its event, the User as Actor and target, with no detail: for a Passkey
+    /// <see cref="IdentityEvents.PasskeyCreated"/>, for a security key (Story 6.6, <c>kind</c> <c>security_key</c>)
+    /// <see cref="IdentityEvents.SecurityKeyAdded"/>. The kind is the path the User chose, never read from the credential's
+    /// flags. Only known transports are kept, and a backed-up flag without backup eligibility is stored as not backed up. A
+    /// credential ID the Tenant already holds is <see cref="PasskeyAddStatus.Duplicate"/>, and an unknown or deleted User
+    /// <see cref="PasskeyAddStatus.Missing"/>, each writing nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
-    /// <exception cref="ArgumentException">The credential's ID or public key is empty or longer than the table allows. Nothing is written.</exception>
+    /// <exception cref="ArgumentException">The credential's ID or public key is empty or longer than the table allows, or the kind isn't one. Nothing is written.</exception>
     [StateChanging]
-    Task<PasskeyAddStatus> AddAsync(CommandContext context, Guid userId, WebAuthnRegisteredCredential credential, CancellationToken cancellationToken);
+    Task<PasskeyAddStatus> AddAsync(
+        CommandContext context, Guid userId, WebAuthnRegisteredCredential credential, WebAuthnCredentialUse kind, CancellationToken cancellationToken);
 
     /// <summary>
     /// The Passkey whose credential ID is <paramref name="credentialId"/> in the context's Tenant, for a sign-in (Story 6.3):

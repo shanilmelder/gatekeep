@@ -120,6 +120,8 @@ const HOSTED = [
   'QrCode',
   'SETUP_KEY_GROUP',
   'SetupKey',
+  // Story 6.6: "Use your security key"'s key icon.
+  'SecurityKeyIcon',
 ];
 // The admin entry's own exports, exactly: anything else it gains fails the check.
 const ADMIN_ONLY = [

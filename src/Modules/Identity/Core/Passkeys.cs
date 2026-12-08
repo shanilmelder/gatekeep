@@ -9,12 +9,16 @@ namespace Gatekeep.Modules.Identity.Core;
 /// <summary>
 /// A User's WebAuthn credentials over <c>webauthn_credential</c> (Story 6.1), in the caller's Tenant context. It reads a
 /// live User's handle, email and credential IDs, and inserts a verified Passkey with its event, never anything secret. From
-/// Story 6.3 it locks a Passkey and its User for a sign-in's assertion, and advances its counter, audit-exempt.
+/// Story 6.3 it locks a Passkey and its User for a sign-in's assertion, and advances its counter, audit-exempt. From Story 6.6
+/// it inserts a security key the same way, with its own kind and event; only a Passkey ever signs in on its own.
 /// </summary>
 internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
 {
     /// <summary>The kind a Passkey is stored as; a security key (Story 6.6) is the other.</summary>
     private const string PasskeyKind = "passkey";
+
+    /// <summary>The kind a security key is stored as (Story 6.6): a second factor, never a first.</summary>
+    private const string SecurityKeyKind = "security_key";
 
     // webauthn_credential's CHECKs, refused here before they're reached.
     private const int MaxCredentialIdBytes = 1023;
@@ -77,16 +81,21 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         WHERE tenant_id = @tenant_id AND id = @id AND sign_count = @stored
         """;
 
-    // Story 6.5a: any WebAuthn credential counts, a Passkey or (Story 6.6) a security key. Story 6.5b: and an authenticator app.
+    // Story 6.5a: a Passkey always counts. Story 6.6: a security key and (Story 6.5b) an authenticator app count only while the
+    // Tenant allows them, so the Users of a disallowed Factor enrol a replacement.
     private const string SelectHoldsMethod =
         """
-        SELECT EXISTS (SELECT 1 FROM webauthn_credential WHERE tenant_id = @tenant_id AND user_id = @id)
-          OR EXISTS (SELECT 1 FROM totp_factor WHERE tenant_id = @tenant_id AND user_id = @id)
+        SELECT EXISTS (
+            SELECT 1 FROM webauthn_credential
+            WHERE tenant_id = @tenant_id AND user_id = @id
+              AND (kind = @passkey_kind OR (@security_key_allowed AND kind = @security_key_kind)))
+          OR (@totp_allowed AND EXISTS (SELECT 1 FROM totp_factor WHERE tenant_id = @tenant_id AND user_id = @id))
         """;
 
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
 
-    public async Task<bool> HoldsPasskeyOrFactorAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    public async Task<bool> HoldsPasskeyOrFactorAsync(
+        CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         var tenantId = TenantOf(context);
@@ -94,6 +103,10 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         command.CommandText = SelectHoldsMethod;
         Add(command, "tenant_id", tenantId);
         Add(command, "id", userId);
+        Add(command, "passkey_kind", PasskeyKind);
+        Add(command, "security_key_kind", SecurityKeyKind);
+        Add(command, "security_key_allowed", securityKeyAllowed);
+        Add(command, "totp_allowed", totpAllowed);
         return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
@@ -136,11 +149,17 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
     }
 
     public async Task<PasskeyAddStatus> AddAsync(
-        CommandContext context, Guid userId, WebAuthnRegisteredCredential credential, CancellationToken cancellationToken)
+        CommandContext context, Guid userId, WebAuthnRegisteredCredential credential, WebAuthnCredentialUse kind, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(credential);
         var tenantId = TenantOf(context);
+        var (stored, added) = kind switch
+        {
+            WebAuthnCredentialUse.Passkey => (PasskeyKind, IdentityEvents.PasskeyCreated),
+            WebAuthnCredentialUse.SecurityKey => (SecurityKeyKind, IdentityEvents.SecurityKeyAdded),
+            _ => throw new ArgumentException("A credential is a Passkey or a security key.", nameof(kind)),
+        };
 
         if (credential.CredentialId is not { Length: >= 1 and <= MaxCredentialIdBytes })
         {
@@ -163,7 +182,7 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
             Add(command, "tenant_id", tenantId);
             Add(command, "id", Guid.CreateVersion7());
             Add(command, "user_id", userId);
-            Add(command, "kind", PasskeyKind);
+            Add(command, "kind", stored);
             Add(command, "credential", credential.CredentialId);
             Add(command, "public_key", credential.PublicKey);
             Add(command, "sign_count", (long)credential.SignCount);
@@ -183,7 +202,7 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         // No detail: never the credential ID, public key or any other credential byte.
         await _audit.AppendAsync(
             context,
-            new AuditEvent(IdentityEvents.PasskeyCreated.Code, Actor.User(userId), AuditTargetKind.User, userId),
+            new AuditEvent(added.Code, Actor.User(userId), AuditTargetKind.User, userId),
             detail: null,
             cancellationToken);
         return PasskeyAddStatus.Added;

@@ -129,7 +129,7 @@ development_status:
   6-3-sign-in-with-a-passkey: done
   6-4-set-mfa-policy: done
   6-5-enrol-an-authenticator-app: done
-  6-6-enrol-a-security-key: backlog
+  6-6-enrol-a-security-key: done
   6-7-pass-an-mfa-challenge: backlog
   6-8-recover-with-a-recovery-code: backlog
   6-9-recover-a-passkey-only-account-by-email: backlog
