@@ -72,6 +72,7 @@ internal static partial class LogCatalogue
         new("directory.user.role_removed", AuditOutcome.Success, "A Role was removed from a User, or deleted while the User held it: their next token or refresh no longer carries its Permissions. Names the User only."),
         new("identity.passkey.created", AuditOutcome.Success, "A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data."),
         new("identity.password.reset", AuditOutcome.Success, "A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target."),
+        new("identity.recovery_code.used", AuditOutcome.Success, "A User passed the MFA challenge with a Recovery Code, now used; their other Sessions ended and a security notice was sent. The User is Actor and target; no code."),
         new("identity.recovery_codes.issued", AuditOutcome.Success, "A User confirmed they saved the Recovery Codes their first enrolment issued; only from then do the codes count. The User is Actor and target; no code."),
         new("identity.security_key.added", AuditOutcome.Success, "A User enrolled a security key; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data."),
         new("identity.totp_factor.added", AuditOutcome.Success, "A User enrolled an authenticator app; their other Sessions ended and a security notice was sent. The User is Actor and target; no seed or code."),

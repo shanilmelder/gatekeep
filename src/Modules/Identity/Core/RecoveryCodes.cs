@@ -24,6 +24,17 @@ internal sealed class RecoveryCodes(IAuditAppender audit, IKeyCustody? custody) 
     private const string SelectConfirmed =
         "SELECT EXISTS (SELECT 1 FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id AND confirmed_at IS NOT NULL)";
 
+    private const string SelectUnused =
+        "SELECT EXISTS (SELECT 1 FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id AND confirmed_at IS NOT NULL AND used_at IS NULL)";
+
+    // Story 6.8a: one keyed lookup, only this User's confirmed, unused code; a second use of it matches nothing.
+    private const string Use =
+        """
+        UPDATE recovery_code SET used_at = clock_timestamp()
+        WHERE tenant_id = @tenant_id AND user_id = @user_id AND code_hmac = @hmac AND confirmed_at IS NOT NULL AND used_at IS NULL
+        RETURNING id
+        """;
+
     private const string DeleteUnconfirmed =
         "DELETE FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id AND confirmed_at IS NULL";
 
@@ -52,6 +63,54 @@ internal sealed class RecoveryCodes(IAuditAppender audit, IKeyCustody? custody) 
         Add(command, "tenant_id", tenantId);
         Add(command, "user_id", userId);
         return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    public async Task<bool> HoldsUnusedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        var tenantId = TenantOf(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectUnused;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "user_id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    public async Task<bool> UseAsync(CommandContext context, Guid userId, Secret<string> code, CancellationToken cancellationToken)
+    {
+        var tenantId = TenantOf(context);
+        ArgumentNullException.ThrowIfNull(code);
+
+        // Input that isn't a code once normalized is refused unread: no HMAC is computed for it.
+        if (code.Use(UserRecoveryCode.Normalize) is not { } normalized)
+        {
+            return false;
+        }
+
+        // The issue stores each code's HMAC under the key's version current then; one keyed lookup finds it.
+        var hmac = await HmacAsync(KeyName.ForTenant(TenantKeyClass.Hmac, tenantId), normalized, cancellationToken);
+
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = Use;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "user_id", userId);
+            Add(command, "hmac", hmac.Value);
+
+            // Wrong, used, unconfirmed, another User's or another Tenant's: the same refusal, and nothing written. The HMAC is
+            // unique per Tenant, so no more than one row matches.
+            if (await command.ExecuteScalarAsync(cancellationToken) is not Guid)
+            {
+                return false;
+            }
+        }
+
+        // No detail: never the code, its HMAC or which code of the set it was.
+        await _audit.AppendAsync(
+            context,
+            new AuditEvent(IdentityEvents.RecoveryCodeUsed.Code, Actor.User(userId), AuditTargetKind.User, userId),
+            detail: null,
+            cancellationToken);
+        return true;
     }
 
     public async Task<Secret<string[]>> IssueAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)

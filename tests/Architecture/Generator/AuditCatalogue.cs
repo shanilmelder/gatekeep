@@ -64,7 +64,8 @@ internal static class AuditCatalogue
         // (SecurityKeyEnrolmentTests, EventClassTests).
         new("Factor", "Factor events", null),
         // Story 6.2: confirming the Recovery Codes a first enrolment issued writes identity.recovery_codes.issued
-        // (RecoveryCodeIssueTests, EventClassTests).
+        // (RecoveryCodeIssueTests, EventClassTests); Story 6.8a: one used at the MFA challenge identity.recovery_code.used
+        // (MfaRecoveryCodeTests).
         new("RecoveryCode", "Recovery Code events", null),
         new("SessionRevocation", "Session and token revocation", null),
         new("AdminChange", "Admin changes", "8.2"),

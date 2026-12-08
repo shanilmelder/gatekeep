@@ -223,6 +223,8 @@ internal static class SignInStepResponses
                 SignInSteps.MfaPasskey => StepResponse.MfaPasskey(
                     tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
                 SignInSteps.MfaTotp => StepResponse.MfaTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
+                SignInSteps.MfaRecoveryCode => StepResponse.MfaRecoveryCode(
+                    tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error, otherMethods),
                 _ => StepResponse.GenericError(tenant.Name, InvalidTransaction, traceId),
             };
         }
@@ -582,6 +584,9 @@ internal static partial class LoginEndpoints
         endpoints.MapPost(ProtocolContract.MfaSecurityKeyPath, (RequestDelegate)MfaSecurityKeyAsync);
         endpoints.MapPost(ProtocolContract.MfaPasskeyOptionsPath, (RequestDelegate)MfaPasskeyOptionsAsync);
         endpoints.MapPost(ProtocolContract.MfaPasskeyPath, (RequestDelegate)MfaPasskeyAsync);
+
+        // Story 6.8a: a Recovery Code in place of the second factor, reached from the picker.
+        endpoints.MapPost(ProtocolContract.MfaRecoveryCodePath, (RequestDelegate)MfaRecoveryCodeAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).

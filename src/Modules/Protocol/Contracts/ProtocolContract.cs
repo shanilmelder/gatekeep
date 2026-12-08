@@ -253,6 +253,13 @@ public static class ProtocolContract
     /// </summary>
     public const string MfaPasskeyPath = "/login/api/mfa/passkey";
 
+    /// <summary>
+    /// "Verify" at "Use a recovery code" (Story 6.8a): <c>{stepVersion, code}</c>, answered with the redirect once one of the
+    /// User's confirmed, unused Recovery Codes is used, its Session cookie set, else the step again with
+    /// <c>recovery_code_invalid</c>. Refused codes count under <see cref="RecoveryCodeLimits"/>.
+    /// </summary>
+    public const string MfaRecoveryCodePath = "/login/api/mfa/recovery-code";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -589,6 +596,28 @@ public sealed record MfaPasskeyLimits(
         "signin.mfa_passkey.source", Gatekeep.Kernel.Limits.SecurityLimits.MfaPasskeySourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
 
     public static MfaPasskeyLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits Hosted Login's refused Recovery Codes at the MFA challenge count under (Story 6.8a, NFR-6), modelled on
+/// <see cref="TotpLimits"/>: counted after the code was checked and refused, per source then per Tenant, never by account; past
+/// either the answer is 429, and a source or Tenant already past one gets 429 for any code before it is checked. Input that
+/// isn't a code counts nothing. The defaults are <see cref="Default"/>, from <c>SecurityLimits</c>; a host registers its own only
+/// to test them.
+/// </summary>
+public sealed record RecoveryCodeLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Source)
+{
+    /// <summary>Refused Recovery Codes per Tenant: <c>signin.recovery_code.tenant</c>, 1,200 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "signin.recovery_code.tenant", Gatekeep.Kernel.Limits.SecurityLimits.RecoveryCodeTenantFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    /// <summary>Refused Recovery Codes per source: <c>signin.recovery_code.source</c>, 30 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy SourcePolicy = new(
+        "signin.recovery_code.source", Gatekeep.Kernel.Limits.SecurityLimits.RecoveryCodeSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    public static RecoveryCodeLimits Default { get; } = new(TenantPolicy, SourcePolicy);
 }
 
 /// <summary>

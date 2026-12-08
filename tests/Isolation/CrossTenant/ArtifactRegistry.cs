@@ -42,7 +42,8 @@ public static class ArtifactRegistry
         ["verification link"] = ArtifactCoverage.Covered("EmailVerificationTests.Tenant_As_verification_link_presented_at_Tenant_B_is_link_expired_and_refused_before_any_lookup"),
         ["reset link"] = ArtifactCoverage.Covered("PasswordResetTests.Tenant_As_reset_link_presented_at_Tenant_B_is_link_expired_and_refused_before_any_lookup"),
         ["Passkey"] = ArtifactCoverage.Covered("PasskeySignInTests.Tenant_As_passkey_presented_at_Tenant_B_is_refused"),
-        ["Recovery Code"] = ArtifactCoverage.Pending("6-8"),
+        // Story 6.8a: a Recovery Code at the MFA challenge; the Login entry (Story 6.8b) reuses the same keyed lookup.
+        ["Recovery Code"] = ArtifactCoverage.Covered("MfaRecoveryCodeTests.Tenant_As_Recovery_Code_presented_at_Tenant_B_is_refused_and_stays_unused"),
         ["invite"] = ArtifactCoverage.Pending("8-3"),
         // Story 6.5a built the email code, for a first-Factor enrolment; Story 14.6 reuses it.
         ["email code"] = ArtifactCoverage.Covered("EmailCodeTests.Tenant_As_email_code_presented_at_Tenant_B_is_refused"),

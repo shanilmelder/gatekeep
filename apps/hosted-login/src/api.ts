@@ -99,6 +99,9 @@ export const MFA_SECURITY_KEY_PATH = '/login/api/mfa/security-key';
 export const MFA_PASSKEY_OPTIONS_PATH = '/login/api/mfa/passkey/options';
 export const MFA_PASSKEY_PATH = '/login/api/mfa/passkey';
 
+/** Story 6.8a: "Verify" at "Use a recovery code", a Recovery Code in place of the second factor. */
+export const MFA_RECOVERY_CODE_PATH = '/login/api/mfa/recovery-code';
+
 /** Story 6.5b: a setup key's shape (RFC 4648 Base32, uppercase, unpadded) and a QR path's (only moves, lines and closes). */
 const SETUP_KEY = /^[A-Z2-7]{16,128}$/;
 const QR_PATH = /^[Mhvz0-9 -]+$/;
@@ -150,7 +153,8 @@ type ApiPath =
   | typeof MFA_SECURITY_KEY_OPTIONS_PATH
   | typeof MFA_SECURITY_KEY_PATH
   | typeof MFA_PASSKEY_OPTIONS_PATH
-  | typeof MFA_PASSKEY_PATH;
+  | typeof MFA_PASSKEY_PATH
+  | typeof MFA_RECOVERY_CODE_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -380,6 +384,11 @@ export function postEnrolmentTotpConfirm(stepVersion: number, code: string, csrf
 /** Story 6.7a: "Verify" at "Enter your code": the code as typed, its whitespace already stripped. */
 export function postMfaTotp(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
   return post(MFA_TOTP_PATH, { stepVersion, code }, csrfToken, tenant);
+}
+
+/** Story 6.8a: "Verify" at "Use a recovery code": the code as typed; the server normalizes hyphens, spaces and case. */
+export function postMfaRecoveryCode(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(MFA_RECOVERY_CODE_PATH, { stepVersion, code }, csrfToken, tenant);
 }
 
 /**

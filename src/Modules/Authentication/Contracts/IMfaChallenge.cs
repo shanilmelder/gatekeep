@@ -9,9 +9,10 @@ namespace Gatekeep.Modules.Authentication.Contracts;
 public enum MfaChallengeStatus
 {
     /// <summary>
-    /// The code was right and unused, or (Story 6.7b) the User's own key or Passkey asserted: the factor's last used step or the
-    /// credential's counter recorded, the Session started or the presented one rotated (<c>amr</c> <c>["pwd","mfa"]</c>),
-    /// <c>authentication.signin.succeeded</c> written and the transaction authenticated.
+    /// The code was right and unused, or (Story 6.7b) the User's own key or Passkey asserted, or (Story 6.8a) one of the User's
+    /// Recovery Codes was used: the factor's last used step, the credential's counter or the code's use recorded, the Session
+    /// started or the presented one rotated (<c>amr</c> <c>["pwd","mfa"]</c>), <c>authentication.signin.succeeded</c> written and
+    /// the transaction authenticated.
     /// </summary>
     Authenticated,
 
@@ -83,10 +84,16 @@ public static class MfaMethods
     public const string Totp = EnrolmentMethods.Totp;
 
     /// <summary>
-    /// The methods held, strongest first, the order the challenge asks for them and the picker lists them: Passkey, security key,
-    /// authenticator app.
+    /// A Recovery Code (Story 6.8a): while the User holds a confirmed, unused one, whatever the Tenant allows. A recovery method,
+    /// not a Factor: listed last, and never the first challenge.
     /// </summary>
-    public static IReadOnlyList<string> Ordered(bool passkey, bool securityKey, bool totp)
+    public const string RecoveryCode = "recovery_code";
+
+    /// <summary>
+    /// The methods held, strongest first, the order the challenge asks for them and the picker lists them: Passkey, security key,
+    /// authenticator app, and (Story 6.8a) a Recovery Code last.
+    /// </summary>
+    public static IReadOnlyList<string> Ordered(bool passkey, bool securityKey, bool totp, bool recoveryCode = false)
     {
         List<string> methods = [];
         if (passkey)
@@ -104,6 +111,11 @@ public static class MfaMethods
             methods.Add(Totp);
         }
 
+        if (recoveryCode)
+        {
+            methods.Add(RecoveryCode);
+        }
+
         return methods.AsReadOnly();
     }
 
@@ -113,6 +125,7 @@ public static class MfaMethods
         Passkey => SignInSteps.MfaPasskey,
         SecurityKey => SignInSteps.MfaSecurityKey,
         Totp => SignInSteps.MfaTotp,
+        RecoveryCode => SignInSteps.MfaRecoveryCode,
         _ => null,
     };
 }
@@ -270,6 +283,30 @@ public interface IMfaChallenge
     /// <exception cref="KeyCustodyException">The seed couldn't be decrypted. Nothing is kept.</exception>
     [StateChanging]
     Task<MfaChallengeResult> VerifyTotpAsync(
+        CommandContext context,
+        SignInTransaction transaction,
+        Secret<string> code,
+        Secret<string>? presentedSession,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// "Verify" at "Use a recovery code" (Story 6.8a, <see cref="SignInTransaction.MfaStep"/> <see cref="SignInSteps.MfaRecoveryCode"/>):
+    /// <paramref name="code"/>, normalized, used once in place of the second factor. The transaction's row is locked first. A
+    /// retired challenge is <see cref="MfaChallengeStatus.Exhausted"/>, unchecked, with nothing written. With no confirmed, unused
+    /// code left, nothing is checked or counted: <see cref="MfaChallengeStatus.Withdrawn"/> or
+    /// <see cref="MfaChallengeStatus.NoMethods"/>. Input that isn't a code once normalized is <see cref="MfaChallengeStatus.Incorrect"/>
+    /// with nothing written or counted. One of the held User's own confirmed, unused codes is marked used
+    /// (<c>identity.recovery_code.used</c>) and completes as <see cref="VerifyTotpAsync"/>'s right code does, and then, unlike the
+    /// other methods, every other Session and Token Family of the User ends for a credential change and the security notice is
+    /// enqueued, in the same command; no new code is issued. A hold or Connection check refusing keeps nothing, the code unused.
+    /// A wrong code, one already used, another User's or another Tenant's is refused alike: <see cref="AuthenticationEvents.MfaFailed"/>
+    /// and counted, the <see cref="MfaChallenge.MaxFailures"/>th <see cref="MfaChallengeStatus.Exhausted"/>. A transaction no
+    /// longer at the step is <see cref="MfaChallengeStatus.NotAtStep"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the step. Nothing is written.</exception>
+    /// <exception cref="KeyCustodyException">The code's HMAC couldn't be computed. Nothing is kept.</exception>
+    [StateChanging]
+    Task<MfaChallengeResult> VerifyRecoveryCodeAsync(
         CommandContext context,
         SignInTransaction transaction,
         Secret<string> code,

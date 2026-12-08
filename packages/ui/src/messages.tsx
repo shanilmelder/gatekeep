@@ -278,6 +278,9 @@ export interface Messages {
   /** Story 6.6: the Factor choice's security key row: title and subtitle. */
   methodSecurityKeyTitle: string;
   methodSecurityKeySubtitle: string;
+  /** Story 6.8a: "Choose another method"'s Recovery Code row: title and subtitle. */
+  methodRecoveryCodeTitle: string;
+  methodRecoveryCodeSubtitle: string;
   /**
    * "Use your security key", a security key's enrolment (Story 6.6): heading, body, the primary "Use security key", a key the
    * User already set up (the browser's own answer or the server's), and any other failure.
@@ -333,6 +336,16 @@ export interface Messages {
   mfaPasskeyTitle: string;
   mfaPasskeyBody: string;
   mfaPasskeyUse: string;
+  /**
+   * Story 6.8a: "Use a recovery code", a Recovery Code in place of the second factor, from "Choose another method": heading,
+   * subtitle, the `code-input-recovery` field's label and helper, "Verify", and a wrong, used or malformed code, alike.
+   */
+  mfaRecoveryCodeTitle: string;
+  mfaRecoveryCodeBody: string;
+  mfaRecoveryCodeLabel: string;
+  mfaRecoveryCodeHelper: string;
+  mfaRecoveryCodeVerify: string;
+  mfaRecoveryCodeInvalid: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1600,6 +1613,8 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   methodTotpSubtitle: '6-digit codes',
   methodSecurityKeyTitle: 'Security key',
   methodSecurityKeySubtitle: 'Use a USB or NFC key',
+  methodRecoveryCodeTitle: 'Recovery code',
+  methodRecoveryCodeSubtitle: 'Use one of the codes you saved',
   enrolmentSecurityKeyTitle: 'Use your security key',
   enrolmentSecurityKeyBody: 'Insert your key and touch it when it flashes.',
   enrolmentSecurityKeyUse: 'Use security key',
@@ -1629,6 +1644,12 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   mfaPasskeyTitle: 'Use your passkey',
   mfaPasskeyBody: 'Confirm with your fingerprint, face or screen lock.',
   mfaPasskeyUse: 'Use passkey',
+  mfaRecoveryCodeTitle: 'Use a recovery code',
+  mfaRecoveryCodeBody: 'Enter one of the recovery codes you saved.',
+  mfaRecoveryCodeLabel: 'Recovery code',
+  mfaRecoveryCodeHelper: 'Format: XXXX-XXXX',
+  mfaRecoveryCodeVerify: 'Verify',
+  mfaRecoveryCodeInvalid: "That code isn't valid.",
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

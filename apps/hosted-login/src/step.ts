@@ -239,8 +239,18 @@ export interface MfaWebAuthnData {
   options: PasskeyRequestOptions | null;
 }
 
-/** A method the MFA challenge can ask for (Story 6.7b). */
-export type MfaMethod = 'passkey' | 'security_key' | 'totp';
+/** A method the MFA challenge can ask for (Story 6.7b), and (Story 6.8a) a Recovery Code in place of them. */
+export type MfaMethod = 'passkey' | 'security_key' | 'totp' | 'recovery_code';
+
+/**
+ * Story 6.8a: "Use a recovery code"'s props at the MFA challenge: an error's code, or null, and whether the User holds another
+ * method, which shows "Try another method". Never a code, nor how many remain.
+ */
+export interface MfaRecoveryCodeData {
+  tenant: string;
+  error: string | null;
+  otherMethods: boolean;
+}
 
 /** Story 6.7b: "Choose another method"'s props: the held User's methods, in the server's order. */
 export interface MfaChoiceData {
@@ -309,6 +319,7 @@ export type Step = StepMeta &
     | { step: 'mfa_security_key'; data: MfaWebAuthnData }
     | { step: 'mfa_passkey'; data: MfaWebAuthnData }
     | { step: 'mfa_choice'; data: MfaChoiceData }
+    | { step: 'mfa_recovery_code'; data: MfaRecoveryCodeData }
   );
 
 type StepName = Step['step'];
@@ -424,8 +435,11 @@ export const MFA_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect
 export const MFA_SECURITY_KEY_ERRORS: readonly string[] = Object.freeze(['security_key_failed', 'code_attempts_exhausted']);
 export const MFA_PASSKEY_ERRORS: readonly string[] = Object.freeze(['passkey_failed', 'code_attempts_exhausted']);
 
-/** Story 6.7b: the MFA methods this client has a row for; any other the server lists is left out. */
-export const MFA_METHODS: readonly MfaMethod[] = Object.freeze(['passkey', 'security_key', 'totp']);
+/** Story 6.7b: the MFA methods this client has a row for; any other the server lists is left out. Story 6.8a: a Recovery Code. */
+export const MFA_METHODS: readonly MfaMethod[] = Object.freeze(['passkey', 'security_key', 'totp', 'recovery_code']);
+
+/** Story 6.8a: "Use a recovery code"'s error codes: a wrong, used or malformed code, alike, or the sign-in's last failure. */
+export const MFA_RECOVERY_CODE_ERRORS: readonly string[] = Object.freeze(['recovery_code_invalid', 'code_attempts_exhausted']);
 
 /** "Use your security key"'s error codes (Story 6.6): a key already set up, or any other refusal. */
 export const ENROLMENT_SECURITY_KEY_ERRORS: readonly string[] = Object.freeze(['security_key_registered', 'security_key_failed']);
@@ -722,6 +736,14 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     const tenant = text(data.tenant);
     const error = knownCode(data.error, MFA_TOTP_ERRORS);
     // Story 6.7b: only the server's true shows "Try another method".
+    const otherMethods = data.otherMethods === true;
+    return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error, otherMethods };
+  },
+  // Story 6.8a: "Use a recovery code", on the live transaction. It holds no code; any it carried would be ignored.
+  mfa_recovery_code: (data, meta) => {
+    const tenant = text(data.tenant);
+    const error = knownCode(data.error, MFA_RECOVERY_CODE_ERRORS);
+    // Only the server's true shows "Try another method".
     const otherMethods = data.otherMethods === true;
     return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error, otherMethods };
   },

@@ -255,6 +255,9 @@ public static class RouteRegistry
         new("POST", "/login/api/mfa/passkey/options", CaseKind.HostResolved),
         new("POST", "/login/api/mfa/passkey", CaseKind.HostResolved),
 
+        // Story 6.8a: "Use a recovery code" at the MFA challenge, on the resolved Tenant's sign-in transaction.
+        new("POST", "/login/api/mfa/recovery-code", CaseKind.HostResolved),
+
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

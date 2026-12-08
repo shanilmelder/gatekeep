@@ -15,6 +15,7 @@ import {
   LogoutScreen,
   MfaChoiceScreen,
   MfaPasskeyScreen,
+  MfaRecoveryCodeScreen,
   MfaSecurityKeyScreen,
   MfaTotpScreen,
   StillSignedInScreen,
@@ -103,6 +104,8 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.mfaPasskeyTitle;
     case 'mfa_choice':
       return messages.mfaChoiceTitle;
+    case 'mfa_recovery_code':
+      return messages.mfaRecoveryCodeTitle;
   }
 }
 
@@ -193,6 +196,8 @@ export interface StepControls {
   onTotpVerify: () => void;
   /** Story 6.7a: "Enter your code"'s "Verify", the authenticator app challenge after the password. */
   onMfaTotpVerify: () => void;
+  /** Story 6.8a: "Use a recovery code"'s "Verify", the code field being `code`. */
+  onMfaRecoveryCodeVerify: () => void;
   /**
    * Story 6.7b: "Try another method" at an MFA challenge, a row at "Choose another method", and "Use security key" or "Use
    * passkey" at the security key and Passkey challenges, which opens the browser's sheet.
@@ -505,6 +510,24 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           pending={controls.pending}
         />
       );
+    case 'mfa_recovery_code':
+      return (
+        <MfaRecoveryCodeScreen
+          tenant={{ name: step.data.tenant }}
+          code={controls.code}
+          onCodeChange={controls.onCodeChange}
+          onVerify={controls.onMfaRecoveryCodeVerify}
+          error={
+            step.data.error === 'recovery_code_invalid'
+              ? messages.mfaRecoveryCodeInvalid
+              : step.data.error === 'code_attempts_exhausted'
+                ? messages.enrolmentCodeExhausted
+                : undefined
+          }
+          pending={controls.pending}
+          onTryAnother={step.data.otherMethods ? controls.onMfaTryAnother : undefined}
+        />
+      );
     case 'redirect':
       // The page is leaving by a top-level GET: nothing to show meanwhile.
       return null;
@@ -530,7 +553,8 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
  * Whether the step shows a failed submit: a field error, "We haven't seen that yet", (Story 6.1) a passkey that didn't work,
  * (Story 6.2) Continue with the codes not confirmed saved, (Story 6.5a) a wrong, expired or exhausted email code,
  * (Story 6.5b) a wrong authenticator app code, (Story 6.6) a security key already set up or that didn't work, or (Story 6.7a) a
- * wrong challenge code, or (Story 6.7b) a security key or passkey that didn't work at the challenge.
+ * wrong challenge code, or (Story 6.7b) a security key or passkey that didn't work at the challenge, or (Story 6.8a) a Recovery
+ * Code that isn't valid.
  */
 export function isFailed(step: Step): boolean {
   return (
@@ -548,7 +572,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'enrolment_security_key' ||
       step.step === 'mfa_totp' ||
       step.step === 'mfa_security_key' ||
-      step.step === 'mfa_passkey') &&
+      step.step === 'mfa_passkey' ||
+      step.step === 'mfa_recovery_code') &&
     step.data.error !== null
   );
 }

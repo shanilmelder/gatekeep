@@ -139,6 +139,18 @@ public static class IdentityEvents
         TenantLogClass.RecoveryCode);
 
     /// <summary>
+    /// Written when a User passes the MFA challenge with one of their Recovery Codes (Story 6.8a, FR-27, FR-48), in the same
+    /// command that marks it used, starts the User's Session, ends every other Session of the User
+    /// (<c>sessions.access.revoked</c>) and enqueues the security notification. The User is both Actor and target. It holds no
+    /// detail: never the code, its HMAC or which code of the set it was.
+    /// </summary>
+    public static readonly AuditEventDefinition RecoveryCodeUsed = new(
+        new AuditTypeCode("identity.recovery_code.used"),
+        "A User passed the MFA challenge with a Recovery Code, now used; their other Sessions ended and a security notice was sent. The User is Actor and target; no code.",
+        AuditOutcome.Success,
+        TenantLogClass.RecoveryCode);
+
+    /// <summary>
     /// Written when a User enrols an authenticator app at a first-Factor enrolment (Story 6.5b, FR-26, FR-48), in the same
     /// command that stores the factor, starts the User's Session, ends every other Session of the User
     /// (<c>sessions.access.revoked</c>) and enqueues the security notification. The User is both Actor and target. It holds no

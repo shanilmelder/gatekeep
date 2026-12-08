@@ -20,7 +20,10 @@
 // other failure "That key didn't work. Try again."; "Try another method" only for a User holding another method, leading to
 // "Choose another method" with the held methods in order (one the client has no row for left out), and a row leading to that
 // method's challenge; a retired challenge's "Too many attempts." on the key's card; and "Use your passkey"'s copy, with a failed
-// sheet showing "That passkey didn't work. Try again or use another method.".
+// sheet showing "That passkey didn't work. Try again or use another method.". Story 6.8a: "Choose another method"'s "Recovery
+// code" row, last, leading to "Use a recovery code": its copy and `code-input-recovery` field (code type, no autocomplete or
+// autocapitalize), an empty field sending nothing, a wrong code showing "That code isn't valid." on the field, and the right one,
+// typed in lower case without its hyphen, following the redirect.
 
 import { generateKeyPairSync } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
@@ -78,6 +81,13 @@ const text = {
   mfaPasskeyTitle: 'Use your passkey',
   mfaPasskeyBody: 'Confirm with your fingerprint, face or screen lock.',
   mfaPasskeyUse: 'Use passkey',
+  recoveryCodeRow: 'Recovery code',
+  recoveryCodeRowSubtitle: 'Use one of the codes you saved',
+  mfaRecoveryCodeTitle: 'Use a recovery code',
+  mfaRecoveryCodeBody: 'Enter one of the recovery codes you saved.',
+  mfaRecoveryCodeLabel: 'Recovery code',
+  mfaRecoveryCodeHelper: 'Format: XXXX-XXXX',
+  mfaRecoveryCodeInvalid: "That code isn't valid.",
   genericErrorTitle: 'Something went wrong',
 };
 
@@ -102,6 +112,8 @@ const MFA_CODE = '246802';
 const MFA_SECURITY_KEY_CSRF = 'fixture-csrf-mfa-security-key';
 const MFA_KEY_CHALLENGE = Buffer.alloc(32, 10).toString('base64url');
 const MFA_KEY_CREDENTIAL = Buffer.alloc(16, 12);
+const MFA_RECOVERY_CODE_CSRF = 'fixture-csrf-mfa-recovery-code';
+const MFA_RECOVERY_CODE = 'K7QM-2XRP';
 
 const card = (page: Page) => page.locator('[data-hosted-card]');
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -905,12 +917,13 @@ for (const scheme of ['light', 'dark'] as const) {
 
       await expect(heading(page)).toHaveText(text.mfaChoiceTitle);
       await expect(page).toHaveTitle(`${text.mfaChoiceTitle} – ${TENANT}`);
-      // One row per method, in order; the method this client has no row for is left out.
+      // One row per method, in order, the Recovery Code last (Story 6.8a); the method this client has no row for is left out.
       const rows = card(page).getByRole('button');
-      await expect(rows).toHaveCount(3);
+      await expect(rows).toHaveCount(4);
       await expect(rows.nth(0)).toHaveAccessibleName(new RegExp(`^${text.passkeyRow}\\s*${text.passkeyRowSubtitle}$`));
       await expect(rows.nth(1)).toHaveAccessibleName(new RegExp(`^${text.securityKeyRow}\\s*${text.securityKeyRowSubtitle}$`));
       await expect(rows.nth(2)).toHaveAccessibleName(new RegExp(`^${text.totpRow}\\s*${text.totpRowSubtitle}$`));
+      await expect(rows.nth(3)).toHaveAccessibleName(new RegExp(`^${text.recoveryCodeRow}\\s*${text.recoveryCodeRowSubtitle}$`));
       await expectAxe(page);
 
       const chosen = apiPost(page, '/login/api/mfa/choose');
@@ -930,6 +943,80 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toBeVisible();
       await expect(page).toHaveTitle(`${text.mfaPasskeyTitle} – ${TENANT}`);
       await expectAxe(page);
+    });
+  });
+
+  test.describe(`A Recovery Code at the MFA challenge in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    const recoveryField = (page: Page) => page.getByRole('textbox', { name: text.mfaRecoveryCodeLabel });
+
+    test('"Recovery code" at "Choose another method" leads to "Use a recovery code": its copy, field and Verify', async ({ page }) => {
+      await open(page, 'mfa_choice');
+      const row = card(page).getByRole('button').last();
+      await expect(row).toHaveAccessibleName(new RegExp(`^${text.recoveryCodeRow}\\s*${text.recoveryCodeRowSubtitle}$`));
+      const chosen = apiPost(page, '/login/api/mfa/choose');
+      await row.click();
+      expect((await chosen).postDataJSON()).toEqual({ stepVersion: 4, method: 'recovery_code' });
+
+      await expect(heading(page)).toHaveText(text.mfaRecoveryCodeTitle);
+      await expect(card(page)).toContainText(text.mfaRecoveryCodeBody);
+      await expect(page).toHaveTitle(`${text.mfaRecoveryCodeTitle} – ${TENANT}`);
+      const field = recoveryField(page);
+      await expect(field).toHaveValue('');
+      await expect(field).toHaveAccessibleDescription(text.mfaRecoveryCodeHelper);
+      // `code-input-recovery`: never offered a one-time code or a saved value, and never capitalized or corrected by the device.
+      await expect(field).toHaveAttribute('autocomplete', 'off');
+      await expect(field).toHaveAttribute('autocapitalize', 'off');
+      await expect(field).toHaveAttribute('spellcheck', 'false');
+      await expect(field).toHaveAttribute('inputmode', 'text');
+      expect(await field.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/i);
+      await expect(card(page).getByRole('button', { name: text.mfaVerify, exact: true })).toBeVisible();
+      await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toBeVisible();
+      await expectAxe(page);
+    });
+
+    test('A wrong code shows "That code isn\'t valid."; the right one, however typed, follows the redirect', async ({ page }) => {
+      const response = await open(page, 'mfa_recovery_code');
+      expect(response.status()).toBe(200);
+      const seen = fetches(page);
+      const verify = card(page).getByRole('button', { name: text.mfaVerify, exact: true });
+
+      // An empty field sends nothing.
+      await verify.click();
+      await page.waitForTimeout(300);
+      expect(seen).toEqual([]);
+
+      const field = recoveryField(page);
+      await field.fill('AAAA-AAAA');
+      const wrong = apiPost(page, '/login/api/mfa/recovery-code');
+      await verify.click();
+      const request = await wrong;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 5, code: 'AAAA-AAAA' });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(MFA_RECOVERY_CODE_CSRF);
+
+      await expect(field).toHaveAccessibleDescription(text.mfaRecoveryCodeInvalid);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(field).toHaveValue('');
+      await expect(page).toHaveTitle(`Error: ${text.mfaRecoveryCodeTitle} – ${TENANT}`);
+      await expectAxe(page);
+
+      // The server normalizes case, hyphens and spaces: the code is sent as typed.
+      const typed = MFA_RECOVERY_CODE.replace('-', ' ').toLowerCase();
+      await field.fill(typed);
+      const right = apiPost(page, '/login/api/mfa/recovery-code');
+      await field.press('Enter');
+      expect((await right).postDataJSON()).toEqual({ stepVersion: 5, code: typed });
+      await page.waitForURL((url) => url.pathname === '/login/' && url.searchParams.get('fixture') === 'generic_error');
+      await expect(heading(page)).toHaveText(text.genericErrorTitle);
+    });
+
+    test('"Try another method" at "Use a recovery code" opens "Choose another method"', async ({ page }) => {
+      await open(page, 'mfa_recovery_code');
+      const choose = apiPost(page, '/login/api/mfa/choose');
+      await card(page).getByRole('button', { name: text.mfaTryAnother }).click();
+      expect((await choose).postDataJSON()).toEqual({ stepVersion: 5, method: null });
+      await expect(heading(page)).toHaveText(text.mfaChoiceTitle);
     });
   });
 }

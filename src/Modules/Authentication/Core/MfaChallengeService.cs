@@ -1,12 +1,14 @@
 using System.Data.Common;
 using System.Security.Cryptography;
 using Gatekeep.Kernel.Audit;
+using Gatekeep.Kernel.Jobs;
 using Gatekeep.Kernel.Limits;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.Secrets;
 using Gatekeep.Kernel.WebAuthn;
 using Gatekeep.Modules.Authentication.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
+using Gatekeep.Modules.Notifications.Contracts;
 using Gatekeep.Modules.Sessions.Contracts;
 using Gatekeep.Modules.Tenancy.Contracts;
 
@@ -15,22 +17,24 @@ namespace Gatekeep.Modules.Authentication.Core;
 /// <summary>
 /// Story 6.7a's gate (FR-25, AD-29): whether the Tenant's MFA policy sends a User to a second-factor challenge before any
 /// Session, and from Story 6.7b which step comes first. Sign-in and sign-up ask it where they would start a Session, after
-/// <see cref="EnrolmentGate.RequiresAsync"/>.
+/// <see cref="EnrolmentGate.RequiresAsync"/>. From Story 6.8a, a User's confirmed, unused Recovery Codes are one more method to
+/// pick, listed last, but never the first challenge nor a reason for one: a Recovery Code isn't a Factor.
 /// </summary>
-internal sealed class MfaChallengeGate(ITenants tenants, IPasskeys passkeys)
+internal sealed class MfaChallengeGate(ITenants tenants, IPasskeys passkeys, IRecoveryCodes recoveryCodes)
 {
     private readonly ITenants _tenants = tenants ?? throw new ArgumentNullException(nameof(tenants));
     private readonly IPasskeys _passkeys = passkeys ?? throw new ArgumentNullException(nameof(passkeys));
+    private readonly IRecoveryCodes _recoveryCodes = recoveryCodes ?? throw new ArgumentNullException(nameof(recoveryCodes));
 
     /// <summary>
     /// The step <paramref name="userId"/>'s challenge starts at, or null for none: under Always, the strongest method the User
     /// holds and the Tenant allows (Story 6.7b): <see cref="SignInSteps.MfaPasskey"/>, <see cref="SignInSteps.MfaSecurityKey"/>,
     /// then <see cref="SignInSteps.MfaTotp"/>. Under Never, or for a User holding none (whom the enrolment gate sends to enrol
-    /// first), null. It writes nothing.
+    /// first), null; Recovery Codes alone (Story 6.8a) are none. It writes nothing.
     /// </summary>
     public async Task<string?> FirstStepAsync(CommandContext context, Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
         await _tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is { Policy: MfaPolicy.Always } settings
-        && (await HeldAsync(context, settings, userId, cancellationToken)).FirstOrDefault() is { } strongest
+        && (await HeldAsync(context, settings, userId, recoveryCode: false, cancellationToken)).FirstOrDefault() is { } strongest
             ? MfaMethods.StepOf(strongest)
             : null;
 
@@ -39,25 +43,28 @@ internal sealed class MfaChallengeGate(ITenants tenants, IPasskeys passkeys)
         await FirstStepAsync(context, tenantId, userId, cancellationToken) is not null;
 
     /// <summary>
-    /// The methods <paramref name="userId"/> holds and the Tenant allows, strongest first, whatever the policy. It writes nothing.
+    /// The methods <paramref name="userId"/> holds and the Tenant allows, strongest first, whatever the policy, and (Story 6.8a)
+    /// <see cref="MfaMethods.RecoveryCode"/> last while the User holds a confirmed, unused code. It writes nothing.
     /// </summary>
     public async Task<IReadOnlyList<string>> MethodsAsync(CommandContext context, Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
         await _tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is { } settings
-            ? await HeldAsync(context, settings, userId, cancellationToken)
+            ? await HeldAsync(context, settings, userId, recoveryCode: true, cancellationToken)
             : [];
 
     private async Task<IReadOnlyList<string>> HeldAsync(
-        CommandContext context, TenantMfaSettings settings, Guid userId, CancellationToken cancellationToken)
+        CommandContext context, TenantMfaSettings settings, Guid userId, bool recoveryCode, CancellationToken cancellationToken)
     {
         var held = await _passkeys.MethodsAsync(context, userId, settings.TotpAllowed, settings.SecurityKeyAllowed, cancellationToken);
-        return MfaMethods.Ordered(held.Passkey, held.SecurityKey, held.Totp);
+        var codes = recoveryCode && await _recoveryCodes.HoldsUnusedAsync(context, userId, cancellationToken);
+        return MfaMethods.Ordered(held.Passkey, held.SecurityKey, held.Totp, codes);
     }
 }
 
 /// <summary>
 /// Sign-in's MFA challenge: the authenticator app's code (Story 6.7a), and from Story 6.7b the method picker and the security key
-/// and Passkey assertions. The transaction moves only by guarded statements that require its held User and the MFA step it stands
-/// at, the last of its recorded steps, so the redirect can't be reached first. Every method completes by the same path.
+/// and Passkey assertions, and from Story 6.8a a Recovery Code in place of them. The transaction moves only by guarded statements
+/// that require its held User and the MFA step it stands at, the last of its recorded steps, so the redirect can't be reached
+/// first. Every method completes by the same path.
 /// </summary>
 internal sealed class MfaChallengeService(
     IAuditAppender audit,
@@ -67,7 +74,9 @@ internal sealed class MfaChallengeService(
     ITotpFactors totp,
     IWebAuthnVerifier? verifier,
     EnrolmentCompletion completion,
-    MfaChallengeGate gate) : IMfaChallenge
+    MfaChallengeGate gate,
+    IRecoveryCodes recoveryCodes,
+    IJobEnqueuer enqueuer) : IMfaChallenge
 {
     private const int ChallengeBytes = 32;
 
@@ -146,6 +155,8 @@ internal sealed class MfaChallengeService(
     private readonly IWebAuthnVerifier? _verifier = verifier;
     private readonly EnrolmentCompletion _completion = completion ?? throw new ArgumentNullException(nameof(completion));
     private readonly MfaChallengeGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+    private readonly IRecoveryCodes _recoveryCodes = recoveryCodes ?? throw new ArgumentNullException(nameof(recoveryCodes));
+    private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
 
     public Task<bool> ChallengesAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
     {
@@ -382,6 +393,56 @@ internal sealed class MfaChallengeService(
         return await CompleteAsync(context, tenantId, transaction, userId, SignInSteps.MfaTotp, presentedSession, incorrect, cancellationToken);
     }
 
+    public async Task<MfaChallengeResult> VerifyRecoveryCodeAsync(
+        CommandContext context,
+        SignInTransaction transaction,
+        Secret<string> code,
+        Secret<string>? presentedSession,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var (tenantId, userId, _) = Require(context, transaction, [SignInSteps.MfaRecoveryCode]);
+
+        var invalid = new MfaChallengeResult(MfaChallengeStatus.Incorrect, transaction.StepVersion, transaction.ExpiresAt);
+
+        // The transaction's row, locked to the end of the command so its codes are checked one at a time, and its failures so far,
+        // across every method. Gone from the step meanwhile: nothing is checked, written or counted. Retired: refused unchecked.
+        var failures = await LockFailuresAsync(context, tenantId, transaction.Id, userId, SignInSteps.MfaRecoveryCode, cancellationToken);
+        if (failures is null)
+        {
+            return invalid with { Status = MfaChallengeStatus.NotAtStep, Counted = false };
+        }
+
+        if (failures >= MfaChallenge.MaxFailures)
+        {
+            return invalid with { Status = MfaChallengeStatus.Exhausted, Counted = false };
+        }
+
+        // The User must still hold a confirmed, unused code; otherwise nothing is checked or counted.
+        if (await StillHeldAsync(context, tenantId, transaction.Id, userId, SignInSteps.MfaRecoveryCode, cancellationToken) is { } withdrawn)
+        {
+            return invalid with { Status = withdrawn, Counted = false };
+        }
+
+        // Input that isn't a code once normalized (empty, too long, or not 8 of the alphabet's characters) is no code: nothing is
+        // checked, written or counted.
+        if (code.Use(UserRecoveryCode.Normalize) is null)
+        {
+            return invalid with { Counted = false };
+        }
+
+        // A wrong code, one already used, another User's and another Tenant's are refused alike, with the same event, and the
+        // caller counts each. The transaction counts it too, in the same command; the last one it takes retires the challenge.
+        if (!await _recoveryCodes.UseAsync(context, userId, code, cancellationToken))
+        {
+            return await FailAsync(context, tenantId, transaction.Id, userId, invalid, cancellationToken);
+        }
+
+        // The code stood in for the second factor: whoever held the User's other Sessions may hold the lost device, so they end.
+        return await CompleteAsync(
+            context, tenantId, transaction, userId, SignInSteps.MfaRecoveryCode, presentedSession, invalid, cancellationToken, recovered: true);
+    }
+
     /// <summary>
     /// A failed second factor (Stories 6.7a and 6.7b): <see cref="AuthenticationEvents.MfaFailed"/>, the User as Actor and target,
     /// and the transaction's count of it, in the caller's command; the last one the challenge takes retires it.
@@ -403,8 +464,10 @@ internal sealed class MfaChallengeService(
     /// A passed challenge, by any method, completed in the caller's command (Stories 6.7a and 6.7b): the User's hold and the
     /// database Connection checked, the Session started on the User's own Connection with <c>amr</c> <c>["pwd","mfa"]</c>, rotating
     /// the live one <paramref name="presentedSession"/> names, <see cref="AuthenticationEvents.SignInSucceeded"/> written, and the
-    /// transaction authenticated with the Session in place of its held User. No credential changed, so nothing is revoked or sent
-    /// and no Recovery Code is issued.
+    /// transaction authenticated with the Session in place of its held User. For a second factor no credential changed, so
+    /// nothing is revoked or sent and no Recovery Code is issued. When <paramref name="recovered"/> (Story 6.8a, a Recovery Code
+    /// used), every other Session and Token Family of the User then ends for a credential change, never the new one, and the
+    /// security notice is enqueued; still no code is issued.
     /// </summary>
     private async Task<MfaChallengeResult> CompleteAsync(
         CommandContext context,
@@ -414,7 +477,8 @@ internal sealed class MfaChallengeService(
         string step,
         Secret<string>? presentedSession,
         MfaChallengeResult refused,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool recovered = false)
     {
         var incorrect = refused with { Counted = false };
 
@@ -463,9 +527,31 @@ internal sealed class MfaChallengeService(
         Add(command, "session_id", session.SessionId);
         Add(command, "expires_at", expiresAt);
         // Moved off the step meanwhile: the caller keeps nothing, the Session started here included.
-        return await command.ExecuteScalarAsync(cancellationToken) is int stepVersion
-            ? new MfaChallengeResult(MfaChallengeStatus.Authenticated, stepVersion, expiresAt, session)
-            : incorrect with { Status = MfaChallengeStatus.NotAtStep, Counted = false };
+        if (await command.ExecuteScalarAsync(cancellationToken) is not int stepVersion)
+        {
+            return incorrect with { Status = MfaChallengeStatus.NotAtStep, Counted = false };
+        }
+
+        if (recovered)
+        {
+            // Story 6.8a (FR-48): a Recovery Code used ends every other Session and Token Family of the User, never the one it
+            // started, and the notice that can't be turned off goes out with it.
+            await _sessions.RevokeAccessAsync(
+                context,
+                new RevocationScope.User(userId),
+                exceptSessionId: session.SessionId,
+                RevocationReason.CredentialChange,
+                Actor.User(userId),
+                cancellationToken);
+            await _enqueuer.EnqueueAsync(
+                context,
+                NotificationsContract.SendEmailJob,
+                NotificationsContract.EmailPayload(userId, NotificationsContract.SecurityNotificationTemplate),
+                runAfter: null,
+                cancellationToken);
+        }
+
+        return new MfaChallengeResult(MfaChallengeStatus.Authenticated, stepVersion, expiresAt, session);
     }
 
     /// <summary>
@@ -525,6 +611,7 @@ internal sealed class MfaChallengeService(
         SignInSteps.MfaPasskey => MfaMethods.Passkey,
         SignInSteps.MfaSecurityKey => MfaMethods.SecurityKey,
         SignInSteps.MfaTotp => MfaMethods.Totp,
+        SignInSteps.MfaRecoveryCode => MfaMethods.RecoveryCode,
         _ => throw new ArgumentException("Only a challenge's step asks for a method.", nameof(step)),
     };
 

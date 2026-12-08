@@ -1,13 +1,17 @@
 import { HostedCard, MethodRow, useMessages, type HostedTenant, type Messages } from '@gatekeep/ui/hosted';
 
-/** A method the MFA challenge can ask for (Story 6.7b): a Passkey, a security key or an authenticator app. */
-export type MfaMethod = 'passkey' | 'security_key' | 'totp';
+/**
+ * A method the MFA challenge can ask for (Story 6.7b): a Passkey, a security key or an authenticator app; and (Story 6.8a) a
+ * Recovery Code in place of them.
+ */
+export type MfaMethod = 'passkey' | 'security_key' | 'totp' | 'recovery_code';
 
-/** Each method's row copy, by the catalogue keys of its title and subtitle: the Factor choice's rows. */
+/** Each method's row copy, by the catalogue keys of its title and subtitle: the Factor choice's rows, and the Recovery Code's. */
 const METHOD_COPY: Readonly<Record<MfaMethod, { title: keyof Messages; subtitle: keyof Messages }>> = {
   passkey: { title: 'methodPasskeyTitle', subtitle: 'methodPasskeySubtitle' },
   security_key: { title: 'methodSecurityKeyTitle', subtitle: 'methodSecurityKeySubtitle' },
   totp: { title: 'methodTotpTitle', subtitle: 'methodTotpSubtitle' },
+  recovery_code: { title: 'methodRecoveryCodeTitle', subtitle: 'methodRecoveryCodeSubtitle' },
 };
 
 export interface MfaChoiceScreenProps {
@@ -28,7 +32,8 @@ export interface MfaChoiceScreenProps {
 /**
  * "Choose another method" (Story 6.7b, EXPERIENCE.md, Hosted Login: MFA method picker): opened by "Try another method" at the MFA
  * challenge, one `method-row` per method the User holds and the Tenant allows, the whole row a button, in the order Passkey,
- * Security key, Authenticator app, with the Factor choice's copy.
+ * Security key, Authenticator app, with the Factor choice's copy; then (Story 6.8a) "Recovery code" while the User holds an
+ * unused one.
  */
 export function MfaChoiceScreen({
   tenant,

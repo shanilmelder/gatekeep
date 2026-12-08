@@ -151,8 +151,12 @@ public sealed class MfaWebAuthnChallengeTests(PostgresFixture postgres, OpenBaoF
         var (flow, user) = await SetUpAsync();
         using var passkey = await MfaWebAuthnFlow.AddAsync(flow, user, "passkey");
         await using var host = await flow.StartHostAsync();
+        // Story 6.8a: a Recovery Code is a method only while confirmed and unused; an unconfirmed one, as an abandoned issue
+        // leaves it, is not.
+        await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user, count: 1, confirmed: false);
         var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
         using var _ = step;
+        Assert.False(SignUpFlow.Data(step).GetProperty("otherMethods").GetBoolean());
         var before = await EnrolmentFlow.TransactionAsync(flow);
         var events = await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'");
 

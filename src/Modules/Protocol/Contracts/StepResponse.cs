@@ -277,6 +277,17 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.MfaChoice, stepVersion, expiresInSeconds, new MfaChoiceData(tenant, methods), csrfToken);
 
     /// <summary>
+    /// "Use a recovery code" at the MFA challenge (Story 6.8a), reached from "Choose another method", at
+    /// <paramref name="stepVersion"/> with the transaction's CSRF token. <paramref name="error"/> is
+    /// <see cref="MfaRecoveryCodeErrors.Invalid"/> after a wrong, used or malformed code, alike, and
+    /// <see cref="MfaRecoveryCodeErrors.AttemptsExhausted"/> once the challenge is retired; <paramref name="otherMethods"/> shows
+    /// "Try another method". It never holds a code, nor how many remain.
+    /// </summary>
+    public static StepResponse MfaRecoveryCode(
+        string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? error = null, bool otherMethods = false) =>
+        new(StepNames.MfaRecoveryCode, stepVersion, expiresInSeconds, new MfaRecoveryCodeData(tenant, error, otherMethods), csrfToken);
+
+    /// <summary>
     /// "Use your security key" (Story 6.6): a security key's enrolment, at <paramref name="stepVersion"/> with the transaction's
     /// CSRF token. <paramref name="options"/> are its creation options when this answers a request for them, else null, and
     /// <paramref name="error"/> one of <see cref="SecurityKeyErrors"/> after a refused registration.
@@ -384,6 +395,9 @@ public static class StepNames
 
     /// <summary>"Choose another method", the MFA challenge's method picker (Story 6.7b).</summary>
     public const string MfaChoice = "mfa_choice";
+
+    /// <summary>"Use a recovery code", a Recovery Code in place of the second factor at the MFA challenge (Story 6.8a).</summary>
+    public const string MfaRecoveryCode = "mfa_recovery_code";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -527,6 +541,19 @@ public static class MfaPasskeyErrors
     public const string AttemptsExhausted = EnrolmentCodeErrors.AttemptsExhausted;
 }
 
+/// <summary>The errors "Use a recovery code" at the MFA challenge shows (Story 6.8a).</summary>
+public static class MfaRecoveryCodeErrors
+{
+    /// <summary>
+    /// "That code isn't valid.": a wrong code, one already used, another User's or another Tenant's, or input that isn't a code,
+    /// alike.
+    /// </summary>
+    public const string Invalid = "recovery_code_invalid";
+
+    /// <summary>"Too many attempts. Try again later, or use another method.": the challenge took its last failure.</summary>
+    public const string AttemptsExhausted = EnrolmentCodeErrors.AttemptsExhausted;
+}
+
 /// <summary>The code "Choose another method"'s refusal is sent as (Story 6.7b), with 400.</summary>
 public static class MfaChoiceErrors
 {
@@ -649,6 +676,12 @@ public sealed record MfaWebAuthnData(string Tenant, string? Error, bool OtherMet
 
 /// <summary>"Choose another method"'s props (Story 6.7b): the held User's methods, strongest first, such as <c>passkey</c>.</summary>
 public sealed record MfaChoiceData(string Tenant, IReadOnlyList<string> Methods);
+
+/// <summary>
+/// "Use a recovery code"'s props at the MFA challenge (Story 6.8a): the Tenant's display name, an error's code, or null, and
+/// whether "Try another method" shows. Never a code, nor how many remain.
+/// </summary>
+public sealed record MfaRecoveryCodeData(string Tenant, string? Error, bool OtherMethods);
 
 /// <summary>
 /// "Use your security key"'s props (Story 6.6): the Tenant's display name, an error's code, or null, and the creation options when

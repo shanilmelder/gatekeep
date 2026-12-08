@@ -112,8 +112,9 @@ public static class IdentityContract
 
     /// <summary>
     /// A User's Recovery Codes (Story 6.2): issuing a set as HMACs under the Tenant's <c>hmac</c> key through
-    /// <paramref name="custody"/>, and confirming them with their event through <paramref name="audit"/>. With no custody, an
-    /// issue throws <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/> before anything is written.
+    /// <paramref name="custody"/>, and confirming them with their event through <paramref name="audit"/>; from Story 6.8a, using
+    /// one at the MFA challenge by the same keyed lookup. With no custody, an issue or a use throws
+    /// <see cref="Gatekeep.Kernel.Secrets.KeyCustodyException"/> before anything is written.
     /// </summary>
     public static IRecoveryCodes CreateRecoveryCodes(IAuditAppender audit, Gatekeep.Kernel.Secrets.IKeyCustody? custody) =>
         new RecoveryCodes(audit, custody);
