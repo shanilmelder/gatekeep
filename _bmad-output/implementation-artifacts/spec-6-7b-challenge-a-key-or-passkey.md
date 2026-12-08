@@ -2,7 +2,8 @@
 title: 'Story 6.7b: Challenge a security key or Passkey, and pick another method'
 type: 'feature'
 created: '2026-12-08'
-status: 'ready-for-dev'
+baseline_revision: 'ddf80cc14e01d9c8ffb04256cfb9faa9aab6f887'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
