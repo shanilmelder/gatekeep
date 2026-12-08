@@ -24,9 +24,9 @@ export interface MfaRecoveryCodeScreenProps {
 /**
  * "Use a recovery code" (Story 6.8a, EXPERIENCE.md, Hosted Login: Recovery Code entry from the MFA method picker): one of the
  * User's saved Recovery Codes in place of the second factor. "Enter one of the recovery codes you saved.", the
- * `code-input-recovery` field (labelled "Recovery code", helper "Format: XXXX-XXXX", in the code type, with no autocomplete,
- * autocapitalize, autocorrect or spellcheck) and the primary "Verify". A wrong, used or malformed code shows "That code isn't
- * valid." under the field, alike. It never shows how many codes remain.
+ * `code-input-recovery` field (labelled "Recovery code", helper "Format: XXXX-XXXX", in the code type, capitalized as typed,
+ * with no autocomplete, autocorrect or spellcheck) and the primary "Verify". A wrong, used or malformed code shows "That code
+ * isn't valid." under the field, alike. It never shows how many codes remain.
  */
 export function MfaRecoveryCodeScreen({
   tenant,
@@ -78,7 +78,7 @@ export function MfaRecoveryCodeScreen({
             required
             inputMode="text"
             autoComplete="off"
-            autoCapitalize="off"
+            autoCapitalize="characters"
             autoCorrect="off"
             spellCheck={false}
             value={code}

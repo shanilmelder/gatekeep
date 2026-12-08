@@ -34,7 +34,7 @@ internal sealed record EnrolmentCompleted(StartedSession? Session, KeyCiphertext
 /// authenticator app's enrolment so neither copies it: an enrolment's checks before its Session, then in the caller's one
 /// command the Session (<c>amr</c> <c>["pwd","mfa"]</c>, on the User's own Connection), <see cref="AuthenticationEvents.SignInSucceeded"/>,
 /// <c>RevokeAccess</c> of every other Session and Token Family for a credential change, the security notice, and the User's first
-/// Recovery Codes unless they hold confirmed ones.
+/// Recovery Codes unless they still hold an unused confirmed one.
 /// </summary>
 internal sealed class EnrolmentCompletion(
     IAuditAppender audit,
@@ -90,7 +90,7 @@ internal sealed class EnrolmentCompletion(
     /// <paramref name="enrolmentConnection"/> (a first-Factor enrolment's), it starts the Session the enrolment held back, with
     /// <see cref="AuthenticationEvents.SignInSucceeded"/>. Then every other Session and Token Family of the User ends for a
     /// credential change, never the new one nor <paramref name="keptSessionId"/>; the security notice is enqueued; and, unless the
-    /// User holds confirmed Recovery Codes, their first set is issued (HMACs only) and returned encrypted for the transaction.
+    /// User holds a confirmed, unused Recovery Code, a new set is issued (HMACs only) and returned encrypted for the transaction.
     /// </summary>
     /// <exception cref="KeyCustodyException">The Recovery Codes couldn't be issued; the caller's rollback keeps nothing.</exception>
     public async Task<EnrolmentCompleted> CompleteAsync(
@@ -125,10 +125,11 @@ internal sealed class EnrolmentCompletion(
             runAfter: null,
             cancellationToken);
 
-        // Story 6.2: a first enrolment issues the User's Recovery Codes, unless they already hold confirmed ones. Custody comes
-        // before any code is written; a failure throws, and the caller's rollback keeps nothing, the new method included.
+        // Story 6.2: an enrolment issues the User's Recovery Codes, unless they still hold a confirmed, unused one; a User who
+        // used every code (Story 6.8a) gets a new set. Custody comes before any code is written; a failure throws, and the
+        // caller's rollback keeps nothing, the new method included.
         KeyCiphertext? codes = null;
-        if (!await _recoveryCodes.HasConfirmedAsync(context, userId, cancellationToken))
+        if (!await _recoveryCodes.HoldsUnusedAsync(context, userId, cancellationToken))
         {
             var issued = await _recoveryCodes.IssueAsync(context, userId, cancellationToken);
             codes = await RecoveryCodeSets.EncryptAsync(_custody, tenantId, issued, cancellationToken);

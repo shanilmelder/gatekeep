@@ -151,7 +151,47 @@ deferred: []
 
 ## Spec Change Log
 
+Recorded after review (Story 6.8a's patch round); the intent contract above is unchanged.
+
+- **Lookup under the current HMAC key version only (deferred).** `UseAsync` computes the typed code's HMAC once, under the Tenant's `hmac` key version current now, and looks it up by that value alone. A code issued under an earlier version would not be found after a rotation. Today that can't happen: custody has no versioned HMAC call, and the key rotation CLI skips `hmac` keys. Looking a code up under its stored `hmac_key_version` is deferred to whichever story first rotates `hmac` keys.
+- **The picker row has no icon.** `MfaChoiceScreen`'s rows don't support icons, so "Recovery code" shows its label and the subtitle "Use one of the codes you saved", with no icon.
+- **Malformed is wider than the matrix said.** Malformed is anything `UserRecoveryCode.Normalize` rejects, not only empty input or input longer than 32 characters: for example the wrong length or a character outside the alphabet. Like the matrix's two cases, it gets `recovery_code_invalid`, with nothing looked up, logged or counted.
+- **Codes are offered only alongside a Factor.** "Recovery code" is a method only while the User also holds at least one Factor the Tenant allows (a Passkey, an allowed security key or an allowed authenticator app). A User left with codes alone has no method: at sign-in they enrol, as one holding nothing does (Story 6.5a). Mid-challenge, they are refused as one with no method left is (Story 6.7b): 400 `invalid_transaction` and the transaction cookie cleared. Otherwise a code could stand in for a second factor the policy no longer allows.
+- **Re-issue once no unused code remains.** An enrolment issues a new set when the User holds no confirmed, unused code, rather than only when they hold no confirmed code at all. A User who used every code gets a new set with their next enrolment. Confirming a new set deletes the User's used codes from earlier sets, and `identity.recovery_codes.issued` says so.
+
 ## Review Triage Log
+
+Four reviewers (Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignment); 35 findings, deduplicated to 27. No high-severity defect. A code is used at most once: one guarded `UPDATE` per Tenant and User, under the transaction lock. Every non-success path skips the commit.
+
+- **Patched (17):**
+  - A code is offered only alongside a held, allowed Factor, so a User left with codes alone is `NoMethods` and enrols (EC1, IA4).
+  - New codes are issued when none remain unused, and confirming a new set deletes the used rows (EC3).
+  - `NotAtStep` rolls back before answering (EC5, BH3).
+  - The `identity.recovery_code.used` text no longer claims that Sessions ended (BH4).
+  - The `inFlight` guard on Verify (BH5, EC9).
+  - `autoCapitalize="characters"` (IA1).
+  - The Change Log records the wider malformed rule and the row subtitle (IA2, IA3).
+  - Tests:
+    - codes without a Factor enrol (VG1);
+    - the canary plants the typed strings (VG2);
+    - codes gone mid-step (VG3);
+    - the email job committed (VG5);
+    - refused paths revoke and send nothing (VG6);
+    - a disabled Connection (VG8);
+    - a concurrent use of one code (BH2);
+    - the exhausted copy in the browser (VG9).
+- **Deferred (5):**
+  - Lookup under the current HMAC key version only (BH1, EC4, VG4). This is latent: the rotation CLI skips HMAC keys, and custody has no versioned HMAC.
+  - Two completions racing so that the set confirmed isn't the set shown (EC2). Pre-existing since 6.2.
+  - The rotated Session's earlier Token Families survive the revoke (EC6, VG7). Same as `EnrolmentCompletion`.
+  - A Blocked User's correct code leaves no audit row (EC7).
+  - The picker row has no icon (spec deviation): no row supports icons.
+- **Rejected (5):**
+  - Two tabs using the same last code count one failure (EC8). Benign; telling them apart would be an oracle.
+  - Malformed input writes no `mfa.failed` (BH7). As specified.
+  - The shared code field being cleared (BH6). `show()` already empties it on every answer.
+  - Serialization errors under a stricter isolation level (BH2 part). The database runs Read Committed; the concurrency test pins the behaviour.
+  - The registry flips while 6-8 is in progress (EC10). Verified fine.
 
 ## Design Notes
 

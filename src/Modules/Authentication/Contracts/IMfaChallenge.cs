@@ -84,8 +84,8 @@ public static class MfaMethods
     public const string Totp = EnrolmentMethods.Totp;
 
     /// <summary>
-    /// A Recovery Code (Story 6.8a): while the User holds a confirmed, unused one, whatever the Tenant allows. A recovery method,
-    /// not a Factor: listed last, and never the first challenge.
+    /// A Recovery Code (Story 6.8a): while the User holds a confirmed, unused one alongside at least one Factor the Tenant allows.
+    /// A recovery method, not a Factor: listed last, never the first challenge, and never offered alone.
     /// </summary>
     public const string RecoveryCode = "recovery_code";
 

@@ -501,8 +501,11 @@ internal static partial class LoginEndpoints
                 return true;
             case MfaChallengeStatus.NotAtStep:
             {
-                // Not committed: disposing the scope undoes anything this request wrote.
-                var current = await login.HeldCurrentAsync(context, binding);
+                // Not committed: disposing the scope first undoes anything this request wrote (a code consumed, a Session
+                // started), so the step answered is read from committed state in a fresh scope, which writes nothing.
+                await scope.DisposeAsync();
+                await using var fresh = await TenantScope.BeginAsync(login.Services.Database.Source, login.Tenant.TenantId, login.Cancellation);
+                var current = await login.HeldCurrentAsync(fresh.CreateCommandContext(), binding);
                 await login.AnswerAsync(StatusCodes.Status200OK, current);
                 return true;
             }

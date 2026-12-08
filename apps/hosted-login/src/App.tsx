@@ -815,9 +815,13 @@ export function App({ initial }: { initial: Step }) {
     void send(() => postMfaTotp(stepVersion, typed, csrfToken, step.data.tenant));
   }
 
-  /** Story 6.8a: "Verify" at "Use a recovery code". An empty field sends nothing; the server normalizes the rest. */
+  /**
+   * Story 6.8a: "Verify" at "Use a recovery code". An empty field, or a request already under way, sends nothing; the server
+   * normalizes the rest. The shared `code` field is emptied by `show` on every answer, so it starts empty on entering the step,
+   * after a refused code, and on leaving it.
+   */
   function onMfaRecoveryCodeVerify() {
-    if (step.step !== 'mfa_recovery_code' || step.csrfToken === null || code.trim() === '') return;
+    if (step.step !== 'mfa_recovery_code' || step.csrfToken === null || inFlight.current || code.trim() === '') return;
     const { stepVersion, csrfToken } = step;
     const typed = code;
     void send(() => postMfaRecoveryCode(stepVersion, typed, csrfToken, step.data.tenant));

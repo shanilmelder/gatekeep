@@ -21,9 +21,6 @@ internal sealed class RecoveryCodes(IAuditAppender audit, IKeyCustody? custody) 
 
     private static ReadOnlySpan<byte> Label => "gatekeep-recovery-code\0"u8;
 
-    private const string SelectConfirmed =
-        "SELECT EXISTS (SELECT 1 FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id AND confirmed_at IS NOT NULL)";
-
     private const string SelectUnused =
         "SELECT EXISTS (SELECT 1 FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id AND confirmed_at IS NOT NULL AND used_at IS NULL)";
 
@@ -53,17 +50,11 @@ internal sealed class RecoveryCodes(IAuditAppender audit, IKeyCustody? custody) 
         WHERE tenant_id = @tenant_id AND user_id = @user_id AND confirmed_at IS NULL AND used_at IS NULL
         """;
 
-    private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
+    // Story 6.8a: a confirmed new set replaces the User's used codes of earlier sets; an unused code is never deleted here.
+    private const string DeleteUsed =
+        "DELETE FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id AND used_at IS NOT NULL";
 
-    public async Task<bool> HasConfirmedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
-    {
-        var tenantId = TenantOf(context);
-        await using var command = context.CreateCommand();
-        command.CommandText = SelectConfirmed;
-        Add(command, "tenant_id", tenantId);
-        Add(command, "user_id", userId);
-        return await command.ExecuteScalarAsync(cancellationToken) is true;
-    }
+    private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
 
     public async Task<bool> HoldsUnusedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
     {
@@ -175,6 +166,14 @@ internal sealed class RecoveryCodes(IAuditAppender audit, IKeyCustody? custody) 
 
         if (confirmed > 0)
         {
+            await using (var command = context.CreateCommand())
+            {
+                command.CommandText = DeleteUsed;
+                Add(command, "tenant_id", tenantId);
+                Add(command, "user_id", userId);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             // No detail: never a code, an HMAC or a ciphertext.
             await _audit.AppendAsync(
                 context,

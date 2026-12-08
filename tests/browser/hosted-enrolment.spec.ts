@@ -21,9 +21,10 @@
 // "Choose another method" with the held methods in order (one the client has no row for left out), and a row leading to that
 // method's challenge; a retired challenge's "Too many attempts." on the key's card; and "Use your passkey"'s copy, with a failed
 // sheet showing "That passkey didn't work. Try again or use another method.". Story 6.8a: "Choose another method"'s "Recovery
-// code" row, last, leading to "Use a recovery code": its copy and `code-input-recovery` field (code type, no autocomplete or
-// autocapitalize), an empty field sending nothing, a wrong code showing "That code isn't valid." on the field, and the right one,
-// typed in lower case without its hyphen, following the redirect.
+// code" row, last, leading to "Use a recovery code": its copy and `code-input-recovery` field (code type, no autocomplete,
+// capitalized as typed), an empty field sending nothing, a wrong code showing "That code isn't valid." on the field, and the
+// right one, typed in lower case without its hyphen, following the redirect; and a retired challenge's "Too many attempts." on
+// the field.
 
 import { generateKeyPairSync } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
@@ -965,9 +966,9 @@ for (const scheme of ['light', 'dark'] as const) {
       const field = recoveryField(page);
       await expect(field).toHaveValue('');
       await expect(field).toHaveAccessibleDescription(text.mfaRecoveryCodeHelper);
-      // `code-input-recovery`: never offered a one-time code or a saved value, and never capitalized or corrected by the device.
+      // `code-input-recovery`: never offered a one-time code or a saved value, nor corrected by the device; capitalized as typed.
       await expect(field).toHaveAttribute('autocomplete', 'off');
-      await expect(field).toHaveAttribute('autocapitalize', 'off');
+      await expect(field).toHaveAttribute('autocapitalize', 'characters');
       await expect(field).toHaveAttribute('spellcheck', 'false');
       await expect(field).toHaveAttribute('inputmode', 'text');
       expect(await field.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/i);
@@ -1017,6 +1018,18 @@ for (const scheme of ['light', 'dark'] as const) {
       await card(page).getByRole('button', { name: text.mfaTryAnother }).click();
       expect((await choose).postDataJSON()).toEqual({ stepVersion: 5, method: null });
       await expect(heading(page)).toHaveText(text.mfaChoiceTitle);
+    });
+
+    test('A retired challenge shows "Too many attempts. Try again later, or use another method." on the code field', async ({ page }) => {
+      const response = await open(page, 'mfa_recovery_code_exhausted');
+      expect(response.status()).toBe(200);
+      await expect(heading(page)).toHaveText(text.mfaRecoveryCodeTitle);
+      const field = recoveryField(page);
+      await expect(field).toHaveAccessibleDescription(text.exhausted);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(page).toHaveTitle(`Error: ${text.mfaRecoveryCodeTitle} – ${TENANT}`);
+      await expect(card(page).getByRole('button', { name: text.mfaTryAnother })).toBeVisible();
+      await expectAxe(page);
     });
   });
 }

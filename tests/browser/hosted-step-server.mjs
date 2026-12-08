@@ -164,7 +164,8 @@
 // - POST /login/api/transaction/extend from any of them: that step with a fresh life.
 //
 // Story 6.8a: a Recovery Code at the MFA challenge. mfa_choice also lists recovery_code; mfa_recovery_code is "Use a recovery
-// code", with "Try another method".
+// code", with "Try another method"; mfa_recovery_code_exhausted is the same with code_attempts_exhausted, as a retired
+// challenge renders it.
 // - POST /login/api/mfa/choose with recovery_code: mfa_recovery_code.
 // - POST /login/api/mfa/recovery-code from it: MFA_RECOVERY_CODE, in any case and with or without its hyphen or spaces, gets the
 //   redirect; any other code the step with recovery_code_invalid.
@@ -754,6 +755,7 @@ const fixtures = {
   mfa_passkey: JSON.stringify(mfaPasskey()),
   mfa_choice: JSON.stringify(mfaChoice()),
   mfa_recovery_code: JSON.stringify(mfaRecoveryCode()),
+  mfa_recovery_code_exhausted: JSON.stringify(mfaRecoveryCode('code_attempts_exhausted')),
   enrolment_security_key_registered: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REGISTERED_CSRF)),
   enrolment_security_key_refusing: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REFUSE_CSRF)),
   recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
@@ -1009,7 +1011,7 @@ const OK_FIXTURES = new Set([
   'enrolment_code', 'enrolment_choice', 'passkey_required', 'enrolment_totp', 'enrolment_totp_reveal_failing',
   'enrolment_totp_reveal_malformed', 'enrolment_security_key', 'enrolment_security_key_registered', 'enrolment_security_key_refusing',
   'mfa_totp', 'mfa_totp_other', 'mfa_security_key', 'mfa_security_key_only', 'mfa_security_key_exhausted', 'mfa_passkey', 'mfa_choice',
-  'mfa_recovery_code',
+  'mfa_recovery_code', 'mfa_recovery_code_exhausted',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };

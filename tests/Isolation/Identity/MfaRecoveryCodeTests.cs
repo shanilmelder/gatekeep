@@ -120,6 +120,8 @@ public sealed class MfaRecoveryCodeTests(PostgresFixture postgres, OpenBaoFixtur
         var (browser, recovery) = await MfaRecoveryCodeFlow.ToRecoveryCodeAsync(flow, host, Email, HostA);
         using var __ = recovery;
         var jobs = host.Jobs.Jobs.Count;
+        // The capturing enqueuer records uncommitted jobs too: the job table says what was kept.
+        var emailJobs = await flow.EmailJobsAsync();
 
         using var redirect = await MfaRecoveryCodeFlow.VerifyAsync(browser, recovery, codes[0]);
 
@@ -151,6 +153,7 @@ public sealed class MfaRecoveryCodeTests(PostgresFixture postgres, OpenBaoFixtur
         Assert.Equal(NotificationsContract.SecurityNotificationTemplate, notice.TemplateId);
         Assert.Equal(user, notice.UserId);
         Assert.Null(notice.Credential);
+        Assert.Equal(emailJobs + 1, await flow.EmailJobsAsync());
         Assert.Equal(2L, await flow.RowsAsync("recovery_code", $"user_id = '{user}'"));
 
         // The resume completes the authorization request with a code.
@@ -205,8 +208,14 @@ public sealed class MfaRecoveryCodeTests(PostgresFixture postgres, OpenBaoFixtur
         // A new sign-in, in another browser: the same code, and a wrong one, are answered alike.
         var (second, again) = await MfaRecoveryCodeFlow.ToRecoveryCodeAsync(flow, host, Email, HostA);
         using var _ = again;
+        var emailJobs = await flow.EmailJobsAsync();
+        var revoked = await flow.EventsAsync("sessions.access.revoked");
         using var reused = await MfaRecoveryCodeFlow.VerifyAsync(second, again, codes[0]);
         using var wrong = await MfaRecoveryCodeFlow.VerifyAsync(second, again, MfaRecoveryCodeFlow.Wrong(codes));
+
+        // Neither ends a Session or sends a notice.
+        Assert.Equal(emailJobs, await flow.EmailJobsAsync());
+        Assert.Equal(revoked, await flow.EventsAsync("sessions.access.revoked"));
 
         Assert.Equal(StepNames.MfaRecoveryCode, SignUpFlow.Name(wrong));
         Assert.Equal(MfaRecoveryCodeErrors.Invalid, SignUpFlow.Data(wrong).GetProperty("error").GetString());
@@ -237,8 +246,13 @@ public sealed class MfaRecoveryCodeTests(PostgresFixture postgres, OpenBaoFixtur
         var (browser, recovery) = await MfaRecoveryCodeFlow.ToRecoveryCodeAsync(flow, host, Email, HostA, source: "198.51.100.91");
         using var _ = recovery;
         var before = await MfaFlow.TransactionExceptFailuresAsync(flow);
+        var emailJobs = await flow.EmailJobsAsync();
 
         using var wrong = await MfaRecoveryCodeFlow.VerifyAsync(browser, recovery, MfaRecoveryCodeFlow.Wrong(codes));
+
+        // No Session ended and no notice: only a used code does either.
+        Assert.Equal(emailJobs, await flow.EmailJobsAsync());
+        Assert.Equal(0L, await flow.EventsAsync("sessions.access.revoked"));
 
         // The step again; the transaction only counts it.
         Assert.Equal(StepNames.MfaRecoveryCode, SignUpFlow.Name(wrong));
@@ -367,6 +381,7 @@ public sealed class MfaRecoveryCodeTests(PostgresFixture postgres, OpenBaoFixtur
         var (browser, challenge) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
         using var _ = challenge;
         Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(challenge));
+        var emailJobs = await flow.EmailJobsAsync();
 
         // Three wrong authenticator app codes, then two wrong Recovery Codes: five failures, shared across methods.
         for (var i = 0; i < 3; i++)
@@ -396,6 +411,8 @@ public sealed class MfaRecoveryCodeTests(PostgresFixture postgres, OpenBaoFixtur
         Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = 5"));
         Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
         Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(emailJobs, await flow.EmailJobsAsync());
+        Assert.Equal(0L, await flow.EventsAsync("sessions.access.revoked"));
     }
 
     [Fact]
@@ -482,6 +499,205 @@ public sealed class MfaRecoveryCodeTests(PostgresFixture postgres, OpenBaoFixtur
         Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
         Assert.Equal(jobs, await flow.EmailJobsAsync());
         Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+    }
+
+    [Fact]
+    public async Task Unavailable_a_Connection_disabled_before_the_code_answers_temporarily_unavailable_and_nothing_is_kept_the_code_unused()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        await MfaFlow.AddFactorAsync(flow, host, user);
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var (browser, recovery) = await MfaRecoveryCodeFlow.ToRecoveryCodeAsync(flow, host, Email, HostA);
+        using var _ = recovery;
+        var before = await EnrolmentFlow.TransactionAsync(flow);
+        var jobs = await flow.EmailJobsAsync();
+        await flow.Database.ExecuteAsync($"UPDATE application_connection SET enabled = false WHERE tenant_id = '{flow.TenantA}'");
+
+        using var refused = await MfaRecoveryCodeFlow.VerifyAsync(browser, recovery, codes[0]);
+
+        Assert.Equal(StepNames.GenericError, SignUpFlow.Name(refused));
+        Assert.Equal("temporarily_unavailable", SignUpFlow.Data(refused).GetProperty("code").GetString());
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(0L, await flow.EventsAsync("authentication.signin.succeeded"));
+        Assert.Equal(0L, await flow.EventsAsync(UsedEvent));
+        Assert.Equal(0L, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(0L, await flow.EventsAsync("sessions.access.revoked"));
+        Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
+        Assert.Equal(jobs, await flow.EmailJobsAsync());
+        Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+    }
+
+    [Fact]
+    public async Task Codes_alone_a_User_holding_only_confirmed_codes_and_no_Factor_enrols_and_is_never_offered_a_code()
+    {
+        // A Recovery Code isn't a Factor: under Always, a User holding codes alone enrols, as one holding nothing does (Story 6.5a).
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+
+        var (browser, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
+        using var _ = step;
+
+        Assert.Equal(StepNames.EnrolmentCode, SignUpFlow.Name(step));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "mfa_user_id IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "'mfa_recovery_code' = ANY (completed_steps)"));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"enrolling_user_id = '{user}'"));
+        Assert.Equal(1L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
+
+        // Nor does the code's endpoint take one: the transaction isn't at its step, and the code stays unused.
+        using var answered = await MfaRecoveryCodeFlow.VerifyAsync(browser, step, codes[0]);
+        Assert.Equal(StepNames.EnrolmentCode, SignUpFlow.Name(answered));
+        Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+    }
+
+    [Fact]
+    public async Task Codes_alone_a_User_whose_only_Factor_the_Tenant_disallows_mid_challenge_is_refused_not_offered_codes()
+    {
+        // Codes stand in for a Factor the User holds, never for having none: once the authenticator app is disallowed, the codes
+        // left are no method, and the challenge is refused as one with nothing left is (Story 6.7b), not a picker of codes alone.
+        var (flow, user) = await SetUpAsync();
+        var time = new MidStepTime();
+        await using var host = await flow.StartHostAsync(time: time);
+        var seed = await MfaFlow.AddFactorAsync(flow, host, user);
+        await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var (browser, step) = await MfaWebAuthnFlow.ToChallengeAsync(flow, host, Email, HostA);
+        using var _ = step;
+        Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(step));
+        Assert.True(SignUpFlow.Data(step).GetProperty("otherMethods").GetBoolean());
+        var hmacs = host.Custody.Calls(KeyOperation.Hmac);
+
+        await flow.Database.ExecuteAsync($"UPDATE tenant_settings SET mfa_totp_allowed = false WHERE tenant_id = '{flow.TenantA}'");
+        using var refused = await browser.Http.PostAsync(
+            ProtocolContract.MfaTotpPath, new { stepVersion = SignUpBrowser.Version(step), code = Totp.Compute(seed, time.Step) }, SignUpBrowser.Csrf(step));
+
+        // The transaction is refused and its cookie cleared: the User signs in again, and enrols. Nothing checked or counted.
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using (var answered = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)))
+        {
+            Assert.Equal(StepNames.GenericError, SignUpFlow.Name(answered));
+            Assert.Equal("invalid_transaction", SignUpFlow.Data(answered).GetProperty("code").GetString());
+        }
+
+        Assert.Contains(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.TransactionCookie + "=;", StringComparison.Ordinal));
+        Assert.Equal(0L, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = 0"));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "'mfa_choice' = ANY (completed_steps)"));
+        Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
+        Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+
+        // A new sign-in now enrols: the codes alone don't hold the User at a challenge.
+        var (_, again) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
+        using var __ = again;
+        Assert.Equal(StepNames.EnrolmentCode, SignUpFlow.Name(again));
+    }
+
+    [Fact]
+    public async Task Withdrawn_every_code_used_elsewhere_mid_step_moves_to_the_picker_and_checks_counts_and_logs_nothing()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        await MfaFlow.AddFactorAsync(flow, host, user);
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var (browser, recovery) = await MfaRecoveryCodeFlow.ToRecoveryCodeAsync(flow, host, Email, HostA);
+        using var _ = recovery;
+        var hmacs = host.Custody.Calls(KeyOperation.Hmac);
+
+        // Every code is used meanwhile.
+        await flow.Database.ExecuteAsync(
+            $"UPDATE recovery_code SET used_at = now() WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}'");
+
+        using var moved = await MfaRecoveryCodeFlow.VerifyAsync(browser, recovery, codes[0]);
+
+        // The picker, listing what is left; the code never looked up, and nothing counted or logged.
+        Assert.Equal(StepNames.MfaChoice, SignUpFlow.Name(moved));
+        Assert.Equal(["totp"], MfaWebAuthnFlow.Methods(moved));
+        Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = 0"));
+        Assert.Equal(1L, await flow.RowsAsync(
+            "signin_transaction", $"mfa_user_id = '{user}' AND completed_steps[cardinality(completed_steps)] = 'mfa_choice'"));
+        Assert.Equal(0L, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(0L, await flow.EventsAsync(UsedEvent));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+    }
+
+    [Fact]
+    public async Task Concurrent_two_sign_ins_of_the_User_posting_the_same_code_at_once_complete_once_and_refuse_the_other()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        await MfaFlow.AddFactorAsync(flow, host, user);
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var (first, atFirst) = await MfaRecoveryCodeFlow.ToRecoveryCodeAsync(flow, host, Email, HostA);
+        using var _ = atFirst;
+        var (second, atSecond) = await MfaRecoveryCodeFlow.ToRecoveryCodeAsync(flow, host, Email, HostA);
+        using var __ = atSecond;
+
+        var answers = await Task.WhenAll(
+            MfaRecoveryCodeFlow.VerifyAsync(first, atFirst, codes[0]),
+            MfaRecoveryCodeFlow.VerifyAsync(second, atSecond, codes[0]));
+        try
+        {
+            // One completes; the other finds the code already used and is refused as a used code is, and counted.
+            Assert.Equal(1, answers.Count(a => SignUpFlow.Name(a) == StepNames.Redirect));
+            Assert.Equal(1, answers.Count(a => SignUpFlow.Name(a) == StepNames.MfaRecoveryCode));
+            var refused = answers.Single(a => SignUpFlow.Name(a) == StepNames.MfaRecoveryCode);
+            Assert.Equal(MfaRecoveryCodeErrors.Invalid, SignUpFlow.Data(refused).GetProperty("error").GetString());
+        }
+        finally
+        {
+            foreach (var answer in answers)
+            {
+                answer.Dispose();
+            }
+        }
+
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}'"));
+        Assert.Equal(1L, await flow.RowsAsync("recovery_code", $"user_id = '{user}' AND used_at IS NOT NULL"));
+        Assert.Equal(1L, await flow.EventsAsync(UsedEvent));
+        Assert.Equal(1L, await flow.EventsAsync(MfaFlow.FailedEvent));
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", $"mfa_user_id = '{user}' AND mfa_failures = 1"));
+    }
+
+    [Fact]
+    public async Task Reissued_a_User_who_used_every_code_gets_a_new_set_at_their_next_enrolment_which_replaces_the_used_ones()
+    {
+        // The User's codes are all used and no Factor is left: under Always they enrol again, and the new authenticator app
+        // brings a new set, as a first enrolment does. Confirming it removes the used codes of the earlier set.
+        var (flow, user) = await SetUpAsync();
+        var time = new MidStepTime();
+        await using var host = await flow.StartHostAsync(time: time);
+        await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        await flow.Database.ExecuteAsync(
+            $"UPDATE recovery_code SET used_at = now() WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}'");
+
+        var (browser, codeStep) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
+        using var _ = codeStep;
+        Assert.Equal(StepNames.EnrolmentCode, SignUpFlow.Name(codeStep));
+        using var choice = await EnrolmentFlow.SubmitCodeAsync(browser, codeStep, EnrolmentFlow.CodeFor(host, user));
+        Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(choice));
+        using var totp = await EnrolmentFlow.ChooseAsync(browser, choice, "totp");
+        Assert.Equal(StepNames.EnrolmentTotp, SignUpFlow.Name(totp));
+        var seed = await TotpFlow.SeedAsync(host, flow.TenantA, await TotpFlow.HeldCiphertextAsync(flow));
+
+        using var issued = await TotpFlow.ConfirmAsync(browser, totp, Totp.Compute(seed, time.Step));
+
+        // A new set beside the used one, unconfirmed until saved.
+        Assert.Equal(StepNames.RecoveryCodes, SignUpFlow.Name(issued));
+        Assert.Equal(8L, await flow.RowsAsync("recovery_code", $"user_id = '{user}' AND confirmed_at IS NULL AND used_at IS NULL"));
+        Assert.Equal(2L, await flow.RowsAsync("recovery_code", $"user_id = '{user}' AND used_at IS NOT NULL"));
+
+        using var confirmed = await browser.PostAsync(
+            ProtocolContract.RecoveryCodesConfirmPath, new { stepVersion = SignUpBrowser.Version(issued), saved = true }, SignUpBrowser.Csrf(issued));
+
+        // Saved: the new set counts, and the used codes of the earlier set are gone.
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(confirmed));
+        Assert.Equal(8L, await flow.RowsAsync("recovery_code", $"user_id = '{user}' AND confirmed_at IS NOT NULL AND used_at IS NULL"));
+        Assert.Equal(8L, await flow.RowsAsync("recovery_code", $"user_id = '{user}'"));
+        Assert.Equal(1L, await flow.EventsAsync("identity.recovery_codes.issued"));
     }
 
     [Fact]

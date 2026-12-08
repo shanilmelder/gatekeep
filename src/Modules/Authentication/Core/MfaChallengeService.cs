@@ -44,7 +44,8 @@ internal sealed class MfaChallengeGate(ITenants tenants, IPasskeys passkeys, IRe
 
     /// <summary>
     /// The methods <paramref name="userId"/> holds and the Tenant allows, strongest first, whatever the policy, and (Story 6.8a)
-    /// <see cref="MfaMethods.RecoveryCode"/> last while the User holds a confirmed, unused code. It writes nothing.
+    /// <see cref="MfaMethods.RecoveryCode"/> last while the User holds a confirmed, unused code alongside at least one of those
+    /// methods; codes alone are no method. It writes nothing.
     /// </summary>
     public async Task<IReadOnlyList<string>> MethodsAsync(CommandContext context, Guid tenantId, Guid userId, CancellationToken cancellationToken) =>
         await _tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is { } settings
@@ -55,7 +56,11 @@ internal sealed class MfaChallengeGate(ITenants tenants, IPasskeys passkeys, IRe
         CommandContext context, TenantMfaSettings settings, Guid userId, bool recoveryCode, CancellationToken cancellationToken)
     {
         var held = await _passkeys.MethodsAsync(context, userId, settings.TotpAllowed, settings.SecurityKeyAllowed, cancellationToken);
-        var codes = recoveryCode && await _recoveryCodes.HoldsUnusedAsync(context, userId, cancellationToken);
+
+        // Recovery Codes stand in for a Factor the User holds, never for having none: a User left with codes alone (every
+        // Factor gone or disallowed) has no method, so codes can't take the place of the policy's second factor.
+        var factor = held.Passkey || held.SecurityKey || held.Totp;
+        var codes = recoveryCode && factor && await _recoveryCodes.HoldsUnusedAsync(context, userId, cancellationToken);
         return MfaMethods.Ordered(held.Passkey, held.SecurityKey, held.Totp, codes);
     }
 }

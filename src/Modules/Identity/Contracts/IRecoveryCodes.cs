@@ -102,13 +102,9 @@ public static class UserRecoveryCode
 /// </summary>
 public interface IRecoveryCodes
 {
-    /// <summary>Whether the User <paramref name="userId"/> holds any confirmed Recovery Code, used or not. It writes nothing.</summary>
-    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
-    Task<bool> HasConfirmedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
-
     /// <summary>
     /// Whether the User <paramref name="userId"/> holds a confirmed Recovery Code not yet used (Story 6.8a): the MFA challenge
-    /// offers "Recovery code" only then. It writes nothing.
+    /// offers "Recovery code" only then, and an enrolment issues a new set only when not. It writes nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     Task<bool> HoldsUnusedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
@@ -138,8 +134,9 @@ public interface IRecoveryCodes
     Task<Secret<string[]>> IssueAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Confirms the User's unconfirmed codes, setting their <c>confirmed_at</c>, and, when any were, writes
-    /// <see cref="IdentityEvents.RecoveryCodesIssued"/>, the User as Actor and target, with no detail. How many it confirmed.
+    /// Confirms the User's unconfirmed codes, setting their <c>confirmed_at</c>, and, when any were, deletes the User's used codes
+    /// of earlier sets (Story 6.8a: the new set replaces them) and writes <see cref="IdentityEvents.RecoveryCodesIssued"/>, the
+    /// User as Actor and target, with no detail. How many it confirmed.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     [StateChanging]

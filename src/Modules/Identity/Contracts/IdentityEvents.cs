@@ -134,19 +134,19 @@ public static class IdentityEvents
     /// </summary>
     public static readonly AuditEventDefinition RecoveryCodesIssued = new(
         new AuditTypeCode("identity.recovery_codes.issued"),
-        "A User confirmed they saved the Recovery Codes their first enrolment issued; only from then do the codes count. The User is Actor and target; no code.",
+        "A User confirmed they saved the Recovery Codes an enrolment issued; only from then do the codes count, and any used codes of an earlier set are gone. The User is Actor and target; no code.",
         AuditOutcome.Success,
         TenantLogClass.RecoveryCode);
 
     /// <summary>
-    /// Written when a User passes the MFA challenge with one of their Recovery Codes (Story 6.8a, FR-27, FR-48), in the same
-    /// command that marks it used, starts the User's Session, ends every other Session of the User
-    /// (<c>sessions.access.revoked</c>) and enqueues the security notification. The User is both Actor and target. It holds no
-    /// detail: never the code, its HMAC or which code of the set it was.
+    /// Written when a User's Recovery Code is used at the MFA challenge (Story 6.8a, FR-27), as it is marked used, before the
+    /// Session starts; the command's later writes (the Session, <c>sessions.access.revoked</c> for each other Session, the
+    /// security notification) are their own records. The User is both Actor and target. It holds no detail: never the code,
+    /// its HMAC or which code of the set it was.
     /// </summary>
     public static readonly AuditEventDefinition RecoveryCodeUsed = new(
         new AuditTypeCode("identity.recovery_code.used"),
-        "A User passed the MFA challenge with a Recovery Code, now used; their other Sessions ended and a security notice was sent. The User is Actor and target; no code.",
+        "A User's Recovery Code was used at the MFA challenge in place of their second factor, and can't be used again. The User is Actor and target; no code.",
         AuditOutcome.Success,
         TenantLogClass.RecoveryCode);
 

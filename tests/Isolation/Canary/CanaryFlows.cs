@@ -2971,6 +2971,12 @@ internal static class CanaryFlows
                 run.Plant($"recovery-code-{i}-normalized", codes[i].Replace("-", string.Empty, StringComparison.Ordinal));
             }
 
+            // The exact strings posted, as typed: the right code in lower case without its hyphen, and (failing) the wrong one.
+            var typed = run.Plant("recovery-code-typed", codes[0].Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant()).Value;
+            var other = codes[1];
+            var wrong = run.Plant("recovery-code-wrong", other[..^1] + (other[^1] == '0' ? '1' : '0')).Value;
+            run.Plant("recovery-code-wrong-normalized", wrong.Replace("-", string.Empty, StringComparison.Ordinal));
+
             var browser = await flow.BeginAsync(host, hostA);
             using var step = await browser.IdentifyAsync(email);
             using var challenge = await browser.LogInAsync(step, password.Value);
@@ -2987,16 +2993,13 @@ internal static class CanaryFlows
             if (failing)
             {
                 // The other code with its last character changed: a wrong code of the right shape.
-                var other = codes[1];
-                var wrong = other[..^1] + (other[^1] == '0' ? '1' : '0');
                 using var refused = await Identity.MfaRecoveryCodeFlow.VerifyAsync(browser, recovery, wrong);
                 responses.AppendLine(refused.RootElement.GetRawText());
                 Assert.Equal("recovery_code_invalid", refused.RootElement.GetProperty("data").GetProperty("error").GetString());
             }
 
             // Typed in lower case without its hyphen; the server normalizes it.
-            using var redirect = await Identity.MfaRecoveryCodeFlow.VerifyAsync(
-                browser, recovery, codes[0].Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant());
+            using var redirect = await Identity.MfaRecoveryCodeFlow.VerifyAsync(browser, recovery, typed);
             responses.AppendLine(redirect.RootElement.GetRawText());
             Assert.Equal("redirect", redirect.RootElement.GetProperty("step").GetString());
             run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
