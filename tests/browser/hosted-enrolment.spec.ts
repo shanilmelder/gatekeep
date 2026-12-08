@@ -420,19 +420,6 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(`A security key's enrolment in ${scheme}`, () => {
     test.use({ colorScheme: scheme });
 
-    // TEMPORARY DIAGNOSTICS (Story 6.6 CI failure): page errors, console and the page's text on failure. Remove once green.
-    test.beforeEach(({ page }) => {
-      page.on('pageerror', (e) => console.log(`[gk-diag] pageerror: ${e.message}\n${e.stack ?? ''}`));
-      page.on('console', (m) => console.log(`[gk-diag] console.${m.type()}: ${m.text()}`));
-      page.on('request', (r) => r.method() === 'POST' && console.log(`[gk-diag] POST ${new URL(r.url()).pathname}`));
-      page.on('response', async (r) => {
-        if (r.request().method() === 'POST') console.log(`[gk-diag] answer ${new URL(r.url()).pathname}: ${(await r.text().catch(() => '')).slice(0, 400)}`);
-      });
-    });
-    test.afterEach(async ({ page }, info) => {
-      if (info.status !== info.expectedStatus) console.log(`[gk-diag] body: ${(await page.locator('body').innerText().catch(() => '?')).slice(0, 800)}`);
-    });
-
     /** The step's options request, fetched ahead as the card shows. */
     const prefetched = (page: Page) => page.waitForResponse((response) => isApi('/login/api/enrolment/security-key/options')(response.request()));
 
