@@ -3,9 +3,9 @@ title: 'Story 6.7a: Challenge an authenticator app at sign-in'
 type: 'feature'
 created: '2026-12-08'
 baseline_revision: '36b7fda5f727ddd9b9db20776a543432793f6662'
-status: 'in-progress'
-review_loop_iteration: 0
-followup_review_recommended: false
+status: 'done'
+review_loop_iteration: 1
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-5b-enrol-an-authenticator-app.md'
@@ -132,6 +132,35 @@ deferred: []
 
 ## Review Triage Log
 
+Four reviewers (Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignment); 33 findings, deduplicated to 24. No path reaches a Session or token while `mfa_totp` is pending.
+
+- **Patched (12):**
+  - Session reuse refused only for Users the gate would challenge, so WebAuthn-only Users keep today's reuse (BH4, IA1, VG5).
+  - The reuse check fails closed with no Tenant (BH5, EC10).
+  - Five wrong codes per transaction exhaust it (`mfa_failures`, `code_attempts_exhausted`, modelled on the email code) (BH1, EC1, part).
+  - Partial index on `mfa_user_id` (EC9).
+  - A null ConnectionId answers Unavailable instead of throwing (BH6).
+  - `TokenEndpoint`'s `mfaChallenge` made required (BH9).
+  - Tests: same-browser link verification (VG1), sign-up completes the challenge (VG2), concurrent right codes (VG3), purge of an `mfa_user_id`-only row (VG4), no decrypt when Tenant-limited (VG7), resume lands on Login with no authorization (VG8).
+  - The canary no longer scans the log for the fixed wrong code (VG9).
+  - The `{method}` detail departure recorded in the Spec Change Log (IA2, VG6).
+- **Deferred (8):**
+  - A per-User wrong-code counter, and the Tenant bucket refusing right codes before verifying (BH1/BH2, EC1). Epic 10 backoff; the per-transaction cap bounds one sign-in.
+  - Users holding only a Passkey or security key under Always finish with `["pwd"]` (BH3, EC2). This is 6.7b, already recorded in T-11.
+  - The Tenant's allowance and policy not re-checked at verify (BH7, EC5, IA3).
+  - A factor deleted mid-challenge leaves the User at the step (BH8, EC4).
+  - Refresh token families from before a Never→Always switch keep refreshing (EC3).
+  - Lock order between the factor row and the User hold (EC8).
+  - The Passkey offer and Recovery Codes check skipped when sign-up meets the challenge (EC11).
+  - An undecryptable seed with no fallback (EC12); 6.7b's picker gives another method.
+- **Rejected (4):**
+  - A deleted User answered Blocked (EC6). The same as 6.5a/6.5b's `CheckAsync`.
+  - `mfa.failed` with the User as actor (EC7). Deliberate, matching the enrolment events.
+  - A blocked User's wrong code is counted before Blocked (VG12). Matches 6.5b.
+  - Cross-Tenant audit assertions and a CSRF negative test (VG10, VG11). Covered by `CrossTenantRouteTests` and the shared `Login.CheckAsync`.
+- **CI fix:** the resume test read `.Query` on a relative Location.
+- **Note:** the exhausted answer reuses "Too many attempts. Try again later, or use another method." There is no other method until 6.7b.
+
 ## Design Notes
 
 - **Split:** 6.7a keeps every User who holds only WebAuthn methods on today's path. Their challenge needs the picker, non-discoverable assertions (`allowCredentials`, UV discouraged, an optional `userHandle`) and a kind-aware lock, which together are 6.7b.
@@ -142,3 +171,38 @@ deferred: []
 
 **Commands:**
 - None locally: CI is the only test run. Build in Docker (`dotnet build Gatekeep.slnx` including the test projects, then `pnpm -r build`). Regenerate the audit catalogue.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Under MFA Always, a User who holds an authenticator app the Tenant allows gets no Session after the password, after a sign-up's submit, Continue, or verification link. The transaction holds the User in `mfa_user_id` at step `mfa_totp`.
+- **Screen:** "Enter your code" takes six digits at `POST /login/api/mfa/totp`.
+- **Right code:** the code is checked under a lock on the factor row and accepted once (`last_used_step` compare-and-set). It completes sign-in with amr `["pwd","mfa"]`, rotating any Session the browser presented, and writes `signin.succeeded`.
+- **Wrong, reused or malformed code:** all get "That code is incorrect.". Wrong and reused codes write `authentication.mfa.failed` and are counted per source and per Tenant. Five in one transaction exhaust it (`code_attempts_exhausted`).
+- **Refusals:** the resume and post-sign-in endpoints refuse a pending challenge. Under Always, a Session without `mfa` isn't reused for a User the gate would challenge.
+- **Migration:** `20261224000000` (count 64).
+
+**Files changed:**
+- **Migration:** `Migration20261224000000AddMfaChallenge.cs`. It adds `mfa_user_id` with its FK, `mfa_failures`, and a partial index.
+- **`src/Modules/Identity/**`:** `ITotpFactors.HoldsAsync`/`UseAsync`.
+- **`src/Modules/Authentication/**`:**
+  - `IMfaChallenge`, `MfaChallengeService`, `MfaChallengeGate`
+  - the gate in `SignInService`/`SignUpService`
+  - `MfaPending`, `mfa_totp`
+  - `authentication.mfa.failed`
+  - the purge
+- **`src/Modules/Protocol/**`:** `HostedMfaChallenge`, `Current`, `ResumeAsync`, the Session-reuse rule, `TokenEndpoint`.
+- **Frontend:** `MfaTotpScreen`, wiring, copy.
+- **Tests:**
+  - `MfaChallengeTests`, plus adjustments to `EnrolmentGateTests`/`TotpEnrolmentTests`/`UserDeleteApiTests`
+  - canary `protocol.mfa_totp`
+  - `hosted-enrolment.spec.ts` with step-server stubs
+  - pins: routes, cross-Tenant, `screens-props-only`, the audit catalogue, tables and the migration count
+- **Docs:** `docs/threat-model.md` T-11, `docs/audit-events.md`.
+
+**CI:**
+- Run 48027911054 failed one test (a relative URI's `.Query`).
+- Run 48041914755 is green on every job.
+
+**Follow-up review recommended:** this is a security-critical sign-in path with deferred items (per-User counting, a re-check at verify, WebAuthn-only Users under Always until 6.7b).
