@@ -19,7 +19,8 @@
 # 8. It starts the stack, and checks Hosted answers 503 restore_in_progress through Caddy.
 # 9. It runs gatekeep restore.
 # 10-13. It checks discovery answers 200, the backup-time client secret authenticates at the token endpoint, the JWKS
-#    still holds the backup-time key IDs (check.mjs), the canary row is there, and audit verify passes.
+#    still holds the backup-time key IDs and one the restore made (check.mjs), every live Tenant has both key purposes
+#    rotated by the restore (Story 12.3), the canary row is there, and audit verify passes.
 # 14. It checks the restore, from the fetch to the end of gatekeep restore, took under 60 minutes.
 #
 # Every service's log goes to deploy/ci/restore/out/logs/, never printed. The escrow, the credentials and the seed's
@@ -281,6 +282,18 @@ say "the restored Deployment."
 lifted() { check after > /dev/null 2>&1; }
 until_true 30 lifted || true
 check after || fail "the restored Deployment doesn't answer as it did at the backup."
+grep -q '^Signing Key rotation: Tenants: [0-9,]*, keys rotated: [0-9,]*' "$OUT/logs/restore.txt" || fail "gatekeep restore printed no rotation count."
+grep -q '^Access ended: Sessions: [0-9,]*' "$OUT/logs/restore.txt" || fail "gatekeep restore printed no count of ended access."
+# Story 12.3: the restore's own rerun marker. The gate keeps pending_since once cleared, and each purpose the
+# restore rotated has a previous key rotated since then, signing and management alike.
+unrotated="$($C exec -T postgres psql -U postgres -d gatekeep -v ON_ERROR_STOP=1 -At -c "
+    SELECT count(*) FROM tenant t, deployment_restore r
+    WHERE r.id = 1 AND t.status IN ('creating', 'active') AND (
+        SELECT count(DISTINCT k.purpose) FROM signing_key k
+        WHERE k.tenant_id = t.id AND k.state = 'previous' AND k.rotated_at >= r.pending_since) < 2" 2>&1)" ||
+    fail "couldn't read the restore's key rotation: $unrotated"
+[ "$unrotated" = "0" ] || fail "$unrotated live Tenant(s) have a key purpose the restore didn't rotate."
+say "every live Tenant's Signing and Management keys were rotated, and the backup-time keys are still published."
 canary="$($C exec -T postgres psql -U postgres -d postgres -At -c "SELECT value FROM restore_canary" 2> /dev/null)" || canary=""
 [ "$canary" = "$CANARY" ] || fail "the canary row isn't in the restored database."
 say "the canary row is there."

@@ -11,6 +11,9 @@
 #   docker compose -f deploy/compose.yaml up -d --wait
 #   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore
 #
+# A planned rollback (UJ-4) keeps Sessions and tokens from backup time: run the last stage as
+# "run --rm restore restore --planned-rollback" (the arguments replace the service's command).
+#
 # With this file, openbao runs in restore mode (GATEKEEP_OPENBAO_RESTORE): its socket answers the
 # unauthenticated generate-root endpoints, which openbao-restore needs once the snapshot is restored
 # and base mode never allows. Starting the stack without this file ends restore mode.
@@ -124,9 +127,10 @@ services:
       - restore-set:/restore:ro
       - ./postgres/role-passwords.sh:/gatekeep/role-passwords.sh:ro
 
-  # gatekeep restore [--allow-incomplete-bootstrap]: the last stage, on the running stack. It
-  # verifies the set with the restored dep-records, applies the bootstrap guard, runs the restore
-  # steps, alerts, logs the restore and clears the restore gate. The cli service's uid, settings and
+  # gatekeep restore [--allow-incomplete-bootstrap] [--planned-rollback]: the last stage, on the
+  # running stack. It verifies the set with the restored dep-records, applies the bootstrap guard,
+  # runs the restore steps (Signing Key reconcile, then ending stale access unless it is a planned
+  # rollback), alerts, logs the restore and clears the restore gate. The cli service's uid, settings and
   # networks, with only the secrets it uses, and the set read-only.
   restore:
     image: ${GATEKEEP_CLI_IMAGE:-gatekeep/cli:local}

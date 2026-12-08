@@ -470,6 +470,7 @@ public sealed class RevokeAccessTests(PostgresFixture postgres)
             [
                 "logout", "credential_change", "admin_revoke", "user_blocked", "user_deleted",
                 "token_reuse", "code_replay", "application_deleted", "tenant_deleted", "client_revoke",
+                "restore",
             ],
             RevocationReason.All.Select(r => r.Code));
     }

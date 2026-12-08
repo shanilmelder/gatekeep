@@ -30,12 +30,18 @@ public sealed record RestoreOptions
     /// <summary><c>--allow-incomplete-bootstrap</c>: finish restoring a backup taken before bootstrap completed, and alert it.</summary>
     public bool AllowIncompleteBootstrap { get; init; }
 
+    /// <summary>
+    /// <c>--planned-rollback</c> (Story 12.3, UJ-4): skip ending stale access (AD-18 step 3), so Sessions, tokens and
+    /// Admin Sessions from backup time stay valid and no Signing Key rotates.
+    /// </summary>
+    public bool PlannedRollback { get; init; }
+
     /// <summary>The release this Cli is: the manifest must name the same.</summary>
     public required string Version { get; init; }
 }
 
 /// <summary>
-/// <c>gatekeep restore [--allow-incomplete-bootstrap]</c> (Story 12.2, AD-18): the last stage of a restore,
+/// <c>gatekeep restore [--allow-incomplete-bootstrap] [--planned-rollback]</c> (Story 12.2, AD-18): the last stage of a restore,
 /// run as <c>gk_cli</c> once OpenBao and PostgreSQL are restored and the database's restore gate is pending.
 /// In order:
 /// <list type="number">
@@ -45,7 +51,8 @@ public sealed record RestoreOptions
 /// <item>It verifies each saved head record, reports and leaves out any that fails, and prints the report again.</item>
 /// <item>The bootstrap guard: a backup whose bootstrap isn't complete is refused, unless
 /// <c>--allow-incomplete-bootstrap</c> is given, which raises a Security Alert that must be answered 2xx.</item>
-/// <item>It runs <see cref="RestoreSteps.Ordered"/>.</item>
+/// <item>It runs <see cref="RestoreSteps.Ordered"/>: from Story 12.3 the Signing Key reconcile, then the end of stale
+/// access, which <c>--planned-rollback</c> skips.</item>
 /// <item>It refuses while OpenBao's socket still answers unauthenticated generate-root (restore or rotation mode,
 /// review pass 1), then raises the <c>deployment.restore.completed</c> Security Alert, which must be answered 2xx.</item>
 /// <item>In one transaction it appends <c>deployment.restore.completed</c> to the Deployment Log and clears the gate.</item>
@@ -57,6 +64,8 @@ public sealed record RestoreOptions
 public static class RestoreCommand
 {
     public const string AllowIncompleteBootstrapFlag = "--allow-incomplete-bootstrap";
+
+    public const string PlannedRollbackFlag = "--planned-rollback";
 
     public const string NotPending = "no restore is pending. Nothing was changed: gatekeep restore runs only on a database postgres-restore restored.";
 
@@ -80,7 +89,7 @@ public static class RestoreCommand
     private const int Failure = 1;
     private const string CliRole = "gk_cli";
 
-    private const string ReadGate = "SELECT pending, label FROM deployment_restore WHERE id = 1";
+    private const string ReadGate = "SELECT pending, label, pending_since FROM deployment_restore WHERE id = 1";
 
     private const string ClearGate =
         "UPDATE deployment_restore SET pending = false, finished_at = now() WHERE id = 1 AND pending AND label = @label";
@@ -99,7 +108,7 @@ public static class RestoreCommand
     }
 
     /// <summary>The command as the <c>restore</c> service runs it, with its settings from the environment and SIGINT and SIGTERM cancelling it.</summary>
-    public static async Task<int> RunAsync(string connectionString, bool allowIncompleteBootstrap)
+    public static async Task<int> RunAsync(string connectionString, bool allowIncompleteBootstrap, bool plannedRollback)
     {
         var refused = new List<string>();
         var alerts = OffServerSettings.Alerts(Environment.GetEnvironmentVariable, refused);
@@ -134,6 +143,7 @@ public static class RestoreCommand
                 RestoreDirectory = directory!,
                 Alerts = resolved.Options,
                 AllowIncompleteBootstrap = allowIncompleteBootstrap,
+                PlannedRollback = plannedRollback,
                 Version = BackupShipCommand.ReleaseVersion(),
             },
             resolved.Deployment,
@@ -203,6 +213,7 @@ public static class RestoreCommand
 
             var label = Path.GetFileName(set);
             bool bootstrapComplete;
+            DateTimeOffset pendingSince;
             await using (var scope = await DeploymentScope.BeginAsync(source, cancellationToken))
             {
                 var context = scope.CreateCommandContext();
@@ -213,8 +224,8 @@ public static class RestoreCommand
                     return Failure;
                 }
 
-                var (pending, pendingLabel) = await ReadGateAsync(context, cancellationToken);
-                if (!pending)
+                var (pending, pendingLabel, since) = await ReadGateAsync(context, cancellationToken);
+                if (!pending || since is null)
                 {
                     await error.WriteLineAsync(NotPending);
                     return Failure;
@@ -227,6 +238,7 @@ public static class RestoreCommand
                     return Failure;
                 }
 
+                pendingSince = since.Value;
                 bootstrapComplete = await AdminsContract.CreateBootstrapIssuer(AuditContract.CreateAppender())
                     .IsCompleteAsync(context, cancellationToken);
                 await scope.CommitAsync(cancellationToken);
@@ -309,7 +321,7 @@ public static class RestoreCommand
 
             // 6. The ordered steps.
             phase = Phase.Steps;
-            var stepContext = new RestoreStepContext(source, custody, manifest, verified, time, output);
+            var stepContext = new RestoreStepContext(source, custody, manifest, verified, time, output, options.PlannedRollback, pendingSince);
             foreach (var restoreStep in steps)
             {
                 step = restoreStep.Name;
@@ -410,17 +422,32 @@ public static class RestoreCommand
         }
     }
 
-    private static async Task<(bool Pending, string? Label)> ReadGateAsync(CommandContext context, CancellationToken cancellationToken)
+    /// <summary>
+    /// The flags after <c>restore</c>: <see cref="AllowIncompleteBootstrapFlag"/> and <see cref="PlannedRollbackFlag"/>,
+    /// each at most once, in either order. False for anything else, which is a usage error.
+    /// </summary>
+    public static bool TryParseFlags(IReadOnlyList<string> flags, out bool allowIncompleteBootstrap, out bool plannedRollback)
+    {
+        ArgumentNullException.ThrowIfNull(flags);
+        allowIncompleteBootstrap = flags.Contains(AllowIncompleteBootstrapFlag, StringComparer.Ordinal);
+        plannedRollback = flags.Contains(PlannedRollbackFlag, StringComparer.Ordinal);
+        return flags.Count == (allowIncompleteBootstrap ? 1 : 0) + (plannedRollback ? 1 : 0);
+    }
+
+    private static async Task<(bool Pending, string? Label, DateTimeOffset? PendingSince)> ReadGateAsync(CommandContext context, CancellationToken cancellationToken)
     {
         await using var command = context.CreateCommand();
         command.CommandText = ReadGate;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
-            return (false, null);
+            return (false, null, null);
         }
 
-        return (reader.GetBoolean(0), reader.IsDBNull(1) ? null : reader.GetString(1));
+        return (
+            reader.GetBoolean(0),
+            reader.IsDBNull(1) ? null : reader.GetString(1),
+            reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2));
     }
 
     private static async Task<object?> ScalarAsync(CommandContext context, string sql, CancellationToken cancellationToken)

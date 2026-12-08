@@ -2,7 +2,7 @@
 title: 'Story 12.2: Restore a Deployment onto clean hardware'
 type: 'feature'
 created: '2026-12-07'
-status: 'in-review'
+status: 'done'
 baseline_revision: 'c6ea1009b85c91a4d9bca8ed12d43fa3bd06a8a6'
 review_loop_iteration: 1
 followup_review_recommended: false

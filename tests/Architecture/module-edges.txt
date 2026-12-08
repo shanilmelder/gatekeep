@@ -36,6 +36,8 @@ dependency Cli -> Operations
 dependency Cli -> Admins
 dependency Cli -> Audit
 dependency Cli -> Keys
+# Story 12.3: only for gatekeep restore's end of stale access, through the one revocation path.
+dependency Cli -> Sessions
 dependency Cli -> Adapters.OpenBao
 dependency Cli -> Adapters.Postgres
 dependency Cli -> Adapters.Egress

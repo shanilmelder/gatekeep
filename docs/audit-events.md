@@ -17,7 +17,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `admin.fresh_assertion.verified` | Admins | Success | An Admin confirmed a sensitive action with a fresh WebAuthn assertion. Holds no credential ID, challenge, binding or Session ID. | None |
 | `admin.recovery_code.issued` | Admins | Success | An Admin confirmed they saved an offline Recovery Code, which can now be used once. Holds no code or HMAC. | None |
 | `admin.recovery_code.used` | Admins | Success | An Admin's offline Recovery Code was used to start a Session that reaches only credential registration. Holds no code or HMAC. | None |
-| `admin.session.revoked` | Admins | Success | A credential removal, a Recovery Code or a recover-admin enrolment ended a live Admin Session as revoked. Holds no Session ID. | None |
+| `admin.session.revoked` | Admins | Success | A credential removal, a Recovery Code, a recover-admin enrolment or a restore ended a live Admin Session as revoked. Holds no Session ID. | None |
 | `admin.session.signed_out` | Admins | Success | An Admin signed out, which ended their Admin Session. Holds no Session ID. | None |
 | `admin.session.superseded` | Admins | Success | A sign-in in the same browser ended a live Admin Session as superseded. Holds no Session ID. | None |
 | `admin.setup.completed` | Admins | Success | An Admin came to hold two WebAuthn credentials, or one and an offline Recovery Code, which completed setup and made their Session full. | None |
@@ -39,6 +39,7 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `bootstrap.admin.created` | Admins | Success | The bootstrap token was claimed: the first Admin was created as Deployment Owner and bootstrap completed. Holds no token or hash. | None |
 | `bootstrap.token.issued` | Admins | Success | gatekeep init issued the first one-time bootstrap token. It expires 15 minutes after issue. Holds no token or hash. | None |
 | `bootstrap.token.reissued` | Admins | Success | gatekeep init reissued the bootstrap token, voiding the previous one. It expires 15 minutes after issue. Holds no token or hash. | None |
+| `deployment.restore.access_kept` | Operations | Success | A restore told to keep access kept every Session, token and Admin Session from backup time valid and rotated no Signing Key. | None |
 | `deployment.restore.completed` | Operations | Success | gatekeep restore restored the Deployment from an off-server backup of the same release and cleared the restore gate. Changes after the backup are lost. | None |
 | `directory.api.created` | Directory | Success | An API was created with its identifier, which can't be changed. Names the API only. | None |
 | `directory.api.grant_removed` | Directory | Success | A machine-to-machine Application's authorization on an API was removed: its next token for the API carries no Permission. Names the API only. Removing a grant that doesn't exist writes no event. | None |
@@ -82,10 +83,11 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `keys.signing_key.destroyed` | Keys | Success | A Tenant's retired or revoked Signing or Management key was destroyed in key custody. Names no key. | None |
 | `keys.signing_key.destruction_failed` | Keys | Failure | Key custody failed to destroy a Tenant's retired or revoked Signing or Management key; the destruction retries. Names no key. | None |
 | `keys.signing_key.promoted` | Keys | Success | A Tenant's next Signing or Management key became current. Names no key. | Key operations |
-| `keys.signing_key.promoted_unaged` | Keys | Success | A revoked Signing Key's next key became current before it had been published for 15 minutes; relying parties may not have it yet. Names no key. | Key operations |
+| `keys.signing_key.promoted_unaged` | Keys | Success | A Signing Key's next key became current, by a revocation or a restore, before 15 minutes published; relying parties may not have it yet. Names no key. | Key operations |
+| `keys.signing_key.reconciled` | Keys | Success | A restore found a Tenant's Signing or Management key missing from key custody and revoked its row; a published key left the JWKS. Names no key. | Key operations |
 | `keys.signing_key.retired` | Keys | Success | A Tenant's previous Signing or Management key retired and its destruction was queued. Names no key. | None |
 | `keys.signing_key.revoked` | Keys | Success | A Tenant Owner revoked a Signing Key: it left the JWKS and its private material is queued for destruction. Names no key. | Key operations |
-| `keys.signing_key.rotated` | Keys | Success | A Tenant's Signing or Management key was rotated, by the daily rotation or a Tenant Owner: current became previous. Names no key. | Key operations |
+| `keys.signing_key.rotated` | Keys | Success | A Tenant's Signing or Management key was rotated, by the daily rotation, a Tenant Owner or a restore: current became previous. Names no key. | Key operations |
 | `keys.tenant_keys.provisioned` | Keys | Success | A Tenant's missing Signing Keys, Management keys or token protection key were created in key custody. Names no key. | None |
 | `keys.transit_key.swept` | Keys | Success | A Signing or Management key at least 24 hours old, named by no row when checked, was deleted from key custody. Names no key. | None |
 | `notifications.email.held_back` | Notifications | Failure | An email to a User was dropped: the User's per-recipient email limit was reached. Records no address, link or code. | None |
@@ -124,7 +126,7 @@ Each class a Tenant's Log must cover, and the codes that prove it. A pending cla
 | Recovery Code events | `identity.recovery_codes.issued` | Proved |
 | Session and token revocation | `sessions.access.revoked` | Proved |
 | Admin changes | None yet | Pending: Story 8.2 |
-| Key operations | `keys.signing_key.created`, `keys.signing_key.promoted`, `keys.signing_key.promoted_unaged`, `keys.signing_key.revoked`, `keys.signing_key.rotated` | Proved |
+| Key operations | `keys.signing_key.created`, `keys.signing_key.promoted`, `keys.signing_key.promoted_unaged`, `keys.signing_key.reconciled`, `keys.signing_key.revoked`, `keys.signing_key.rotated` | Proved |
 | Management API grants | None yet | Pending: Story 17.2 |
 | Token Family revocations | `sessions.access.revoked` | Proved |
 | Rejected cross-Tenant attempts | `admin.cross_tenant.rejected`, `protocol.client.cross_tenant_rejected` | Proved |

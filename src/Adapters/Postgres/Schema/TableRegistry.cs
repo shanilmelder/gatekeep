@@ -495,6 +495,13 @@ public static class TableRegistry
                 new ColumnGrant(Select, ["tenant_id", "id", "user_id", "amr", "auth_time", "connection_id", "idle_expires_at", "absolute_expires_at", "created_at", "ended_at", "end_reason"]),
                 new ColumnGrant(Update, ["ended_at", "end_reason"]),
             ],
+            // Story 12.3: gatekeep restore ends every Session of a Tenant by the one revocation path, reading only
+            // the columns its WHERE names and setting only the end.
+            [Cli] =
+            [
+                new ColumnGrant(Select, ["tenant_id", "ended_at"]),
+                new ColumnGrant(Update, ["ended_at", "end_reason"]),
+            ],
         }, RowGuard),
         // Story 2.8: neither ever names a Tenant's system Application. Story 2.9: gk_hosted updates
         // only the columns the Sessions stores and the one revocation path write. Story 3.5: an
@@ -517,6 +524,12 @@ public static class TableRegistry
             ],
             // Story 4.3: the expired-state purge also finds a family no token references and a Session no family anchors.
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "id", "application_id", "user_session_id", "subject"])],
+            // Story 12.3: gatekeep restore revokes every family of a Tenant by the one revocation path.
+            [Cli] =
+            [
+                new ColumnGrant(Select, ["tenant_id", "status"]),
+                new ColumnGrant(Update, AuthorizationUpdateColumns),
+            ],
         }, SystemApplicationGuard),
         new("token", TableClass.Tenant, "Sessions", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
@@ -533,6 +546,12 @@ public static class TableRegistry
             ],
             // Story 4.3: the expired-state purge deletes a token by its expiry.
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "application_id", "authorization_id", "expiration_date", "subject"])],
+            // Story 12.3: gatekeep restore revokes every token of a Tenant by the one revocation path.
+            [Cli] =
+            [
+                new ColumnGrant(Select, ["tenant_id", "status"]),
+                new ColumnGrant(Update, AuthorizationUpdateColumns),
+            ],
         }, SystemApplicationGuard),
         // Story 4.2: gk_hosted binds, slides and moves a transaction on (step_version, identifier,
         // authenticated_session_id, completed_at) through its table grants; it still deletes nothing. Story 4.7: a
@@ -609,7 +628,8 @@ public static class TableRegistry
 
         // Story 1.21: the Admins and their Sessions. Host.Admin creates the first Admin at
         // bootstrap and every Admin Session; the Cli reads Admins so recover-admin (Story 1.32)
-        // can find the one it recovers and list them by public ID, and reads no Session. No
+        // can find the one it recovers and list them by public ID; from Story 12.3 gatekeep restore
+        // ends every live Session, reading no Session's ID hash. No
         // role deletes either. A Session stores only its ID's hash; its CSRF token is derived
         // from the ID, so nothing about the token is stored.
         new(
@@ -650,6 +670,12 @@ public static class TableRegistry
                     new ColumnGrant(
                         Update,
                         ["idle_expires_at", "ended_at", "end_reason", "kind", "registration_challenge_sha256", "registration_challenge_expires_at"]),
+                ],
+                // Story 12.3: gatekeep restore ends every live Session, reading only what finds one and its Admin.
+                [Cli] =
+                [
+                    new ColumnGrant(Select, ["admin_id", "ended_at", "idle_expires_at", "absolute_expires_at"]),
+                    new ColumnGrant(Update, ["ended_at", "end_reason"]),
                 ],
             },
             ["admin_session_guard_update"]),
@@ -791,6 +817,14 @@ public static class TableRegistry
             {
                 [Admin] = [new ColumnGrant(Update, ["state", "promoted_at", "rotated_at"])],
                 [Worker] = [new ColumnGrant(Update, ["state", "promoted_at", "rotated_at", "retired_at", "destroyed_at"])],
+                // Story 12.3: gatekeep restore's reconcile and rotation read what the lifecycle reads, insert a
+                // replacement row and move state, promoted_at and rotated_at only: never retire, destroy or delete.
+                [Cli] =
+                [
+                    new ColumnGrant(Select, ["tenant_id", "id", "purpose", "state", "transit_version", "created_at", "published_at", "rotated_at"]),
+                    new ColumnGrant(Insert, ["id", "tenant_id", "purpose", "state", "transit_name", "transit_version", "created_at", "published_at", "promoted_at"]),
+                    new ColumnGrant(Update, ["state", "promoted_at", "rotated_at"]),
+                ],
             },
             ["signing_key_guard_delete", "signing_key_guard_update", "tenant_row_guard"]),
         new("protection_key_wrap", TableClass.Tenant, "Keys", TableUse.Configuration, new Dictionary<string, IReadOnlyList<string>>

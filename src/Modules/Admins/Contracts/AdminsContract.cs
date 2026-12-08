@@ -1,5 +1,6 @@
 using Gatekeep.Kernel.Audit;
 using Gatekeep.Kernel.Limits;
+using Gatekeep.Kernel.Persistence;
 using Gatekeep.Kernel.RateLimiting;
 using Gatekeep.Kernel.Secrets;
 using Gatekeep.Kernel.WebAuthn;
@@ -166,6 +167,21 @@ public static class AdminsContract
         ArgumentNullException.ThrowIfNull(appender);
         return new AdminSessions(appender);
     }
+
+    /// <summary>
+    /// Ends every live Admin Session of the Deployment as <c>revoked</c> (Story 12.3, AD-18 step 3), in the
+    /// caller's Deployment <paramref name="context"/>: <c>gatekeep restore</c>, as <c>gk_cli</c>, unless it is a
+    /// restore told to keep access (UJ-4). One <see cref="AdminsEvents.SessionRevoked"/> per Session ended, with the system as Actor
+    /// and the Session's Admin as target. Ended or expired Sessions don't change, so a repeat ends none.
+    /// </summary>
+    /// <returns>How many Sessions ended.</returns>
+    /// <exception cref="InvalidOperationException">The context is a Tenant's.</exception>
+    [StateChanging]
+    public static Task<int> RevokeAllSessionsAsync(
+        CommandContext context,
+        IAuditAppender appender,
+        CancellationToken cancellationToken) =>
+        AdminSessions.RevokeEveryoneAsync(context, appender, cancellationToken);
 
     /// <summary>
     /// Admin sign-in with WebAuthn (Story 1.23). It runs as <c>gk_admin</c>, in a Deployment

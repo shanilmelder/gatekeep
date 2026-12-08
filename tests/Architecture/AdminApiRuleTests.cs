@@ -27,7 +27,13 @@ public class AdminApiRuleTests
     [InlineData(
         "admin_session",
         new[] { "gk_admin INSERT", "gk_admin SELECT" },
-        new[] { "gk_admin UPDATE end_reason,ended_at,idle_expires_at,kind,registration_challenge_expires_at,registration_challenge_sha256" })]
+        new[]
+        {
+            "gk_admin UPDATE end_reason,ended_at,idle_expires_at,kind,registration_challenge_expires_at,registration_challenge_sha256",
+            // Story 12.3: gatekeep restore ends every live Admin Session.
+            "gk_cli SELECT absolute_expires_at,admin_id,ended_at,idle_expires_at",
+            "gk_cli UPDATE end_reason,ended_at",
+        })]
     // Story 1.26: removal under the floor, and the BS flag at each assertion.
     [InlineData(
         "admin_credential",
@@ -149,6 +155,9 @@ public class AdminApiRuleTests
             // Story 5.8: and its scopes and creation time, which a User's data export lists, never its subject or properties.
             "gk_admin SELECT application_id,creation_date,id,scopes,status,tenant_id,user_session_id",
             "gk_admin UPDATE concurrency_token,status",
+            // Story 12.3: gatekeep restore revokes every family of a Tenant by the one revocation path.
+            "gk_cli SELECT status,tenant_id",
+            "gk_cli UPDATE concurrency_token,status",
             "gk_hosted UPDATE concurrency_token,status",
             // Story 5.5: and a family's subject, by which a deleted User's purge finds its families.
             "gk_worker SELECT application_id,id,subject,tenant_id,user_session_id",
@@ -159,6 +168,9 @@ public class AdminApiRuleTests
         {
             "gk_admin SELECT application_id,authorization_id,status,tenant_id",
             "gk_admin UPDATE concurrency_token,status",
+            // Story 12.3: gatekeep restore revokes every token of a Tenant by the one revocation path.
+            "gk_cli SELECT status,tenant_id",
+            "gk_cli UPDATE concurrency_token,status",
             "gk_hosted UPDATE concurrency_token,payload,redemption_date,reference_id,status",
             "gk_worker SELECT application_id,authorization_id,expiration_date,subject,tenant_id",
         })]

@@ -7,6 +7,7 @@ using Gatekeep.Kernel.Alerts;
 using Gatekeep.Kernel.Secrets;
 using Gatekeep.Tests.Isolation.Custody;
 using Gatekeep.Tests.Isolation.OffServer;
+using Gatekeep.Tests.Isolation.Protocol;
 using Xunit;
 
 namespace Gatekeep.Tests.Isolation.Restore;
@@ -272,9 +273,64 @@ public sealed class RestoreCommandTests(PostgresFixture postgres, OpenBaoFixture
     }
 
     [Fact]
-    public void Ordered_steps_are_empty_in_this_story()
+    public async Task Custody_refusal_at_the_reconcile_step_exits_1_naming_it_and_the_gate_stays()
     {
-        Assert.Empty(RestoreSteps.Ordered);
+        // Story 12.3: a Refused key lookup is not "missing": the restore stops at the step, nothing is alerted.
+        var database = await PendingDatabaseAsync();
+        var protocol = new ProtocolDatabase(postgres, database);
+        var tenant = (await protocol.AddTenantAsync($"t{Guid.NewGuid():N}.restore.test")).TenantId;
+        Assert.True(await protocol.ProvisionAsync(bao, tenant));
+        var keys = await protocol.ScalarAsync<string>($"SELECT string_agg(to_jsonb(s)::text, ',' ORDER BY id) FROM signing_key s WHERE tenant_id = '{tenant}'");
+        using var custody = new ControlledCustody(bao.Custody(OpenBaoFixture.Cli));
+        custody.FailingWith[KeyOperation.ReadPublicKey] = KeyCustodyFailure.Refused;
+        var set = await WriteSetAsync(custody);
+        await using var sink = await AlertSinkFixture.StartAsync();
+
+        var run = await RestoreAsync(database, set, sink, custody);
+
+        Assert.Equal(1, run.Exit);
+        Assert.Contains("key custody Refused at restore step reconcile Signing Keys", run.Error, StringComparison.Ordinal);
+        Assert.Contains(RestoreCommand.GateStays, run.Error, StringComparison.Ordinal);
+        Assert.Empty(sink.Requests);
+        Assert.Equal("true|20261201-023000F|false", await GateAsync(database));
+        Assert.Equal(keys, await protocol.ScalarAsync<string>($"SELECT string_agg(to_jsonb(s)::text, ',' ORDER BY id) FROM signing_key s WHERE tenant_id = '{tenant}'"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_ordered_steps_keep_access_on_a_planned_rollback_and_end_it_otherwise(bool plannedRollback)
+    {
+        // Story 12.3: the whole command, with RestoreSteps.Ordered, the real cli custody and pending_since from the gate.
+        var database = await PendingDatabaseAsync();
+        var protocol = new ProtocolDatabase(postgres, database);
+        var tenant = (await protocol.AddTenantAsync($"t{Guid.NewGuid():N}.restore.test")).TenantId;
+        Assert.True(await protocol.ProvisionAsync(bao, tenant));
+        var user = await protocol.AddUserAsync(tenant);
+        await protocol.ExecuteAsync(
+            $"""
+            INSERT INTO user_session (tenant_id, id, user_id, id_hash, amr, auth_time, idle_expires_at, absolute_expires_at, created_at)
+            VALUES ('{tenant}', gen_random_uuid(), '{user}', sha256(gen_random_uuid()::text::bytea), ARRAY['pwd'],
+                    now(), now() + interval '3 days', now() + interval '7 days', now())
+            """);
+        var current = await protocol.ScalarAsync<Guid>($"SELECT id FROM signing_key WHERE tenant_id = '{tenant}' AND purpose = 'signing' AND state = 'current'");
+        using var custody = bao.Custody(OpenBaoFixture.Cli);
+        var set = await WriteSetAsync(custody);
+        await using var sink = await AlertSinkFixture.StartAsync();
+
+        var run = await RestoreAsync(database, set, sink, custody, plannedRollback: plannedRollback);
+
+        Assert.True(run.Exit == 0, run.Error);
+        Assert.Contains("Restore step: reconcile Signing Keys.", run.Output, StringComparison.Ordinal);
+        Assert.Contains("Restore step: end stale access.", run.Output, StringComparison.Ordinal);
+        Assert.Equal("false|20261201-023000F|true", await GateAsync(database));
+        Assert.Equal(plannedRollback, run.Output.Contains(EndStaleAccessStep.AccessKept, StringComparison.Ordinal));
+        Assert.Equal(plannedRollback ? 1L : 0L, await protocol.ScalarAsync<long>(
+            "SELECT count(*) FROM deployment_audit_event WHERE type_code = 'deployment.restore.access_kept'"));
+        Assert.Equal(plannedRollback ? "live" : "restore", await protocol.ScalarAsync<string>(
+            $"SELECT coalesce(end_reason, 'live') FROM user_session WHERE tenant_id = '{tenant}'"));
+        Assert.Equal(plannedRollback ? "current" : "previous", await protocol.ScalarAsync<string>(
+            $"SELECT state FROM signing_key WHERE id = '{current}'"));
     }
 
     [Fact]
@@ -338,9 +394,30 @@ public sealed class RestoreCommandTests(PostgresFixture postgres, OpenBaoFixture
 
         Assert.Equal("true|20261201-023000F|false", await GateAsync(database));
 
-        // A flag it doesn't know is a usage error.
+        // Story 12.3: --planned-rollback is accepted alone or with --allow-incomplete-bootstrap, in either order.
+        var rollback = await CliProcess.RunCapturedAsync(environment, "restore", RestoreCommand.PlannedRollbackFlag);
+        Assert.Equal(1, rollback.ExitCode);
+        Assert.Contains(RestoreCommand.IncompleteBootstrap, rollback.StandardError, StringComparison.Ordinal);
+
+        foreach (var flags in new[]
+        {
+            new[] { "restore", RestoreCommand.PlannedRollbackFlag, RestoreCommand.AllowIncompleteBootstrapFlag },
+            new[] { "restore", RestoreCommand.AllowIncompleteBootstrapFlag, RestoreCommand.PlannedRollbackFlag },
+        })
+        {
+            var both = await CliProcess.RunCapturedAsync(environment, flags);
+            Assert.Equal(1, both.ExitCode);
+            Assert.DoesNotContain(RestoreCommand.IncompleteBootstrap, both.StandardError, StringComparison.Ordinal);
+            Assert.Contains("Alert channel", both.StandardError, StringComparison.Ordinal);
+        }
+
+        Assert.Equal("true|20261201-023000F|false", await GateAsync(database));
+
+        // A flag it doesn't know, or one given twice, is a usage error.
         var usage = await CliProcess.RunCapturedAsync(environment, "restore", "--allow");
         Assert.Equal(2, usage.ExitCode);
+        var twice = await CliProcess.RunCapturedAsync(environment, "restore", RestoreCommand.PlannedRollbackFlag, RestoreCommand.PlannedRollbackFlag);
+        Assert.Equal(2, twice.ExitCode);
     }
 
     private sealed record Run(int Exit, string Output, string Error);
@@ -451,7 +528,8 @@ public sealed class RestoreCommandTests(PostgresFixture postgres, OpenBaoFixture
         IKeyCustody custody,
         bool allowIncompleteBootstrap = false,
         IReadOnlyList<IRestoreStep>? steps = null,
-        Func<CancellationToken, Task<bool>>? generateRootOpen = null)
+        Func<CancellationToken, Task<bool>>? generateRootOpen = null,
+        bool plannedRollback = false)
     {
         // A file beside the sets: the command takes only directories as sets.
         var token = Path.Combine(_directory, $"alert-token-{Guid.NewGuid():N}");
@@ -467,6 +545,7 @@ public sealed class RestoreCommandTests(PostgresFixture postgres, OpenBaoFixture
                     RestoreDirectory = directory,
                     Alerts = new WebhookAlertOptions { Url = sink.Url, TokenFile = token },
                     AllowIncompleteBootstrap = allowIncompleteBootstrap,
+                    PlannedRollback = plannedRollback,
                     Version = Version,
                 },
                 new AlertDeployment(Deployment),

@@ -198,6 +198,62 @@ public static class KeysContract
         SigningKeyLifecycle.RevokeAsync(context, custody, appender, enqueuer, destroyJob, actor, tenantId, keyId, cancellationToken);
 
     /// <summary>
+    /// <c>gatekeep restore</c>'s Signing Key reconcile of one Tenant (Story 12.3, AD-18 step 1), in its own
+    /// <paramref name="context"/>, under the same per-Tenant lock as the rotations. Each <c>next</c>, <c>current</c> or
+    /// <c>previous</c> row of either purpose has its Transit key looked up through <paramref name="custody"/>; one
+    /// custody rejects as unknown becomes <c>revoked</c>, with <see cref="KeysEvents.SigningKeyReconciled"/>. The Tenant
+    /// then has a <c>current</c> and a <c>next</c> with Transit keys for each purpose: a missing <c>current</c> is
+    /// replaced by promoting a present <c>next</c> whatever its age (<see cref="KeysEvents.SigningKeyPromoted"/> or
+    /// <see cref="KeysEvents.SigningKeyPromotedUnaged"/>), or with no <c>next</c> left by a new key made <c>current</c>
+    /// at once, and any missing <c>next</c> is created (<see cref="KeysEvents.SigningKeyCreated"/>), each new key in
+    /// Transit first. Events are written as the system, and one <see cref="SigningKeysChannel"/> notification is sent
+    /// when anything changed. <c>retired</c> and <c>revoked</c> rows are left alone, and no destruction is enqueued:
+    /// the daily rotation queues one for every undestroyed revoked row. A Tenant whose keys are all present is
+    /// left unchanged, so a rerun changes nothing.
+    /// </summary>
+    /// <exception cref="KeyCustodyException">
+    /// Custody refused, couldn't be reached, or failed to create a replacement. Nothing may be committed.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
+    [StateChanging]
+    public static Task<SigningKeyReconciliation> ReconcileTenantKeysAsync(
+        CommandContext context,
+        IKeyCustody custody,
+        IAuditAppender appender,
+        Guid tenantId,
+        CancellationToken cancellationToken) =>
+        SigningKeyLifecycle.ReconcileAsync(context, custody, appender, tenantId, cancellationToken);
+
+    /// <summary>
+    /// <c>gatekeep restore</c>'s rotation of one Tenant's keys (Story 12.3, AD-18 step 3), in its own
+    /// <paramref name="context"/>, under the same per-Tenant lock. For each purpose, <c>signing</c> and
+    /// <c>management</c>, with no row rotated at or after <paramref name="rotatedSince"/> (the restore gate's
+    /// <c>pending_since</c>): a new <c>next</c> is created in Transit first, then <c>current</c> becomes
+    /// <c>previous</c>, <c>next</c> becomes <c>current</c> whatever its age, and the new row is inserted, with
+    /// <see cref="KeysEvents.SigningKeyRotated"/>, <see cref="KeysEvents.SigningKeyPromoted"/> (or
+    /// <see cref="KeysEvents.SigningKeyPromotedUnaged"/>) and <see cref="KeysEvents.SigningKeyCreated"/> written as the
+    /// system, and one <see cref="SigningKeysChannel"/> notification. <c>previous</c> stays in JWKS until normal
+    /// retirement. A purpose already rotated since <paramref name="rotatedSince"/> isn't rotated again, so a rerun
+    /// changes nothing.
+    /// </summary>
+    /// <returns>How many purposes were rotated.</returns>
+    /// <exception cref="KeyCustodyException">
+    /// Custody failed to create a replacement. Nothing may be committed: the caller rolls the command back.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The context isn't <paramref name="tenantId"/>'s, or a purpose due for rotation has no <c>current</c> or <c>next</c>.
+    /// </exception>
+    [StateChanging]
+    public static Task<int> RotateTenantKeysForRestoreAsync(
+        CommandContext context,
+        IKeyCustody custody,
+        IAuditAppender appender,
+        Guid tenantId,
+        DateTimeOffset rotatedSince,
+        CancellationToken cancellationToken) =>
+        SigningKeyLifecycle.RotateForRestoreAsync(context, custody, appender, tenantId, rotatedSince, cancellationToken);
+
+    /// <summary>
     /// Destroys a retired or revoked key's Transit key (Stories 2.4 and 9.3), in its Tenant's own <paramref name="context"/>.
     /// The row is re-read and locked: only a <c>retired</c> or <c>revoked</c> row not yet destroyed is acted on, and
     /// then its Transit key is deleted, <c>destroyed_at</c> set and one event written. Any other row,
