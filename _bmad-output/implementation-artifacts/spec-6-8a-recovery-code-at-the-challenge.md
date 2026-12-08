@@ -2,7 +2,8 @@
 title: 'Story 6.8a: Use a Recovery Code at the MFA challenge'
 type: 'feature'
 created: '2026-12-08'
-status: 'ready-for-dev'
+baseline_revision: '2d66a3297dfd594daddfed4846bdb118928417d3'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
