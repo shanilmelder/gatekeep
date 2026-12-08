@@ -180,9 +180,23 @@ public static class ProtocolContract
 
     /// <summary>
     /// A method chosen at "Secure your account" (Story 6.5a): <c>{stepVersion, method}</c>, answered with that method's
-    /// enrolment: for <c>passkey</c>, the Passkey offer with <c>required</c> and no "Not now".
+    /// enrolment: for <c>passkey</c>, the Passkey offer with <c>required</c> and no "Not now"; from Story 6.5b, for <c>totp</c>
+    /// when the Tenant allows it, "Scan with your app".
     /// </summary>
     public const string EnrolmentChoosePath = "/login/api/enrolment/choose";
+
+    /// <summary>
+    /// "Scan with your app" asks for its setup (Story 6.5b): <c>{stepVersion}</c>, answered with <c>{setupKey, otpauthUri, qr}</c>,
+    /// the held seed decrypted now, in the one kind of response that holds it, never embedded in a page; or the current step.
+    /// </summary>
+    public const string EnrolmentTotpPath = "/login/api/enrolment/totp";
+
+    /// <summary>
+    /// "Verify &amp; continue" at "Scan with your app" (Story 6.5b): <c>{stepVersion, code}</c>, answered with "Save your recovery
+    /// codes" or the redirect once the code is right, its Session cookie set, else the step again with <c>code_incorrect</c>.
+    /// Wrong codes count under <see cref="TotpLimits"/>.
+    /// </summary>
+    public const string EnrolmentTotpConfirmPath = "/login/api/enrolment/totp/confirm";
 
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
@@ -457,6 +471,27 @@ public sealed record EmailCodeLimits(
         "signin.email_code.source", Gatekeep.Kernel.Limits.SecurityLimits.EmailCodeSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
 
     public static EmailCodeLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits Hosted Login's wrong authenticator app codes count under (Story 6.5b, NFR-6), counted after the check, per source
+/// then per Tenant, never by account; past either the answer is 429, and a source or Tenant already past one gets 429 for any
+/// code before it is checked. Input that isn't six digits counts nothing. The defaults are <see cref="Default"/>, from
+/// <c>SecurityLimits</c>; a host registers its own only to test them.
+/// </summary>
+public sealed record TotpLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Source)
+{
+    /// <summary>Wrong TOTP codes per Tenant: <c>signin.totp.tenant</c>, 1,200 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "signin.totp.tenant", Gatekeep.Kernel.Limits.SecurityLimits.TotpTenantFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    /// <summary>Wrong TOTP codes per source: <c>signin.totp.source</c>, 30 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy SourcePolicy = new(
+        "signin.totp.source", Gatekeep.Kernel.Limits.SecurityLimits.TotpSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
+
+    public static TotpLimits Default { get; } = new(TenantPolicy, SourcePolicy);
 }
 
 /// <summary>

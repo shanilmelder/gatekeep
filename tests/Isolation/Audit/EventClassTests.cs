@@ -95,6 +95,46 @@ public sealed class EventClassTests(PostgresFixture postgres)
         Assert.Equal(1L, written);
     }
 
+    /// <summary>
+    /// Story 6.5b's writer of the Factor class, beside Story 6.1's Passkey proof above: an authenticator app stored, as
+    /// <c>gk_hosted</c>, puts <c>identity.totp_factor.added</c> on the Tenant's Log, the User as Actor and target, with no detail.
+    /// Storing decrypts nothing, so no custody is needed; <c>TotpEnrolmentTests</c> drives the whole enrolment through Hosted
+    /// Login with the real OpenBao. Identity is reached by reflection: this project reaches it only through other modules.
+    /// </summary>
+    [Fact]
+    public async Task An_authenticator_app_stored_writes_the_Factor_class_to_the_Tenants_Log()
+    {
+        var database = await postgres.NewMigratedDatabaseAsync();
+        var tenantId = Guid.CreateVersion7();
+        var userId = Guid.CreateVersion7();
+        await PostgresFixture.ExecuteAsync(
+            postgres.SuperuserConnection(database),
+            TestTenants.InsertSql(tenantId)
+            + $"; INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{tenantId}', '{userId}', 'totp.proof@example.com', now())");
+
+        var contract = Type.GetType("Gatekeep.Modules.Identity.Contracts.IdentityContract, Gatekeep.Modules.Identity", throwOnError: true)!;
+        var factors = contract.GetMethod("CreateTotpFactors")!.Invoke(null, [AuditContract.CreateAppender(), null])!;
+        var add = factors.GetType().GetInterface("ITotpFactors")!.GetMethod("AddAsync")!;
+        await using var source = NpgsqlDataSource.Create(postgres.RoleConnection(TableRegistry.Hosted, database));
+        await using (var scope = await TenantScope.BeginAsync(source, tenantId, CancellationToken.None))
+        {
+            var task = (Task)add.Invoke(
+                factors, [scope.CreateCommandContext(), userId, new Gatekeep.Kernel.Secrets.KeyCiphertext("vault:v1:c2VlZGVk"), 1L, CancellationToken.None])!;
+            await task;
+            Assert.Equal("Added", task.GetType().GetProperty("Result")!.GetValue(task)!.ToString());
+            await scope.CommitAsync(CancellationToken.None);
+        }
+
+        var written = await PostgresFixture.ScalarAsync<long>(
+            postgres.SuperuserConnection(database),
+            $"SELECT count(*) FROM audit_event e WHERE tenant_id = '{tenantId}' AND type_code = 'identity.totp_factor.added' AND actor_kind = 'user' "
+            + $"AND actor_id = '{userId}' AND target_id = '{userId}' AND NOT EXISTS (SELECT 1 FROM audit_detail d WHERE d.tenant_id = e.tenant_id AND d.event_id = e.id)");
+        Assert.Equal(1L, written);
+        Assert.Contains(
+            "identity.totp_factor.added",
+            AuditCatalogue.TenantLogClasses.Single(c => c.Name == nameof(TenantLogClass.Factor)).Codes(Catalogue()));
+    }
+
     [Fact]
     public void Pending_class_whose_story_is_done_is_reported()
     {

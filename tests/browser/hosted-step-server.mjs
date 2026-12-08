@@ -120,6 +120,16 @@
 //   else the required offer with passkey_failed. POST /login/api/passkey/skip from it: the required offer again (refused).
 // - POST /login/api/transaction/extend from any of the three: that same step with a fresh life.
 //
+// Story 6.5b: an authenticator app's enrolment. The Factor choice also lists totp; enrolment_totp is "Scan with your app".
+// - POST /login/api/enrolment/choose: totp gets "Scan with your app".
+// - POST /login/api/enrolment/totp from it: the setup (TOTP_SETUP_KEY, its otpauth URI and a QR path), the same every time,
+//   as the server holds one seed per transaction.
+// - POST /login/api/enrolment/totp/confirm from it: TOTP_CODE gets "Save your recovery codes"; any other code the step with
+//   code_incorrect.
+// - POST /login/api/transaction/extend from it: the step with a fresh life.
+// enrolment_totp_reveal_failing's reveal answers 503 Generic error temporarily_unavailable, as a custody failure does, and
+// enrolment_totp_reveal_malformed's a setup whose key and QR path aren't in their shapes.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -422,9 +432,37 @@ const enrolmentChoice = () => ({
   step: 'enrolment_choice',
   stepVersion: 4,
   expiresInSeconds: LIFE,
-  // A method the client has no row for yet is listed too: it is left out.
-  data: { tenant: 'Northwind', methods: ['passkey', 'carrier_pigeon'] },
+  // A method the client has no row for yet is listed too: it is left out. Story 6.5b: the Tenant allows TOTP.
+  data: { tenant: 'Northwind', methods: ['passkey', 'totp', 'carrier_pigeon'] },
   csrfToken: ENROLMENT_CHOICE_CSRF,
+});
+
+/** Story 6.5b: "Scan with your app"'s CSRF token, its setup key, the code it accepts, and the setup it reveals. */
+export const ENROLMENT_TOTP_CSRF = 'fixture-csrf-enrolment-totp';
+export const ENROLMENT_TOTP_FAIL_CSRF = 'fixture-csrf-enrolment-totp-fail';
+export const ENROLMENT_TOTP_MALFORMED_CSRF = 'fixture-csrf-enrolment-totp-malformed';
+export const TOTP_SETUP_KEY = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+export const TOTP_CODE = '135790';
+export const TOTP_SETUP = Object.freeze({
+  setupKey: TOTP_SETUP_KEY,
+  otpauthUri: `otpauth://totp/Northwind:known%40example.com?secret=${TOTP_SETUP_KEY}&issuer=Northwind&digits=6&period=30`,
+  // A 21-module symbol's three finder patterns inside a 4-module quiet zone: drawn as the server draws, not a scannable code.
+  qr: {
+    size: 29,
+    path: [
+      [4, 4], [22, 4], [4, 22],
+    ]
+      .map(([x, y]) => `M${x} ${y}h7v1h-7zM${x} ${y + 6}h7v1h-7zM${x} ${y + 1}h1v5h-1zM${x + 6} ${y + 1}h1v5h-1zM${x + 2} ${y + 2}h3v3h-3z`)
+      .join(''),
+  },
+});
+
+const enrolmentTotp = (error = null, csrfToken = ENROLMENT_TOTP_CSRF) => ({
+  step: 'enrolment_totp',
+  stepVersion: 5,
+  expiresInSeconds: LIFE,
+  data: { tenant: 'Northwind', error },
+  csrfToken,
 });
 
 const passkeyRequired = (error = null, options = null) => passkey(error, options, PASSKEY_REQUIRED_CSRF, true);
@@ -538,6 +576,9 @@ const fixtures = {
   enrolment_code: JSON.stringify(enrolmentCode()),
   enrolment_choice: JSON.stringify(enrolmentChoice()),
   passkey_required: JSON.stringify(passkeyRequired()),
+  enrolment_totp: JSON.stringify(enrolmentTotp()),
+  enrolment_totp_reveal_failing: JSON.stringify(enrolmentTotp(null, ENROLMENT_TOTP_FAIL_CSRF)),
+  enrolment_totp_reveal_malformed: JSON.stringify(enrolmentTotp(null, ENROLMENT_TOTP_MALFORMED_CSRF)),
   recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
   recovery_codes_reveal_malformed: JSON.stringify(recoveryCodes(null, RECOVERY_MALFORMED_CSRF)),
   logout: JSON.stringify(logout()),
@@ -591,6 +632,7 @@ function answer(pathname, body, csrf, origin) {
     if (csrf === ENROLMENT_CODE_CSRF) return enrolmentCode();
     if (csrf === ENROLMENT_CHOICE_CSRF) return enrolmentChoice();
     if (csrf === PASSKEY_REQUIRED_CSRF) return passkeyRequired();
+    if (csrf === ENROLMENT_TOTP_CSRF || csrf === ENROLMENT_TOTP_FAIL_CSRF || csrf === ENROLMENT_TOTP_MALFORMED_CSRF) return enrolmentTotp(null, csrf);
     if (csrf === RECOVERY_CSRF || csrf === RECOVERY_FAIL_CSRF || csrf === RECOVERY_MALFORMED_CSRF) return recoveryCodes(null, csrf);
     if (csrf === SIGNUP_CSRF) return signup('new.user@example.com');
     if (csrf === VERIFY_CSRF) return verifyEmail();
@@ -670,7 +712,13 @@ function answer(pathname, body, csrf, origin) {
     case '/login/api/enrolment/email-code/resend':
       return enrolmentCode(null, null, true);
     case '/login/api/enrolment/choose':
+      if (body.method === 'totp') return enrolmentTotp();
       return body.method === 'passkey' ? passkeyRequired() : enrolmentChoice();
+    case '/login/api/enrolment/totp':
+      if (csrf === ENROLMENT_TOTP_MALFORMED_CSRF) return { setupKey: 'not a key', otpauthUri: TOTP_SETUP.otpauthUri, qr: { size: 29, path: '<script>' } };
+      return csrf === ENROLMENT_TOTP_CSRF ? { ...TOTP_SETUP, qr: { ...TOTP_SETUP.qr } } : login();
+    case '/login/api/enrolment/totp/confirm':
+      return body.code === TOTP_CODE ? recoveryCodes() : enrolmentTotp('code_incorrect');
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -691,7 +739,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two and Story 6.5a's three. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three and Story 6.5b's two. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -720,6 +768,8 @@ const API_PATHS = new Set([
   '/login/api/enrolment/email-code',
   '/login/api/enrolment/email-code/resend',
   '/login/api/enrolment/choose',
+  '/login/api/enrolment/totp',
+  '/login/api/enrolment/totp/confirm',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -729,7 +779,8 @@ const OK_FIXTURES = new Set([
   'forgot_password', 'reset_link_sent', 'reset_password', 'reset_link_expired', 'password_changed_login', 'password_changed_close',
   'logout', 'logout_redirect', 'logged_out', 'logged_out_redirect', 'set_password', 'setup_link_expired', 'blocked', 'passkey',
   'passkey_refusing', 'recovery_codes', 'recovery_codes_reveal_failing', 'recovery_codes_reveal_malformed', 'login_passkey_refusing',
-  'enrolment_code', 'enrolment_choice', 'passkey_required',
+  'enrolment_code', 'enrolment_choice', 'passkey_required', 'enrolment_totp', 'enrolment_totp_reveal_failing',
+  'enrolment_totp_reveal_malformed',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -760,7 +811,7 @@ const server = createServer((request, response) => {
               ? [LOGOUT_CSRF]
               : url.pathname === '/login/api/setup/complete'
                 ? [SETUP_CSRF]
-                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF, ENROLMENT_CODE_CSRF, ENROLMENT_CHOICE_CSRF, PASSKEY_REQUIRED_CSRF];
+                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF, ENROLMENT_CODE_CSRF, ENROLMENT_CHOICE_CSRF, PASSKEY_REQUIRED_CSRF, ENROLMENT_TOTP_CSRF, ENROLMENT_TOTP_FAIL_CSRF, ENROLMENT_TOTP_MALFORMED_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {
@@ -778,6 +829,10 @@ const server = createServer((request, response) => {
         return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
       }
       // Story 6.2: a key custody failure at the reveal, as Host.Hosted answers it.
+      // Story 6.5b: and at the authenticator app's setup.
+      if (url.pathname === '/login/api/enrolment/totp' && presented === ENROLMENT_TOTP_FAIL_CSRF) {
+        return json(503, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } });
+      }
       if (url.pathname === '/login/api/recovery-codes' && presented === RECOVERY_FAIL_CSRF) {
         return json(503, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } });
       }

@@ -35,6 +35,8 @@ public class RevealOnceRuleTests
         ("src/Gatekeep.Host.Admin/ApplicationSecretsApi.cs", "ApplicationSecretCreatedResponse"),
         // Story 6.2: a User's pending Recovery Codes, revealed by Hosted Login's /login/api/recovery-codes only, never in a page.
         ("src/Modules/Protocol/Contracts/StepResponse.cs", "RecoveryCodesReveal"),
+        // Story 6.5b: an authenticator app's setup key, otpauth URI and QR, revealed by /login/api/enrolment/totp only.
+        ("src/Modules/Protocol/Contracts/StepResponse.cs", "TotpSetupReveal"),
     ];
 
     /// <summary>Where one may be built: the handler that sends the reviewed response.</summary>
@@ -44,6 +46,8 @@ public class RevealOnceRuleTests
         "src/Modules/Directory/Core/DirectoryService.cs",
         // Story 6.2: the reveal of a User's pending Recovery Codes.
         "src/Modules/Protocol/Core/HostedRecoveryCodes.cs",
+        // Story 6.5b: the reveal of an authenticator app's setup.
+        "src/Modules/Protocol/Core/HostedTotpEnrolment.cs",
     ];
 
     /// <summary>Where it may be named for its schema only.</summary>

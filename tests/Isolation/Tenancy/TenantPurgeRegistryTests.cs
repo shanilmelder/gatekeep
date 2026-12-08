@@ -103,9 +103,9 @@ public sealed class TenantPurgeRegistryTests(PostgresFixture postgres)
         });
 
         // Identity's tables (Stories 4.6 and 4.7 added password_history, password_credential and one_time_token, Story 6.1
-        // webauthn_credential, Story 6.2 recovery_code), and Operations' job payload, whose purge runs last.
+        // webauthn_credential, Story 6.2 recovery_code, Story 6.5b totp_factor), and Operations' job payload, whose purge runs last.
         Assert.Equal(
-            ["job_payload", "user", "password_history", "password_credential", "webauthn_credential", "recovery_code", "one_time_token"],
+            ["job_payload", "user", "password_history", "password_credential", "webauthn_credential", "recovery_code", "totp_factor", "one_time_token"],
             await TenantSeeds.RowsLeftAsync(superuser, TenantA));
     }
 

@@ -67,7 +67,8 @@ public static class Fr48TriggerRegistry
     {
         ["password reset"] = Fr48Trigger.Covered("PasswordResetTests.A_completed_reset_ends_every_Session_and_Token_Family_of_the_User_and_starts_none"),
         ["password change"] = Fr48Trigger.Pending("16-4"),
-        ["Factor added"] = Fr48Trigger.Pending("16-5"),
+        // Story 6.5b: an authenticator app confirmed as a first Factor at sign-in; the self-service add is Story 16.5's.
+        ["Factor added"] = Fr48Trigger.Covered("TotpEnrolmentTests.A_confirmed_authenticator_app_ends_every_other_Session_of_the_User_and_continues"),
         ["Factor removed"] = Fr48Trigger.Pending("16-5"),
         // Story 6.1: a Passkey created from Hosted Login's offer after email verification; the self-service add is Story 16.5's.
         ["Passkey added"] = Fr48Trigger.Covered("PasskeyCreateTests.A_created_Passkey_ends_every_other_Session_of_the_User_keeps_the_acting_one_and_continues"),

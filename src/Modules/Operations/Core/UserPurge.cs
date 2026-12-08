@@ -72,6 +72,8 @@ internal static class UserPurge
         "webauthn_credential",
         // Story 6.2: a User's Recovery Codes.
         "recovery_code",
+        // Story 6.5b: a User's authenticator app.
+        "totp_factor",
         "user",
     ];
 

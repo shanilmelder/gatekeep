@@ -4,6 +4,7 @@ import {
   EmailVerifiedScreen,
   EnrolmentChoiceScreen,
   EnrolmentCodeScreen,
+  EnrolmentTotpScreen,
   ForgotPasswordScreen,
   GenericErrorScreen,
   LinkExpiredScreen,
@@ -22,6 +23,7 @@ import {
 } from '@gatekeep/hosted-screens';
 import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { LOGIN_PATH } from './navigate';
+import type { TotpSetup } from './api';
 import type { EnrolmentMethod, Step } from './step';
 
 /** The Tenant theme scope: the server's theme stylesheet sets its tokens under [data-gk-theme]. */
@@ -84,6 +86,8 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.enrolmentCodeTitle;
     case 'enrolment_choice':
       return messages.enrolmentChoiceTitle;
+    case 'enrolment_totp':
+      return messages.enrolmentTotpTitle;
   }
 }
 
@@ -169,6 +173,9 @@ export interface StepControls {
   onCodeContinue: () => void;
   onCodeResend: () => void;
   onChooseMethod: (method: EnrolmentMethod) => void;
+  /** Story 6.5b: "Scan with your app"'s setup, or null until it arrives, and its "Verify & continue". */
+  totpSetup: TotpSetup | null;
+  onTotpVerify: () => void;
   /** "Stay signed in" with no page to go back to: the confirmation becomes "You're still signed in.". */
   stayed: boolean;
   pending: boolean;
@@ -386,6 +393,18 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           pending={controls.pending}
         />
       );
+    case 'enrolment_totp':
+      return (
+        <EnrolmentTotpScreen
+          tenant={{ name: step.data.tenant }}
+          setup={controls.totpSetup}
+          code={controls.code}
+          onCodeChange={controls.onCodeChange}
+          onVerify={controls.onTotpVerify}
+          error={step.data.error === 'code_incorrect' ? messages.enrolmentTotpIncorrect : undefined}
+          pending={controls.pending}
+        />
+      );
     case 'redirect':
       // The page is leaving by a top-level GET: nothing to show meanwhile.
       return null;
@@ -409,7 +428,8 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
 
 /**
  * Whether the step shows a failed submit: a field error, "We haven't seen that yet", (Story 6.1) a passkey that didn't work,
- * (Story 6.2) Continue with the codes not confirmed saved, or (Story 6.5a) a wrong, expired or exhausted email code.
+ * (Story 6.2) Continue with the codes not confirmed saved, (Story 6.5a) a wrong, expired or exhausted email code, or
+ * (Story 6.5b) a wrong authenticator app code.
  */
 export function isFailed(step: Step): boolean {
   return (
@@ -422,7 +442,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'set_password' ||
       step.step === 'passkey' ||
       step.step === 'recovery_codes' ||
-      step.step === 'enrolment_code') &&
+      step.step === 'enrolment_code' ||
+      step.step === 'enrolment_totp') &&
     step.data.error !== null
   );
 }

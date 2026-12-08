@@ -272,6 +272,27 @@ export interface Messages {
   enrolmentChoiceBody: string;
   methodPasskeyTitle: string;
   methodPasskeySubtitle: string;
+  /** Story 6.5b: the Factor choice's authenticator app row: title and subtitle. */
+  methodTotpTitle: string;
+  methodTotpSubtitle: string;
+  /**
+   * "Scan with your app", an authenticator app's enrolment (Story 6.5b): heading, subtitle, the three numbered steps and their
+   * list's name, the QR's text alternative, the setup key's label and what its Copy copies, "Open in authenticator app", the
+   * setup still loading (a failed load shows Generic error instead), "Verify & continue", and a wrong code.
+   */
+  enrolmentTotpTitle: string;
+  enrolmentTotpBody: string;
+  enrolmentTotpStepsLabel: string;
+  enrolmentTotpStepScan: string;
+  enrolmentTotpStepKey: string;
+  enrolmentTotpStepCode: string;
+  enrolmentTotpQr: string;
+  enrolmentTotpSetupKey: string;
+  enrolmentTotpSetupKeyWhat: string;
+  enrolmentTotpOpenApp: string;
+  enrolmentTotpLoading: string;
+  enrolmentTotpVerify: string;
+  enrolmentTotpIncorrect: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1535,6 +1556,21 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   enrolmentChoiceBody: '{tenant} requires a second step at sign-in.',
   methodPasskeyTitle: 'Passkey',
   methodPasskeySubtitle: 'Recommended · phishing-resistant',
+  methodTotpTitle: 'Authenticator app',
+  methodTotpSubtitle: '6-digit codes',
+  enrolmentTotpTitle: 'Scan with your app',
+  enrolmentTotpBody: 'Use any authenticator app, then enter the code.',
+  enrolmentTotpStepsLabel: 'Steps',
+  enrolmentTotpStepScan: 'Open your authenticator app and scan the QR code.',
+  enrolmentTotpStepKey: "Can't scan it? Enter the setup key instead.",
+  enrolmentTotpStepCode: 'Enter the 6-digit code the app shows.',
+  enrolmentTotpQr: "QR code for your authenticator app. Can't scan it? Use the setup key below.",
+  enrolmentTotpSetupKey: 'Setup key',
+  enrolmentTotpSetupKeyWhat: 'setup key',
+  enrolmentTotpOpenApp: 'Open in authenticator app',
+  enrolmentTotpLoading: 'Loading your QR code…',
+  enrolmentTotpVerify: 'Verify & continue',
+  enrolmentTotpIncorrect: 'That code is incorrect.',
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

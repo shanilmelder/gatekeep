@@ -26,7 +26,8 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// <see cref="Authenticated"/> at first: a password sign-in records <see cref="EnrolmentCodeSent"/> after
 /// <see cref="Identifier"/>, a verified sign-up <see cref="EnrolmentChoice"/> after <see cref="Registered"/>, the confirmed code
 /// <see cref="EnrolmentChoice"/>, the chosen Passkey <see cref="PasskeyOffered"/>, and its creation <see cref="Authenticated"/>
-/// with <see cref="Passkey"/>.
+/// with <see cref="Passkey"/>. From Story 6.5b, a chosen authenticator app records <see cref="EnrolmentTotp"/>, and its confirmed
+/// code <see cref="Authenticated"/>.
 /// </summary>
 public static class SignInSteps
 {
@@ -83,6 +84,12 @@ public static class SignInSteps
     /// your account" until a method is chosen.
     /// </summary>
     public const string EnrolmentChoice = "enrolment_choice";
+
+    /// <summary>
+    /// Story 6.5b: an authenticator app was chosen at "Secure your account": the transaction holds a seed as ciphertext and stands
+    /// at "Scan with your app" until a correct code records <see cref="Authenticated"/>.
+    /// </summary>
+    public const string EnrolmentTotp = "enrolment_totp";
 }
 
 /// <summary>
@@ -104,6 +111,10 @@ public static class SignInSteps
 /// The User whose first-Factor enrolment the transaction holds in place of a Session (Story 6.5a), until the enrolled Passkey
 /// starts one; null otherwise.
 /// </param>
+/// <param name="TotpSeedCiphertext">
+/// The seed an authenticator app enrolment shows (Story 6.5b), as Transit ciphertext under the Tenant's <c>totp</c> key, until a
+/// correct code stores the factor; null otherwise. It prints no value.
+/// </param>
 public sealed record SignInTransaction(
     Guid Id,
     Guid ApplicationId,
@@ -119,7 +130,8 @@ public sealed record SignInTransaction(
     byte[]? PasskeyChallengeSha256 = null,
     DateTimeOffset? PasskeyChallengeExpiresAt = null,
     KeyCiphertext? RecoveryCodesCiphertext = null,
-    Guid? EnrollingUserId = null)
+    Guid? EnrollingUserId = null,
+    KeyCiphertext? TotpSeedCiphertext = null)
 {
     /// <summary>Whether <paramref name="step"/> has passed.</summary>
     public bool HasPassed(string step) => CompletedSteps.Contains(step, StringComparer.Ordinal);
@@ -148,7 +160,14 @@ public sealed record SignInTransaction(
 
     /// <summary>Whether it stands at "Secure your account" (Story 6.5a): the enrolment's method not yet chosen.</summary>
     public bool EnrolmentChoicePending =>
-        EnrolmentPending && HasPassed(SignInSteps.EnrolmentChoice) && !HasPassed(SignInSteps.PasskeyOffered);
+        EnrolmentPending && HasPassed(SignInSteps.EnrolmentChoice) && !HasPassed(SignInSteps.PasskeyOffered)
+        && !HasPassed(SignInSteps.EnrolmentTotp);
+
+    /// <summary>
+    /// Whether it stands at "Scan with your app" (Story 6.5b): an authenticator app chosen, its seed held, and no correct code yet.
+    /// </summary>
+    public bool EnrolmentTotpPending =>
+        EnrolmentPending && HasPassed(SignInSteps.EnrolmentTotp) && TotpSeedCiphertext is not null;
 
     /// <summary>
     /// Whether it stands at "Save your recovery codes" (Story 6.2): authenticated, with Recovery Codes issued and not yet

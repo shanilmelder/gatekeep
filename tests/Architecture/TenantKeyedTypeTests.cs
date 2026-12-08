@@ -192,6 +192,8 @@ public sealed class TenantKeyedTypeTests
         "Gatekeep.Modules.Protocol.Contracts.PasskeySignInLimits",
         // Story 6.5a: and wrong enrolment email codes and their resends.
         "Gatekeep.Modules.Protocol.Contracts.EmailCodeLimits",
+        // Story 6.5b: and wrong authenticator app codes.
+        "Gatekeep.Modules.Protocol.Contracts.TotpLimits",
         "Gatekeep.Modules.Notifications.Contracts.NotificationsContract",
     ];
 

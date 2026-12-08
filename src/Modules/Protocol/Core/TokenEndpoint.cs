@@ -54,8 +54,12 @@ internal sealed class TokenEndpointServices(
     IPasskeySignIn? passkeySignIn = null,
     PasskeySignInLimits? passkeySignInLimits = null,
     IEnrolment? enrolment = null,
-    EmailCodeLimits? emailCodeLimits = null)
+    EmailCodeLimits? emailCodeLimits = null,
+    TotpLimits? totpLimits = null)
 {
+    /// <summary>The limits Hosted Login's wrong authenticator app codes count under (Story 6.5b).</summary>
+    public TotpLimits TotpLimits { get; } = totpLimits ?? TotpLimits.Default;
+
     /// <summary>A first-Factor enrolment's email code and method choice (Story 6.5a).</summary>
     public IEnrolment Enrolment { get; } = enrolment ?? throw new ArgumentNullException(nameof(enrolment));
 

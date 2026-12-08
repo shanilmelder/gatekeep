@@ -244,7 +244,8 @@
           "Gatekeep.Modules.Tenancy": "[0.1.0, )",
           "Npgsql": "[10.0.3, )",
           "OpenIddict.Core": "[7.7.2, )",
-          "OpenIddict.Server.AspNetCore": "[7.7.2, )"
+          "OpenIddict.Server.AspNetCore": "[7.7.2, )",
+          "QRCoder": "[1.6.0, )"
         }
       },
       "gatekeep.modules.sessions": {
@@ -324,6 +325,12 @@
         "dependencies": {
           "OpenIddict.Abstractions": "7.7.2"
         }
+      },
+      "QRCoder": {
+        "type": "CentralTransitive",
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "XmPA81eo+oRxBuyVdswsSkTGTE1d3thfF11Z1PdD7oB56A6HU4G4AAOdySmGRMb/cljwlFTMWUtosGEnwpS6GA=="
       }
     }
   }

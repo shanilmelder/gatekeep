@@ -130,9 +130,9 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
         using var _ = codeStep;
         using var choice = await EnrolmentFlow.SubmitCodeAsync(browser, codeStep, EnrolmentFlow.CodeFor(host, user));
 
-        // "Secure your account", listing a Passkey only; the code is spent.
+        // "Secure your account", listing a Passkey and (Story 6.5b, allowed by default) an authenticator app; the code is spent.
         Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(choice));
-        Assert.Equal(["passkey"], SignUpFlow.Data(choice).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
+        Assert.Equal(["passkey", "totp"], SignUpFlow.Data(choice).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
         Assert.Equal(1L, await flow.RowsAsync("email_code", $"user_id = '{user}' AND consumed_at IS NOT NULL AND attempts = 0"));
 
         using var offer = await EnrolmentFlow.ChooseAsync(browser, choice, "passkey");
@@ -214,7 +214,7 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
 
         using var page = await browser.PageAsync();
         Assert.Equal(StepNames.EnrolmentChoice, SignUpFlow.Name(page));
-        Assert.Equal(["passkey"], SignUpFlow.Data(page).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
+        Assert.Equal(["passkey", "totp"], SignUpFlow.Data(page).GetProperty("methods").EnumerateArray().Select(m => m.GetString()));
     }
 
     [Fact]
