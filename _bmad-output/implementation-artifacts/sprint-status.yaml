@@ -185,7 +185,7 @@ development_status:
 
   epic-12: in-progress
   12-1-back-up-the-deployment: done
-  12-2-restore-a-deployment-onto-clean-hardware: backlog
+  12-2-restore-a-deployment-onto-clean-hardware: done
   12-3-reconcile-keys-and-end-stale-access-after-restore: backlog
   12-4-replay-revocations-after-restore: backlog
   12-5-sign-release-images: done
