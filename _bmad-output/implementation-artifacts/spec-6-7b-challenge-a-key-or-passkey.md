@@ -3,9 +3,9 @@ title: 'Story 6.7b: Challenge a security key or Passkey, and pick another method
 type: 'feature'
 created: '2026-12-08'
 baseline_revision: 'ddf80cc14e01d9c8ffb04256cfb9faa9aab6f887'
-status: 'in-progress'
-review_loop_iteration: 0
-followup_review_recommended: false
+status: 'done'
+review_loop_iteration: 1
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-7a-challenge-an-authenticator-app.md'
@@ -165,6 +165,39 @@ deferred: []
 
 ## Review Triage Log
 
+Four reviewers (Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignment); 41 findings, deduplicated to 30. None gives a Session before the second factor, or accepts another User's credential or the wrong kind. With 6.7a, all six of Story 6.7's acceptance criteria hold.
+
+- **Patched (20):**
+  - The Login Passkey challenge is cleared on entering MFA (EC1).
+  - The method is re-checked at Begin, Finish and Verify. A disallowed or removed method moves to the picker uncounted; no methods left refuses the transaction; `Current` never renders an empty picker or falls through to `mfa_totp` (BH3, BH4, EC2, EC6, EC7).
+  - Exhaustion refuses choose and options too, and shows at render (IA1, BH8, EC4).
+  - A step race answers the current step instead of a 500 (BH2).
+  - Choose no longer extends `expires_at` (BH8).
+  - A zero-length user handle is treated as absent (BH6, EC5).
+  - The `inFlight` guard on choose (BH9).
+  - The stub's `mfa_totp_other` wrong-code answer (VG12).
+  - New or widened tests:
+    - owner and kind filters behind an always-verifying fake (VG1);
+    - Passkey at Login under Always (VG2);
+    - the picker hides a held disallowed method (VG3);
+    - per-method and Tenant limits (VG4);
+    - the sign-up path (VG5);
+    - rotation for both kinds (VG6);
+    - Blocked between options and assertion (VG7);
+    - the browser `passkey_failed` and exhausted copy, plus axe on key-only (VG8).
+- **Deferred (3):**
+  - Per-method wording for the exhausted message: "…or use another method" while every method is refused (IA4, EC4).
+  - Re-fetching stale prefetched options without losing the click's user activation in Safari (BH9).
+  - The client showing the 400 `method_unavailable` answer, and other endpoints leaving the MFA challenge alone (VG9, VG11).
+- **Rejected (7):**
+  - The stale challenge copy (BH1): `FindAsync` already locks the transaction FOR UPDATE.
+  - Not counting refusals over a rotated challenge (EC3): counting is the safer default, and only two tabs on one sign-in trigger it.
+  - Choosing an unavailable method gets a 400 (EC8): as specified.
+  - A null choose with one method (IA3): reveals nothing.
+  - The challenge consumed after the exhaustion check (IA2): every later finish is refused anyway.
+  - Null transports (BH5): the column is `NOT NULL DEFAULT '{}'`.
+  - `LockCredential` filters (BH7): verified as `user_id` and `kind`, and now proved by VG1's test.
+
 ## Design Notes
 
 - **Non-discoverable assertion:** a security key registered with `residentKey: discouraged` returns no user handle, so the Login path's mandatory handle check can't apply. Here the User is already known from `mfa_user_id`, and the credential set is fixed by `allowCredentials` and re-checked server-side.
@@ -177,3 +210,40 @@ deferred: []
 - None locally: CI is the only test run.
 - Build in Docker: `dotnet build Gatekeep.slnx` (test projects included), then `pnpm -r build`.
 - Regenerate the audit catalogue if events change.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Under MFA Always, every User the enrolment gate lets through is now challenged after the password, or after sign-up's Continue or verification link.
+- **First challenge:** the strongest method they hold that the Tenant allows: Passkey, then security key, then authenticator app.
+- **Picker:** "Try another method" (shown only with two or more methods) opens "Choose another method", which lists only those methods. An unheld or disallowed choice answers 400 `method_unavailable`.
+- **WebAuthn challenges:**
+  - The security key and Passkey challenges are non-discoverable assertions over only the User's credentials of that kind.
+  - A key needs presence but not user verification; a Passkey needs verification.
+  - The user handle is optional but must match when sent.
+  - The credential is locked as the User's own of that kind, and the signature counter is advanced by compare-and-set.
+- **Failures:**
+  - Failures write `authentication.mfa.failed` and share 6.7a's five-per-transaction cap. At the cap every MFA route refuses, the picker and options included.
+  - Each method has its own limits (`signin.mfa_security_key.*`, `signin.mfa_passkey.*`).
+- **Changes mid-challenge:** a method disallowed or removed mid-challenge moves the User to the picker uncounted, or back to Login when none remain.
+- **Completion:** shared with 6.7a: amr `["pwd","mfa"]`, the Session rotated.
+- **Unchanged:** Passkey sign-in at Login. No migration.
+
+**Files changed:**
+- **Kernel and adapter:** `IWebAuthnVerifier` (assertion scope) and `Fido2WebAuthnVerifier`.
+- **`src/Modules/Identity/**`:** held methods, credentials by kind, the second-factor lock.
+- **`src/Modules/Authentication/**`:** the generalised `MfaChallengeGate`, choose, WebAuthn begin and finish, shared completion, statuses, and `RecordMfa` clearing the Login challenge.
+- **`src/Modules/Protocol/**`:** `HostedMfaChallenge` (choose and four WebAuthn routes), `Current`, limits, step responses, Session reuse.
+- **Frontend:** `MfaChoiceScreen`, `MfaSecurityKeyScreen`, `MfaPasskeyScreen`, the link on `MfaTotpScreen`, `webauthn.ts`, wiring, copy.
+- **Tests:**
+  - New: `MfaWebAuthnChallengeTests`; `Fido2AdapterTests` cases; canary `protocol.mfa_security_key`; browser cases in `hosted-enrolment.spec.ts`.
+  - Updated: `MfaChallengeTests`, `EnrolmentGateTests` and `SecurityKeyEnrolmentTests`.
+  - Pins: routes, cross-Tenant, `screens-props-only`, step-server stubs.
+- **Docs:** `docs/threat-model.md` T-11, which closes the 6.7a residual.
+
+**CI:**
+- Run 48058264777 was cancelled when the fixes were pushed. Every job it had finished passed.
+- Run 48064070470 is green on every job.
+
+**Follow-up review recommended:** this is the security-critical second factor for every User under Always, and it changed the WebAuthn adapter.

@@ -565,3 +565,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7a-challenge-an-authenticator-app.md`
   summary: Under Always, refuse refresh of token families whose amr lacks mfa, and carry the Passkey offer and Recovery Codes check through a sign-up that meets the challenge.
   evidence: Story 6.7a review (EC3, EC11).
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-7b-challenge-a-key-or-passkey.md`
+  summary: Give the MFA exhausted answer its own wording per method. Once the five failures are shared, "or use another method" points nowhere.
+  evidence: Story 6.7b review (IA4, EC4). The key and Passkey screens reuse the enrolment code's exhausted message.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-7b-challenge-a-key-or-passkey.md`
+  summary: Refresh prefetched WebAuthn options before they expire, so the sheet opens without awaiting the network after the click (Safari user activation).
+  evidence: Story 6.7b review (BH9). A stale cache awaits options before navigator.credentials.get; the uncounted failed error shows instead.
