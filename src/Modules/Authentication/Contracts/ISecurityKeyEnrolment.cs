@@ -56,8 +56,9 @@ public sealed record SecurityKeyEnrolmentResult(
 /// (<see cref="SignInTransaction.EnrolmentSecurityKeyPending"/>), each call one command in the caller's Tenant context. The
 /// registration is a second factor's: a cross-platform authenticator, no resident key and user verification discouraged, so user
 /// presence is what it proves. The Relying Party is always the caller's, from the resolved Tenant. A challenge is 32 random bytes,
-/// stored only as its SHA-256 in the Passkey offer's columns, for 5 minutes; a new one replaces it, and a finish consumes it
-/// whatever its result. The credential is stored as a security key because the User chose one, never from its flags, and a
+/// stored only as its SHA-256 in the Passkey offer's columns, for 5 minutes; a new one replaces it, and a finish that answers
+/// the step (enrolled, already registered or failed) consumes it. On Blocked, Unavailable or a key custody failure the caller
+/// commits nothing, so the clearing rolls back with the rest. The credential is stored as a security key because the User chose one, never from its flags, and a
 /// security key never signs in on its own.
 /// </summary>
 public interface ISecurityKeyEnrolment
@@ -65,6 +66,8 @@ public interface ISecurityKeyEnrolment
     /// <summary>
     /// The creation options for the User the transaction holds: a security key's selection, the User's existing credentials
     /// excluded, and a fresh challenge stored in place of any earlier one. Null, writing nothing, when the User no longer exists.
+    /// It doesn't ask whether the Tenant still allows security keys: the caller runs <see cref="IEnrolment.WithdrawDisallowedAsync"/>
+    /// first, as Hosted Login's handler does, and calls this only when that returned null.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the step. Nothing is written.</exception>
     [StateChanging]
@@ -79,7 +82,8 @@ public interface ISecurityKeyEnrolment
     /// <see cref="AuthenticationEvents.SignInSucceeded"/>, every other Session and Token Family of the User revoked for a
     /// credential change, the security notice queued, and a first enrolment's Recovery Codes issued; the transaction records
     /// <see cref="SignInSteps.Authenticated"/> with the Session in place of its enrolling User. A null <paramref name="attestation"/>
-    /// is a response the caller couldn't read: refused, its challenge consumed all the same.
+    /// is a response the caller couldn't read: refused, its challenge consumed all the same. The challenge's clearing is part of
+    /// the caller's command, so it is kept only when the caller commits: on Blocked, Unavailable or a key custody failure it isn't.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the step. Nothing is written.</exception>
     /// <exception cref="Gatekeep.Kernel.Secrets.KeyCustodyException">The first Recovery Codes couldn't be issued. Nothing is kept.</exception>

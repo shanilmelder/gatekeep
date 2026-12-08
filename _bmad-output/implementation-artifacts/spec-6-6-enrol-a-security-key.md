@@ -10,7 +10,14 @@ context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-5b-enrol-an-authenticator-app.md'
 warnings: ['oversized']
-deferred: []
+deferred:
+  - summary: >-
+      No way back from "Use your security key" to the Factor choice, and a browser without WebAuthn gets "That key didn't work."
+    evidence: |-
+      The choice is made once per transaction (as 6.5a/6.5b's deferred items); a User without a key waits for the transaction to expire or restarts sign-in.
+    location: >-
+      packages/hosted-screens/src/EnrolmentSecurityKeyScreen.tsx
+    severity: medium
 ---
 
 <intent-contract>
@@ -126,6 +133,30 @@ deferred: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+### 2026-12-08 — Review pass
+- verdicts: 20 findings — high 0, medium 4, low 13, false 3, maybe-false 0 (2 verification-gap gaps taken as filed)
+- findings:
+  - `[low]` `[reject]` IA: a signed-in User adding a key (and Tenants on Never) isn't built — self-service add is Story 16.5 in the epic; this story's setup screen is first-Factor enrolment.
+  - `[false]` `[reject]` IA: the UI is tested only against the step-server stub — the established split (HTTP Isolation tests against the real host plus the browser spec on the stub), as 6.5b.
+  - `[low]` `[reject]` IA: no browser test renders the choice with security keys disallowed — the client draws the server's list, which the Isolation test pins; a stub variant adds a fixture for a path the client doesn't branch on.
+  - `[false]` `[reject]` IA: other first-factor paths not tested for a disallowed-Factor holder — the gate runs only in the password and signup paths (6.5a), both reached through `RequiresAsync`, which the tests drive.
+  - `[false]` `[reject]` IA: notification only checked as a queued job — delivery is the notifications job's own suite; every enrolment story checks the job.
+  - `[medium]` `[patch]` VG1: no test that a security key registration without user presence is refused — `AttestationTweaks.UserPresent` plus adapter and Hosted refusal rows.
+  - `[medium]` `[patch]` VG2: "a Passkey always counts" untested with both Factors disallowed — gate test added.
+  - `[low]` `[reject]` EC1: the options prefetch can race a fast click, replacing the challenge — the same pattern as the Passkey offer's prefetch; needs a click within the prefetch's round trip, and the fix adds in-flight promise state.
+  - `[low]` `[reject]` EC2: on Blocked/Unavailable/custody failure the challenge clear rolls back — replay needs the browser's own attestation for this origin and challenge within 5 minutes after the hold lifts; committing in a separate scope adds a branch for a negligible case. The docs are corrected under EC3.
+  - `[low]` `[patch]` EC3: the "consumed whatever its outcome" claim is wrong for those outcomes — wording narrowed in the contract and T-11.
+  - `[low]` `[reject]` BH1: "already set up" for another User's credential ID reveals the ID exists in the Tenant — credential IDs are random and never shown to other Users, and the spec's Always section maps a Duplicate to `security_key_registered`; the fix edits this build's spec.
+  - `[low]` `[patch]` BH2: `BeginAsync` doesn't check the allowance itself — the precondition is stated in its contract doc.
+  - `[low]` `[patch]` BH3: the client accepts any `authenticatorAttachment` string — only null, `platform` or `cross-platform` read.
+  - `[low]` `[patch]` BH4: no Origin/CSRF refusal test on the new endpoints — added.
+  - `[medium]` `[patch]` BH5: presence untested (as VG1) — same fix.
+  - `[low]` `[patch]` BH6: until 6.7 a key holder signs in with the password alone — stated as a T-11 residual risk.
+  - `[low]` `[patch]` BH7: the gate change for TOTP and the left-behind rows aren't written down — T-11 updated.
+  - `[medium]` `[defer]` BH8: no way back from "Use your security key", and an unsupported browser gets "That key didn't work." — the back path is the existing 6.5a/6.5b deferral; the intent's Never excludes it here.
+  - `[low]` `[patch]` BH9: deleted-at-finish branch untested — test added; the `Missing` branch is the same race one step later, and the expired-and-blocked ordering answers `security_key_failed`, which leaks nothing.
+  - `[low]` `[patch]` BH10: T-11's test list incomplete — completed; T-12's FR-48 count needs no change, as this story moves no trigger ("Factor added" was Covered by 6.5b).
 
 ## Design Notes
 

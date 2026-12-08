@@ -61,6 +61,26 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
         Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
     }
 
+    [Fact]
+    public async Task Under_Always_a_Passkey_counts_with_every_Factor_disallowed()
+    {
+        // Story 6.6: a Passkey satisfies Always on its own, whatever the Tenant allows of the other Factors.
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        var (user, _) = await flow.AddPasswordUserAsync(Email);
+        await EnrolmentFlow.AddPasskeyRowAsync(flow, user);
+        await EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+        await flow.Database.ExecuteAsync(
+            $"UPDATE tenant_settings SET mfa_security_key_allowed = false, mfa_totp_allowed = false WHERE tenant_id = '{flow.TenantA}'");
+        await using var host = await flow.StartHostAsync();
+
+        var (_, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email);
+        using var _ = step;
+
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
+        Assert.Equal(0L, await flow.RowsAsync("email_code"));
+        Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

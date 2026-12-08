@@ -178,6 +178,25 @@ public sealed class Fido2AdapterTests
     }
 
     [Fact]
+    public async Task A_security_key_without_user_presence_is_refused()
+    {
+        using var authenticator = new SoftwareAuthenticator();
+
+        // With user verification discouraged, presence is the one gesture a security key proves: without it, nothing verifies.
+        var absent = await FinishAsync(
+            Fido2WebAuthn.Create(),
+            Admin,
+            RandomNumberGenerator.GetBytes(32),
+            authenticator,
+            Admin.Id,
+            Admin.Origin,
+            new AttestationTweaks { UserVerified = false, UserPresent = false },
+            use: WebAuthnCredentialUse.SecurityKey);
+
+        Assert.Equal(WebAuthnRefusal.UserNotVerified, absent.Refusal);
+    }
+
+    [Fact]
     public void Begin_sends_each_excluded_credential_with_its_transports()
     {
         var id = RandomNumberGenerator.GetBytes(16);

@@ -52,7 +52,7 @@ function creationOptions(options: PasskeyCreationOptions): PublicKeyCredentialCr
       // Story 6.6: a security key's options steer the browser to a roaming authenticator.
       ...(options.authenticatorSelection.authenticatorAttachment === undefined
         ? {}
-        : { authenticatorAttachment: options.authenticatorSelection.authenticatorAttachment as AuthenticatorAttachment }),
+        : { authenticatorAttachment: options.authenticatorSelection.authenticatorAttachment }),
     },
     excludeCredentials: options.excludeCredentials.map((c) => ({
       type: 'public-key',

@@ -167,7 +167,7 @@ export interface PasskeyCreationOptions {
   timeout: number;
   attestation: string;
   /** Story 6.6: a security key's selection also names `authenticatorAttachment` (`cross-platform`); a Passkey's doesn't. */
-  authenticatorSelection: { residentKey: string; userVerification: string; authenticatorAttachment?: string };
+  authenticatorSelection: { residentKey: string; userVerification: string; authenticatorAttachment?: 'platform' | 'cross-platform' };
   excludeCredentials: { type: string; id: string; transports: string[] }[];
 }
 
@@ -428,11 +428,15 @@ const readPasskeyOptions = (value: unknown): PasskeyCreationOptions | undefined 
   const attestation = text(value.attestation);
   const residentKey = text(authenticatorSelection.residentKey);
   const userVerification = text(authenticatorSelection.userVerification);
-  // Story 6.6: absent or null for a Passkey; a security key's names its attachment.
+  // Story 6.6: absent or null for a Passkey; a security key's names its attachment, one of WebAuthn's two. Anything else is
+  // unreadable.
+  const rawAttachment = authenticatorSelection.authenticatorAttachment;
   const attachment =
-    authenticatorSelection.authenticatorAttachment === undefined || authenticatorSelection.authenticatorAttachment === null
+    rawAttachment === undefined || rawAttachment === null
       ? null
-      : text(authenticatorSelection.authenticatorAttachment);
+      : rawAttachment === 'platform' || rawAttachment === 'cross-platform'
+        ? rawAttachment
+        : undefined;
   const timeout = typeof value.timeout === 'number' && Number.isInteger(value.timeout) && value.timeout > 0 ? value.timeout : undefined;
   const params = Array.isArray(value.pubKeyCredParams)
     ? value.pubKeyCredParams.every((p) => isRecord(p) && p.type === 'public-key' && typeof p.alg === 'number' && Number.isInteger(p.alg))

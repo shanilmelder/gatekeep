@@ -24,6 +24,9 @@ internal sealed record AttestationTweaks
     /// <summary>Whether the UV flag is set.</summary>
     public bool UserVerified { get; init; } = true;
 
+    /// <summary>Whether the UP flag is set (Story 6.6): a security key's one gesture proof.</summary>
+    public bool UserPresent { get; init; } = true;
+
     /// <summary>The client data's challenge, base64url, when not the options' own.</summary>
     public string? Challenge { get; init; }
 
@@ -199,7 +202,8 @@ internal sealed class SoftwareAuthenticator : IDisposable
     {
         tweaks ??= new AttestationTweaks();
         var clientData = ClientData(tweaks.Type ?? "webauthn.create", tweaks.Challenge ?? challenge, tweaks.Origin ?? origin, tweaks.CrossOrigin, tweaks.TopOrigin);
-        var attestationObject = AttestationObject(rpId, tweaks.UserVerified, tweaks.Algorithm, Backup(tweaks.BackupEligible, tweaks.BackedUp));
+        var attestationObject = AttestationObject(
+            rpId, tweaks.UserVerified, tweaks.Algorithm, Backup(tweaks.BackupEligible, tweaks.BackedUp), tweaks.UserPresent);
         var id = Base64Url.EncodeToString(CredentialId);
         return JsonSerializer.Serialize(new
         {
@@ -244,7 +248,7 @@ internal sealed class SoftwareAuthenticator : IDisposable
     public void Dispose() => _key.Dispose();
 
     /// <summary>{ "fmt": "none", "attStmt": {}, "authData": … }, keys in CTAP canonical order.</summary>
-    private byte[] AttestationObject(string rpId, bool userVerified, int algorithm, byte backup)
+    private byte[] AttestationObject(string rpId, bool userVerified, int algorithm, byte backup, bool userPresent = true)
     {
         var cbor = new List<byte> { 0xA3 };
         Text(cbor, "fmt");
@@ -252,15 +256,15 @@ internal sealed class SoftwareAuthenticator : IDisposable
         Text(cbor, "attStmt");
         cbor.Add(0xA0);
         Text(cbor, "authData");
-        Bytes(cbor, AuthenticatorData(rpId, userVerified, algorithm, backup));
+        Bytes(cbor, AuthenticatorData(rpId, userVerified, algorithm, backup, userPresent));
         return [.. cbor];
     }
 
-    private byte[] AuthenticatorData(string rpId, bool userVerified, int algorithm, byte backup)
+    private byte[] AuthenticatorData(string rpId, bool userVerified, int algorithm, byte backup, bool userPresent)
     {
         var data = new List<byte>();
         data.AddRange(SHA256.HashData(Encoding.UTF8.GetBytes(rpId)));
-        data.Add((byte)(UserPresent | AttestedCredentialData | (userVerified ? UserVerifiedFlag : 0) | backup));
+        data.Add((byte)((userPresent ? UserPresent : 0) | AttestedCredentialData | (userVerified ? UserVerifiedFlag : 0) | backup));
         data.AddRange([0, 0, 0, 0]);
 
         // The AAGUID is big-endian, as its RFC 4122 bytes.

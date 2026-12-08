@@ -220,6 +220,7 @@ public sealed class SecurityKeyEnrolmentTests(PostgresFixture postgres, OpenBaoF
     [InlineData("challenge")]
     [InlineData("type")]
     [InlineData("algorithm")]
+    [InlineData("presence")]
     [InlineData("malformed")]
     [InlineData("expired")]
     public async Task A_refused_key_answers_security_key_failed_and_stores_nothing(string refusal)
@@ -245,6 +246,7 @@ public sealed class SecurityKeyEnrolmentTests(PostgresFixture postgres, OpenBaoF
             "challenge" => authenticator.Attest(data, browser.Http.Origin, Touched with { Challenge = Base64Url.EncodeToString(new byte[32]) }),
             "type" => authenticator.Attest(data, browser.Http.Origin, Touched with { Type = "webauthn.get" }),
             "algorithm" => authenticator.Attest(data, browser.Http.Origin, Touched with { Algorithm = -35 }),
+            "presence" => authenticator.Attest(data, browser.Http.Origin, Touched with { UserPresent = false }),
             "expired" => authenticator.Attest(data, browser.Http.Origin, Touched),
             _ => """{"id":"AA","rawId":"AA","type":"public-key","response":{"clientDataJSON":"","attestationObject":""}}""",
         };
@@ -384,6 +386,60 @@ public sealed class SecurityKeyEnrolmentTests(PostgresFixture postgres, OpenBaoF
 
         Assert.Equal(StepNames.Blocked, SignUpFlow.Name(blocked));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "passkey_challenge_sha256 IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task A_User_deleted_before_the_key_gets_Blocked_account_and_nothing_is_kept()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        var (browser, options) = await SecurityKeyFlow.ToOptionsAsync(flow, host, user, Email, HostA);
+        using var _ = options;
+        using var authenticator = new SoftwareAuthenticator();
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE tenant_id = '{flow.TenantA}' AND id = '{user}'");
+
+        using var blocked = await SecurityKeyFlow.RegisterAsync(
+            browser, options, authenticator.Attest(SecurityKeyFlow.Options(options), browser.Http.Origin, Touched));
+
+        Assert.Equal(StepNames.Blocked, SignUpFlow.Name(blocked));
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
+        Assert.Equal(0L, await flow.RowsAsync("webauthn_credential"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.Equal(0L, await flow.EventsAsync(AddedEvent));
+        // Nothing is kept, the challenge's clearing included.
+        Assert.Equal(1L, await flow.RowsAsync(
+            "signin_transaction", $"enrolling_user_id = '{user}' AND passkey_challenge_sha256 IS NOT NULL AND NOT ('authenticated' = ANY (completed_steps))"));
+    }
+
+    [Fact]
+    public async Task A_wrong_Origin_or_CSRF_token_is_refused_before_anything_is_read()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        var (browser, step) = await SecurityKeyFlow.ToStepAsync(flow, host, user, Email, HostA);
+        using var _ = step;
+        using var authenticator = new SoftwareAuthenticator();
+        var credential = JsonDocument.Parse(authenticator.Attest(HostA, Base64Url.EncodeToString(new byte[32]), browser.Http.Origin, Touched)).RootElement.Clone();
+        var before = await EnrolmentFlow.TransactionAsync(flow);
+
+        foreach (var path in new[] { ProtocolContract.EnrolmentSecurityKeyOptionsPath, ProtocolContract.EnrolmentSecurityKeyPath })
+        {
+            using (var origin = await browser.Http.PostAsync(
+                path, new { stepVersion = SignUpBrowser.Version(step), credential }, SignUpBrowser.Csrf(step), "https://evil.example"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, origin.StatusCode);
+            }
+
+            using (var csrf = await browser.Http.PostAsync(path, new { stepVersion = SignUpBrowser.Version(step), credential }, "wrong"))
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, csrf.StatusCode);
+            }
+        }
+
+        Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "passkey_challenge_sha256 IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("webauthn_credential"));
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
     }
 
     [Fact]
