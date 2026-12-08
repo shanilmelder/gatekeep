@@ -168,7 +168,8 @@ internal static class SignInStepResponses
     public const string InvalidRequest = "invalid_request";
 
     /// <summary>
-    /// The transaction's current step, from the steps it records as passed: (Story 6.5a) while an enrolment holds its User,
+    /// The transaction's current step, from the steps it records as passed: (Story 6.7a) while an MFA challenge holds its User,
+    /// "Enter your code"; (Story 6.5a) while an enrolment holds its User,
     /// "Confirm it's your email" with <paramref name="attemptsLeft"/>, then "Secure your account" with <paramref name="methods"/>
     /// (Story 6.5b: the Tenant's, else the Passkey alone), then (Story 6.5b) "Scan with your app" or (Story 6.6) "Use your security
     /// key"; (Story 6.1) the Passkey offer
@@ -198,6 +199,13 @@ internal static class SignInStepResponses
         IReadOnlyList<string>? methods = null)
     {
         var expiresIn = ExpiresIn(transaction.ExpiresAt, now);
+
+        // Story 6.7a: a second-factor challenge holds its User with no Session: "Enter your code" until a correct one, never the
+        // redirect.
+        if (transaction.MfaPending)
+        {
+            return StepResponse.MfaTotp(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), error);
+        }
 
         // Story 6.5a: an enrolment holds its User with no Session: the email code, then the method choice, then the method's
         // enrolment, a required Passkey offer.
@@ -346,13 +354,15 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         }
 
         // A reusable Session: live, fresh enough for prompt=login and max_age, and (Story 4.12) started through a Connection
-        // enabled for this Application, or through none. Its idle expiry is touched, unaudited. Otherwise Login, as prompt=login
-        // asks: the Session isn't revoked, and the new sign-in rotates it.
+        // enabled for this Application, or through none. Story 6.7a: a Session whose authentication included no second factor
+        // (amr "mfa") only for a User the MFA challenge wouldn't hold. Its idle expiry is touched, unaudited. Otherwise Login, as
+        // prompt=login asks: the Session isn't revoked, and the new sign-in rotates it.
         if (SignInCookies.Read(http, ProtocolContract.SessionCookie) is { } presented
             && await services.Sessions.FindLiveAsync(context, presented, cancellationToken) is { } live
             && AuthorizeEndpoint.IsFreshEnough(live.AuthTime, request.AuthenticatedSince, request.ExactFreshness)
             && (live.ConnectionId is not { } connectionId
                 || await services.Directory.IsConnectionEnabledForApplicationAsync(context, request.ApplicationId, connectionId, cancellationToken))
+            && await SatisfiesMfaPolicyAsync(context, live.UserId, live.Amr, cancellationToken)
             && await services.Sessions.TouchAsync(context, live.SessionId, cancellationToken))
         {
             return new AuthorizationSignInOutcome(
@@ -364,6 +374,21 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         SignInCookies.SetTransaction(http, started.Binding);
         return new AuthorizationSignInOutcome(AuthorizationSignInKind.Login);
     }
+
+    /// <summary>
+    /// Whether <paramref name="userId"/>'s Session, authenticated by <paramref name="amr"/>, may be reused under the context
+    /// Tenant's MFA policy (Story 6.7a): when its methods include a second factor (<see cref="MfaAmr"/>), as a challenge, an
+    /// enrolment or a Passkey sign-in records, or when the MFA challenge wouldn't hold the User (under Never, or under Always
+    /// for a User holding no authenticator app the Tenant allows), the same question sign-in asks. Never with no Tenant.
+    /// </summary>
+    private async Task<bool> SatisfiesMfaPolicyAsync(
+        CommandContext context, Guid userId, IReadOnlyList<string> amr, CancellationToken cancellationToken) =>
+        context.TenantId is not null
+        && (amr.Contains(MfaAmr, StringComparer.Ordinal)
+            || !await services.MfaChallenge.ChallengesAsync(context, userId, cancellationToken));
+
+    /// <summary>The RFC 8176 method a Session's authentication records when it included a second factor.</summary>
+    private const string MfaAmr = "mfa";
 
     /// <summary>
     /// A resume: the cookie's transaction must be this Application's, authenticated, unexpired and not completed, the
@@ -379,10 +404,10 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
         var transaction = binding is null ? null : await services.Authentication.FindAsync(context, binding, cancellationToken);
 
         // Story 6.1: a resume can't skip the Passkey offer, nor (Story 6.2) unconfirmed Recovery Codes, nor (Story 6.5a) a
-        // pending enrolment, which has no Session. The transaction stays bound, and the browser goes back to Login, which shows
-        // the step until it is done.
+        // pending enrolment, nor (Story 6.7a) a pending MFA challenge, which have no Session. The transaction stays bound, and the
+        // browser goes back to Login, which shows the step until it is done.
         if (transaction is { CompletedAt: null }
-            && (transaction.EnrolmentPending || transaction.PasskeyOfferPending || transaction.RecoveryCodesPending)
+            && (transaction.EnrolmentPending || transaction.MfaPending || transaction.PasskeyOfferPending || transaction.RecoveryCodesPending)
             && transaction.ApplicationId == request.ApplicationId
             && !transaction.IsExpiredAt(services.Time.GetUtcNow()))
         {
@@ -393,6 +418,7 @@ internal sealed class HostedAuthorizationSignIn(TokenEndpointServices services) 
 
         if (transaction is null
             || transaction.EnrolmentPending
+            || transaction.MfaPending
             || transaction.PasskeyOfferPending
             || transaction.RecoveryCodesPending
             || transaction.CompletedAt is not null
@@ -522,6 +548,9 @@ internal static partial class LoginEndpoints
         // Story 6.6: a security key's creation options and its registration.
         endpoints.MapPost(ProtocolContract.EnrolmentSecurityKeyOptionsPath, (RequestDelegate)EnrolmentSecurityKeyOptionsAsync);
         endpoints.MapPost(ProtocolContract.EnrolmentSecurityKeyPath, (RequestDelegate)EnrolmentSecurityKeyAsync);
+
+        // Story 6.7a: sign-in's authenticator app challenge.
+        endpoints.MapPost(ProtocolContract.MfaTotpPath, (RequestDelegate)MfaTotpAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -1228,6 +1257,15 @@ internal static partial class LoginEndpoints
                         email));
                 return;
 
+            case SignUpStatus.MfaRequired:
+                // Story 6.7a: the Tenant's MFA policy sends the User to their authenticator app's code, with no Session or cookie.
+                await scope.CommitAsync(login.Cancellation);
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK,
+                    StepResponse.MfaTotp(
+                        login.Tenant.Name, result.StepVersion, SignInStepResponses.ExpiresIn(result.ExpiresAt, now), SignInCsrf.Derive(binding)));
+                return;
+
             case SignUpStatus.Authenticated when result.Session is { } session:
                 await scope.CommitAsync(login.Cancellation);
                 SignInCookies.SetSession(http, session.Token, session.AbsoluteExpiresAt, login.Services.Time.GetUtcNow());
@@ -1324,6 +1362,15 @@ internal static partial class LoginEndpoints
                         SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
                         SignInCsrf.Derive(binding),
                         transaction.Identifier));
+                return;
+
+            case SignInStatus.MfaRequired:
+                // Story 6.7a: the Tenant's MFA policy sends the User to their authenticator app's code, with no Session or cookie.
+                await scope.CommitAsync(login.Cancellation);
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK,
+                    StepResponse.MfaTotp(
+                        login.Tenant.Name, result.StepVersion, SignInStepResponses.ExpiresIn(result.ExpiresAt, now), SignInCsrf.Derive(binding)));
                 return;
 
             case SignInStatus.Authenticated when result.Session is { } session:
@@ -1508,6 +1555,20 @@ internal static partial class LoginEndpoints
             return;
         }
 
+        if (continued.MfaRequired)
+        {
+            // Story 6.7a: the Tenant's MFA policy sends the User to their authenticator app's code, with no Session or cookie.
+            await scope.CommitAsync(login.Cancellation);
+            await login.AnswerAsync(
+                StatusCodes.Status200OK,
+                StepResponse.MfaTotp(
+                    login.Tenant.Name,
+                    continued.StepVersion,
+                    SignInStepResponses.ExpiresIn(continued.ExpiresAt, login.Services.Time.GetUtcNow()),
+                    SignInCsrf.Derive(binding)));
+            return;
+        }
+
         if (continued.Session is not { } session)
         {
             await login.AnswerCurrentAsync(context, transaction, binding, VerifyEmailErrors.NotVerifiedYet);
@@ -1585,9 +1646,9 @@ internal static partial class LoginEndpoints
             // Story 5.4: the email is verified, but an Admin blocked the User: no Session, Blocked account.
             step = StepResponse.Blocked(login.Tenant.Name);
         }
-        else if (verification.EnrolmentRequired && transaction is not null)
+        else if ((verification.EnrolmentRequired || verification.MfaRequired) && transaction is not null)
         {
-            // Story 6.5a: no Session yet. Continue goes to Login, which shows "Secure your account".
+            // Story 6.5a: no Session yet. Continue goes to Login, which shows "Secure your account", or (Story 6.7a) "Enter your code".
             step = StepResponse.EmailVerified(login.Tenant.Name, ProtocolContract.LoginPath);
         }
         else if (verification.Session is { } session && transaction is not null)

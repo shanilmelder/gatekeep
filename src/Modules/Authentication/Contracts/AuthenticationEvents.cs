@@ -117,4 +117,15 @@ public static class AuthenticationEvents
         "A one-time email code was spent by too many wrong attempts. Anonymous; the target is the User.",
         AuditOutcome.Failure,
         TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a second-factor code at sign-in's MFA challenge is refused (Story 6.7a): a wrong six-digit authenticator app
+    /// code, or one already used, alike. Actor and target are the User the challenge holds; it holds no code, seed or step. Input
+    /// that isn't a code writes nothing.
+    /// </summary>
+    public static readonly AuditEventDefinition MfaFailed = new(
+        new AuditTypeCode("authentication.mfa.failed"),
+        "A User's second-factor code at the MFA challenge was wrong or already used. The User is Actor and target; no code.",
+        AuditOutcome.Failure,
+        TenantLogClass.SignIn);
 }

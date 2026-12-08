@@ -556,3 +556,12 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-enrol-a-security-key.md`
   summary: Add a way back from "Use your security key" (and "Scan with your app", the required Passkey offer) to the Factor choice, and tell a browser without WebAuthn apart from a key that failed.
   evidence: Story 6.6 review (BH8), as Stories 6.5a and 6.5b deferred. The choice is made once per transaction, so a User without a key waits for it to expire or restarts sign-in.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-7a-challenge-an-authenticator-app.md`
+  summary: Count wrong second-factor codes per User across transactions, and stop the Tenant-wide TOTP bucket refusing a right code before it is checked.
+  evidence: Story 6.7a review (BH1, BH2, EC1). Only per source, per Tenant and (after review) five per transaction are counted, so one actor can use up the Tenant bucket for everyone. Epic 10's backoff.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-7a-challenge-an-authenticator-app.md`
+  summary: At the challenge, re-check the Tenant's MFA policy and allowance and that the factor still exists, and give an undecryptable seed a way out.
+  evidence: Story 6.7a review (BH7, BH8, EC4, EC5, EC12). A factor deleted mid-challenge leaves the User answering code_incorrect until the transaction expires. 6.7b's picker and later factor removal stories.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-7a-challenge-an-authenticator-app.md`
+  summary: Under Always, refuse refresh of token families whose amr lacks mfa, and carry the Passkey offer and Recovery Codes check through a sign-up that meets the challenge.
+  evidence: Story 6.7a review (EC3, EC11).

@@ -102,7 +102,8 @@ public sealed class EnrolmentGateTests(PostgresFixture postgres, OpenBaoFixture 
 
         if (totpAllowed)
         {
-            Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
+            // Story 6.7a: an allowed authenticator app is challenged, not enrolled again.
+            Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(step));
             Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));
             return;
         }

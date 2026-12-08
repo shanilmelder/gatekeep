@@ -89,6 +89,9 @@ export const ENROLMENT_TOTP_CONFIRM_PATH = '/login/api/enrolment/totp/confirm';
 export const ENROLMENT_SECURITY_KEY_OPTIONS_PATH = '/login/api/enrolment/security-key/options';
 export const ENROLMENT_SECURITY_KEY_PATH = '/login/api/enrolment/security-key';
 
+/** Story 6.7a: "Verify" at "Enter your code", the authenticator app challenge after the password. */
+export const MFA_TOTP_PATH = '/login/api/mfa/totp';
+
 /** Story 6.5b: a setup key's shape (RFC 4648 Base32, uppercase, unpadded) and a QR path's (only moves, lines and closes). */
 const SETUP_KEY = /^[A-Z2-7]{16,128}$/;
 const QR_PATH = /^[Mhvz0-9 -]+$/;
@@ -134,7 +137,8 @@ type ApiPath =
   | typeof ENROLMENT_TOTP_PATH
   | typeof ENROLMENT_TOTP_CONFIRM_PATH
   | typeof ENROLMENT_SECURITY_KEY_OPTIONS_PATH
-  | typeof ENROLMENT_SECURITY_KEY_PATH;
+  | typeof ENROLMENT_SECURITY_KEY_PATH
+  | typeof MFA_TOTP_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -359,6 +363,11 @@ export async function postEnrolmentTotpReveal(stepVersion: number, csrfToken: st
 /** Story 6.5b: "Verify & continue" at "Scan with your app": the code as typed, its whitespace already stripped. */
 export function postEnrolmentTotpConfirm(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
   return post(ENROLMENT_TOTP_CONFIRM_PATH, { stepVersion, code }, csrfToken, tenant);
+}
+
+/** Story 6.7a: "Verify" at "Enter your code": the code as typed, its whitespace already stripped. */
+export function postMfaTotp(stepVersion: number, code: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(MFA_TOTP_PATH, { stepVersion, code }, csrfToken, tenant);
 }
 
 /** Story 6.6: "Use security key"'s options, at the step's version. The answer is the step carrying them, or another step. */

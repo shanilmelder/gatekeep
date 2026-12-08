@@ -33,6 +33,7 @@ internal static partial class LogCatalogue
         new("authentication.email_code.failed", AuditOutcome.Failure, "A one-time email code was spent by too many wrong attempts. Anonymous; the target is the User."),
         new("authentication.email_code.sent", AuditOutcome.Success, "A one-time email code was issued and its email queued. Anonymous; the target is the User. The code isn't in the event."),
         new("authentication.enrolment.required", AuditOutcome.Success, "The Tenant's MFA policy sent a User with no Passkey or Factor to enrol one before any Session. The User is Actor and target."),
+        new("authentication.mfa.failed", AuditOutcome.Failure, "A User's second-factor code at the MFA challenge was wrong or already used. The User is Actor and target; no code."),
         new("authentication.passkey_signin.failed", AuditOutcome.Failure, "A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User."),
         new("authentication.passkey_signin.succeeded", AuditOutcome.Success, "A User signed in with a Passkey at Hosted Login, and a Session started. The User is Actor and target."),
         new("authentication.signin.failed", AuditOutcome.Failure, "A password sign-in at Hosted Login failed. Anonymous; the target is the User when the account exists."),

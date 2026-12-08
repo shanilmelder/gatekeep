@@ -12,7 +12,9 @@
 // copy, a roaming virtual authenticator with no resident key or user verification answering a security key's options (which
 // carry `authenticatorAttachment`) and going on to "Save your recovery codes", a cancelled sheet staying with no error, the
 // browser's excluded-credential answer and the server's both showing "This key is already set up.", and any other failure
-// "That key didn't work. Try again.".
+// "That key didn't work. Try again.". Story 6.7a: "Enter your code", the authenticator app challenge after the password: its
+// copy and `code-input`, an empty field sending nothing, a wrong code showing "That code is incorrect.", a code over the limit
+// the limited answer, and the right one following the redirect.
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type CDPSession, type Page, type Request } from '@playwright/test';
@@ -58,6 +60,9 @@ const text = {
   notNow: 'Not now',
   failed: "That passkey didn't work. Try again or use another method.",
   recoveryCodesTitle: 'Save your recovery codes',
+  mfaTitle: 'Enter your code',
+  mfaBody: 'Enter the 6-digit code from your authenticator app.',
+  mfaVerify: 'Verify',
   genericErrorTitle: 'Something went wrong',
 };
 
@@ -77,6 +82,8 @@ const TOTP_SETUP_KEY = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 const TOTP_CODE = '135790';
 const SECURITY_KEY_CSRF = 'fixture-csrf-security-key';
 const SECURITY_KEY_CHALLENGE = Buffer.alloc(32, 8).toString('base64url');
+const MFA_TOTP_CSRF = 'fixture-csrf-mfa-totp';
+const MFA_CODE = '246802';
 
 const card = (page: Page) => page.locator('[data-hosted-card]');
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -682,6 +689,70 @@ for (const scheme of ['light', 'dark'] as const) {
       await field.press('Enter');
       expect((await right).postDataJSON()).toEqual({ stepVersion: 5, code: TOTP_CODE });
       await expect(heading(page)).toHaveText(text.recoveryCodesTitle);
+    });
+  });
+
+  test.describe(`The authenticator app challenge in ${scheme}`, () => {
+    test.use({ colorScheme: scheme });
+
+    test('The card: its copy, the code field and Verify', async ({ page }) => {
+      const seen = fetches(page);
+      const response = await open(page, 'mfa_totp');
+      expect(response.status()).toBe(200);
+
+      await expect(heading(page)).toHaveText(text.mfaTitle);
+      await expect(card(page)).toContainText(text.mfaBody);
+      const field = codeField(page);
+      await expect(field).toHaveValue('');
+      await expect(field).toHaveAttribute('inputmode', 'numeric');
+      await expect(field).toHaveAttribute('autocomplete', 'one-time-code');
+      await expect(card(page).getByRole('button', { name: text.mfaVerify, exact: true })).toBeVisible();
+      await expect(page).toHaveTitle(`${text.mfaTitle} – ${TENANT}`);
+      // Nothing is asked for as it shows: the challenge reveals nothing.
+      expect(seen).toEqual([]);
+      await expectAxe(page);
+    });
+
+    test('A wrong code shows "That code is incorrect."; the right one follows the redirect', async ({ page }) => {
+      await open(page, 'mfa_totp');
+      const seen = fetches(page);
+      const verify = card(page).getByRole('button', { name: text.mfaVerify, exact: true });
+
+      // An empty field sends nothing.
+      await verify.click();
+      await page.waitForTimeout(300);
+      expect(seen).toEqual([]);
+
+      const field = codeField(page);
+      await field.fill('123456');
+      const wrong = apiPost(page, '/login/api/mfa/totp');
+      await verify.click();
+      const request = await wrong;
+      expect(request.postDataJSON()).toEqual({ stepVersion: 3, code: '123456' });
+      expect(request.headers()['x-gatekeep-csrf']).toBe(MFA_TOTP_CSRF);
+
+      await expect(field).toHaveAccessibleDescription(text.totpIncorrect);
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await expect(field).toHaveValue('');
+      await expect(page).toHaveTitle(`Error: ${text.mfaTitle} – ${TENANT}`);
+      await expectAxe(page);
+
+      await field.fill(MFA_CODE);
+      const right = apiPost(page, '/login/api/mfa/totp');
+      await field.press('Enter');
+      expect((await right).postDataJSON()).toEqual({ stepVersion: 3, code: MFA_CODE });
+      await page.waitForURL((url) => url.pathname === '/login/' && url.searchParams.get('fixture') === 'generic_error');
+      await expect(heading(page)).toHaveText(text.genericErrorTitle);
+    });
+
+    test('A code over the limit shows the limited answer', async ({ page }) => {
+      await open(page, 'mfa_totp');
+      await codeField(page).fill(LIMITED_CODE);
+      const limited = page.waitForResponse((response) => isApi('/login/api/mfa/totp')(response.request()));
+      await card(page).getByRole('button', { name: text.mfaVerify, exact: true }).click();
+      expect((await limited).status()).toBe(429);
+      await expect(heading(page)).toHaveText(text.genericErrorTitle);
+      await expectAxe(page);
     });
   });
 }

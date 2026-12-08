@@ -213,6 +213,13 @@ public static class ProtocolContract
     /// </summary>
     public const string EnrolmentSecurityKeyPath = "/login/api/enrolment/security-key";
 
+    /// <summary>
+    /// "Verify" at "Enter your code", sign-in's authenticator app challenge (Story 6.7a): <c>{stepVersion, code}</c>, answered with
+    /// the redirect once the code is right and unused, its Session cookie set, else the step again with <c>code_incorrect</c>.
+    /// Wrong codes count under <see cref="TotpLimits"/>, as an enrolment's do.
+    /// </summary>
+    public const string MfaTotpPath = "/login/api/mfa/totp";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 

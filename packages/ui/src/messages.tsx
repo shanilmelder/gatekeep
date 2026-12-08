@@ -305,6 +305,13 @@ export interface Messages {
   enrolmentTotpLoading: string;
   enrolmentTotpVerify: string;
   enrolmentTotpIncorrect: string;
+  /**
+   * "Enter your code", the authenticator app challenge after the password (Story 6.7a): heading, subtitle and "Verify". A wrong,
+   * reused or malformed code shows `enrolmentTotpIncorrect`, "That code is incorrect.".
+   */
+  mfaTotpTitle: string;
+  mfaTotpBody: string;
+  mfaTotpVerify: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1590,6 +1597,9 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   enrolmentTotpLoading: 'Loading your QR code…',
   enrolmentTotpVerify: 'Verify & continue',
   enrolmentTotpIncorrect: 'That code is incorrect.',
+  mfaTotpTitle: 'Enter your code',
+  mfaTotpBody: 'Enter the 6-digit code from your authenticator app.',
+  mfaTotpVerify: 'Verify',
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

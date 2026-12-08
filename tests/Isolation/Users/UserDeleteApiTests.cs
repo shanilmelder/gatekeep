@@ -40,7 +40,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     private const string Purge = "identity.user.purge";
 
     /// <summary>The User's rows as <see cref="CountsAsync"/> counts them, once <see cref="SeedEverythingAsync"/> has run.</summary>
-    private const string Everything = "2/1/1/4/1/1/1/1/8/1/1/1";
+    private const string Everything = "2/1/1/5/1/1/1/1/8/1/1/1";
 
     private const string Nothing = "0/0/0/0/0/0/0/0/0/0/0/0";
 
@@ -634,6 +634,9 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
             INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, enrolling_user_id)
             VALUES ('{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object('seed', '{user}'),
                     now(), now() + interval '10 minutes', '{user}');
+            INSERT INTO signin_transaction (tenant_id, id, application_id, binding_hash, parameters, created_at, expires_at, mfa_user_id)
+            VALUES ('{tenant}', gen_random_uuid(), '{application}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), jsonb_build_object('seed', '{user}'),
+                    now(), now() + interval '10 minutes', '{user}');
             INSERT INTO email_code (tenant_id, id, user_id, purpose, transaction_id, code_hmac, key_version, created_at, expires_at)
             VALUES ('{tenant}', gen_random_uuid(), '{user}', 'enrolment', gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 1,
                     now(), now() + interval '10 minutes');
@@ -660,7 +663,8 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     /// <summary>
     /// The User's tokens (by family or subject), families, Sessions, sign-in transactions (by their seed mark), links,
     /// passwords, password history, Passkeys, (Story 6.2) Recovery Codes, (Story 6.5a) email codes, (Story 6.5b) authenticator
-    /// apps and its own row, counted, as <c>t/a/s/x/o/p/h/w/r/e/f/u</c>. From Story 6.5a one of the transactions holds the User for enrolment.
+    /// apps and its own row, counted, as <c>t/a/s/x/o/p/h/w/r/e/f/u</c>. From Story 6.5a one of the transactions holds the User for enrolment,
+    /// and from Story 6.7a another holds them only at an MFA challenge (<c>mfa_user_id</c>).
     /// </summary>
     private static Task<string> CountsAsync(AdminHost host, Guid tenant, Guid user) =>
         host.ScalarAsync<string>($"""

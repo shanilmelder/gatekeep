@@ -28,7 +28,8 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// <see cref="EnrolmentChoice"/>, the chosen Passkey <see cref="PasskeyOffered"/>, and its creation <see cref="Authenticated"/>
 /// with <see cref="Passkey"/>. From Story 6.5b, a chosen authenticator app records <see cref="EnrolmentTotp"/>, and its confirmed
 /// code <see cref="Authenticated"/>. From Story 6.6, a chosen security key records <see cref="EnrolmentSecurityKey"/>, and its
-/// registered key <see cref="Authenticated"/>.
+/// registered key <see cref="Authenticated"/>. From Story 6.7a, under Always, a User who holds an authenticator app the Tenant
+/// allows records <see cref="MfaTotp"/> in place of <see cref="Authenticated"/>, and its correct code <see cref="Authenticated"/>.
 /// </summary>
 public static class SignInSteps
 {
@@ -97,6 +98,13 @@ public static class SignInSteps
     /// registered key records <see cref="Authenticated"/>. Its pending challenge is the Passkey offer's columns', as the step decides.
     /// </summary>
     public const string EnrolmentSecurityKey = "enrolment_security_key";
+
+    /// <summary>
+    /// Story 6.7a: under an MFA policy of Always, the first factor of a User who holds an authenticator app the Tenant allows: no
+    /// Session, and the transaction holds the User (<see cref="SignInTransaction.MfaUserId"/>) and stands at "Enter your code" until
+    /// a correct, unused code records <see cref="Authenticated"/>.
+    /// </summary>
+    public const string MfaTotp = "mfa_totp";
 }
 
 /// <summary>
@@ -125,6 +133,10 @@ public static class SignInSteps
 /// The seed an authenticator app enrolment shows (Story 6.5b), as Transit ciphertext under the Tenant's <c>totp</c> key, until a
 /// correct code stores the factor; null otherwise. It prints no value.
 /// </param>
+/// <param name="MfaUserId">
+/// The User whose second-factor challenge the transaction holds in place of a Session (Story 6.7a), until a correct code starts
+/// one; null otherwise. Apart from <paramref name="EnrollingUserId"/>, so a challenged User never reaches an enrolment step.
+/// </param>
 public sealed record SignInTransaction(
     Guid Id,
     Guid ApplicationId,
@@ -141,7 +153,8 @@ public sealed record SignInTransaction(
     DateTimeOffset? PasskeyChallengeExpiresAt = null,
     KeyCiphertext? RecoveryCodesCiphertext = null,
     Guid? EnrollingUserId = null,
-    KeyCiphertext? TotpSeedCiphertext = null)
+    KeyCiphertext? TotpSeedCiphertext = null,
+    Guid? MfaUserId = null)
 {
     /// <summary>Whether <paramref name="step"/> has passed.</summary>
     public bool HasPassed(string step) => CompletedSteps.Contains(step, StringComparer.Ordinal);
@@ -184,6 +197,12 @@ public sealed record SignInTransaction(
     /// challenge, if any, is a security key registration's.
     /// </summary>
     public bool EnrolmentSecurityKeyPending => EnrolmentPending && HasPassed(SignInSteps.EnrolmentSecurityKey);
+
+    /// <summary>
+    /// Whether it holds a second-factor challenge (Story 6.7a): the first factor passed under Always, the User held in place of a
+    /// Session, and no correct code yet. Until then it stands at "Enter your code", and nothing completes the authorization request.
+    /// </summary>
+    public bool MfaPending => MfaUserId is not null && !HasPassed(SignInSteps.Authenticated);
 
     /// <summary>
     /// Whether it stands at "Save your recovery codes" (Story 6.2): authenticated, with Recovery Codes issued and not yet

@@ -332,6 +332,8 @@ internal static class CanaryFlows
         new("protocol.totp_enrolment", [], TotpEnrolmentAsync),
         // Story 6.6: a security key as that first Factor: the choice, the key's options and its registration.
         new("protocol.security_key_enrolment", [], SecurityKeyEnrolmentAsync),
+        // Story 6.7a: the MFA challenge after a password sign-in under Always: an authenticator app's code starts the Session.
+        new("protocol.mfa_totp", [], MfaTotpChallengeAsync),
         // Story 4.11: a password reset, its link and the new password, through Hosted Login's own routes.
         new("protocol.password_reset", [], PasswordResetAsync),
         // Story 4.13: RP-Initiated Logout, its confirmation and "Log out", through the end-session endpoint and Hosted Login.
@@ -2773,6 +2775,79 @@ internal static class CanaryFlows
         Assert.False(alone.IsMatch(captured.Text), "The TOTP code reached the Hosted log.");
         Assert.False(alone.IsMatch(responses.ToString()), "The TOTP code reached a Hosted Login response.");
         Assert.Equal(1L, await flow.CountAsync($"SELECT count(*) FROM totp_factor WHERE tenant_id = '{flow.TenantA}' AND user_id = '{user}'"));
+    }
+
+    /// <summary>
+    /// Story 6.7a: a password sign-in under Always for a User who holds an authenticator app, and "Enter your code", through
+    /// Hosted Login's own routes, the clock held mid-step. The seed (as hex and as its setup key) is planted: no log line, audit
+    /// row, job payload or table holds either, the database only the seed's Transit ciphertext. The 6-digit codes are checked
+    /// directly. Failing, a wrong code comes first, answered <c>code_incorrect</c> and logged as authentication.mfa.failed.
+    /// </summary>
+    private static async Task MfaTotpChallengeAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const string hostA = "canary-a.mfa.test";
+        const string hostB = "canary-b.mfa.test";
+        const string email = "canary.mfa@example.test";
+
+        var flow = await Identity.SignUpFlow.CreateAsync(context.Postgres, context.Bao, hostA, hostB);
+        run.Database = flow.Database.Name;
+        run.Plant("role-password", PostgresFixture.Password);
+        run.Plant("client-secret", flow.Flow.ClientA.Secret);
+        var password = run.Plant("mfa-password");
+        var (user, _) = await flow.AddPasswordUserAsync(email, await Gatekeep.Modules.Authentication.Contracts.AuthenticationContract.HashPasswordAsync(
+            new Gatekeep.Kernel.Secrets.Secret<string>(password.Value)));
+        await Identity.EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+
+        var captured = new CapturedConsole();
+        var responses = new StringBuilder();
+        var time = new Identity.MidStepTime();
+        string code;
+        await using (var host = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, time: time, logging: logging =>
+        {
+            logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
+            logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
+            logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
+        }))
+        {
+            var seed = await Identity.MfaFlow.AddFactorAsync(flow, host, user);
+            run.Plant("totp-setup-key", Identity.Totp.Base32(seed));
+            run.Plant("totp-seed", Convert.ToHexStringLower(seed));
+            code = Identity.Totp.Compute(seed, time.Step);
+
+            var browser = await flow.BeginAsync(host, hostA);
+            using var step = await browser.IdentifyAsync(email);
+            using var challenge = await browser.LogInAsync(step, password.Value);
+            responses.AppendLine(challenge.RootElement.GetRawText());
+            Assert.Equal("mfa_totp", challenge.RootElement.GetProperty("step").GetString());
+
+            var current = challenge;
+            if (failing)
+            {
+                current = await Identity.MfaFlow.VerifyAsync(browser, challenge, Identity.TotpFlow.Wrong(seed, time.Step));
+                responses.AppendLine(current.RootElement.GetRawText());
+                Assert.Equal("code_incorrect", current.RootElement.GetProperty("data").GetProperty("error").GetString());
+            }
+
+            using var redirect = await Identity.MfaFlow.VerifyAsync(browser, current, code);
+            responses.AppendLine(redirect.RootElement.GetRawText());
+            Assert.Equal("redirect", redirect.RootElement.GetProperty("step").GetString());
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
+            if (!ReferenceEquals(current, challenge))
+            {
+                current.Dispose();
+            }
+        }
+
+        run.Capture("mfa challenge responses", responses.ToString());
+        run.Capture("Hosted log", captured.Text);
+        Assert.Contains("login/api/mfa/totp", captured.Text, StringComparison.Ordinal);
+        // Only the right code is scanned for: the fixed wrong one is too generic a string to mean a leak.
+        var alone = new Regex($"(?<![0-9]){code}(?![0-9])");
+        Assert.False(alone.IsMatch(captured.Text), "A TOTP code reached the Hosted log.");
+        Assert.False(alone.IsMatch(responses.ToString()), "A TOTP code reached a Hosted Login response.");
+
+        Assert.Equal(failing ? 1L : 0L, await flow.EventsAsync(Identity.MfaFlow.FailedEvent));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd','mfa']::text[]"));
     }
 
     /// <summary>

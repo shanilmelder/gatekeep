@@ -27,6 +27,27 @@ internal sealed partial class TotpFactors(IAuditAppender audit, IKeyCustody? cus
         ON CONFLICT (tenant_id, user_id) DO NOTHING
         """;
 
+    private const string SelectHolds =
+        "SELECT EXISTS (SELECT 1 FROM totp_factor WHERE tenant_id = @tenant_id AND user_id = @user_id)";
+
+    // Story 6.7a: the User's factor, locked until the caller's transaction ends, so two codes for it are checked one after the
+    // other. FOR UPDATE needs gk_hosted's UPDATE on some column, which it holds (last_used_step, last_used_at).
+    private const string LockFactor =
+        """
+        SELECT id, seed_ciphertext, last_used_step FROM totp_factor
+        WHERE tenant_id = @tenant_id AND user_id = @user_id
+        FOR UPDATE
+        """;
+
+    // A compare-and-set on the last used step that was checked against; the row lock makes a miss defence in depth only.
+    private const string RecordUsed =
+        """
+        UPDATE totp_factor
+        SET last_used_step = @step, last_used_at = clock_timestamp()
+        WHERE tenant_id = @tenant_id AND id = @id AND last_used_step IS NOT DISTINCT FROM CAST(@stored AS bigint)
+          AND (last_used_step IS NULL OR last_used_step < @step)
+        """;
+
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
 
     public async Task<KeyCiphertext> NewSeedAsync(CommandContext context, CancellationToken cancellationToken)
@@ -130,6 +151,76 @@ internal sealed partial class TotpFactors(IAuditAppender audit, IKeyCustody? cus
             detail: null,
             cancellationToken);
         return TotpFactorAddStatus.Added;
+    }
+
+    public async Task<bool> HoldsAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        var tenantId = TenantOf(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = SelectHolds;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "user_id", userId);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    public async Task<long?> UseAsync(
+        CommandContext context, Guid userId, Secret<string> code, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var tenantId = TenantOf(context);
+
+        Guid id;
+        KeyCiphertext ciphertext;
+        long? stored;
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = LockFactor;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "user_id", userId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return null;
+            }
+
+            id = reader.GetGuid(0);
+            ciphertext = new KeyCiphertext(reader.GetString(1));
+            stored = reader.IsDBNull(2) ? null : reader.GetInt64(2);
+        }
+
+        // Decrypted only for the check; the seed's buffer is zeroed whatever the outcome.
+        var seed = await DecryptSeedAsync(context, ciphertext, cancellationToken);
+        var matched = seed.Use(bytes =>
+        {
+            try
+            {
+                return code.Use(value => TotpCodes.Match(bytes, value, now, stored));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+        });
+        if (matched is not { } step)
+        {
+            return null;
+        }
+
+        // An operational write, with no audit event: the sign-in's own event records the use.
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = RecordUsed;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "id", id);
+            Add(command, "stored", stored);
+            Add(command, "step", step);
+            if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            {
+                return null;
+            }
+        }
+
+        return step;
     }
 
     /// <summary>The key version a ciphertext the tables accept was made with, or null for one they would refuse.</summary>

@@ -37,3 +37,5 @@ export { EnrolmentCodeScreen, type EnrolmentCodeScreenProps } from './EnrolmentC
 export { EnrolmentTotpScreen, type EnrolmentTotpScreenProps, type TotpSetupView } from './EnrolmentTotpScreen';
 // Story 6.6: "Use your security key", a security key's enrolment.
 export { EnrolmentSecurityKeyScreen, type EnrolmentSecurityKeyScreenProps } from './EnrolmentSecurityKeyScreen';
+// Story 6.7a: "Enter your code", the authenticator app challenge after the password.
+export { MfaTotpScreen, type MfaTotpScreenProps } from './MfaTotpScreen';

@@ -373,7 +373,7 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
     }
 
     [Fact]
-    public async Task Under_Always_a_User_who_holds_an_authenticator_app_signs_in_with_no_enrolment()
+    public async Task Under_Always_a_User_who_holds_an_authenticator_app_is_challenged_with_no_enrolment()
     {
         var (flow, user) = await SetUpAsync();
         await flow.Database.ExecuteAsync(
@@ -384,7 +384,8 @@ public sealed class TotpEnrolmentTests(PostgresFixture postgres, OpenBaoFixture 
         var (_, step) = await EnrolmentFlow.PasswordAsync(flow, host, Email, HostA);
         using var _ = step;
 
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(step));
+        // Story 6.7a: the authenticator app's challenge follows, never an enrolment.
+        Assert.Equal(StepNames.MfaTotp, SignUpFlow.Name(step));
         Assert.Equal(0L, await flow.RowsAsync("email_code"));
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "enrolling_user_id IS NOT NULL"));
         Assert.Equal(0L, await flow.EventsAsync(EnrolmentFlow.RequiredEvent));

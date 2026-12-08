@@ -66,7 +66,7 @@ internal sealed class AuthenticationPurge : ITenantPurge
 
     /// <summary>
     /// Story 5.5 (AD-30): every sign-in transaction of the given deleted Users: one whose sign-up made one of them, (Story 6.5a)
-    /// one whose enrolment holds one of them, and their email codes, one that
+    /// one whose enrolment holds one of them, and their email codes, (Story 6.7a) one whose MFA challenge holds one of them, one that
     /// authenticated one of <paramref name="sessionIds"/> (their Sessions, which Sessions read before deleting them), and one
     /// whose identifier is one of <paramref name="emails"/>, compared case-insensitively. Identity and Sessions name them, so
     /// this reads nothing of their tables. A second run deletes nothing.
@@ -106,6 +106,7 @@ internal sealed class AuthenticationPurge : ITenantPurge
             WHERE tenant_id = @tenant_id
               AND (signup_user_id = ANY (@user_ids)
                    OR enrolling_user_id = ANY (@user_ids)
+                   OR mfa_user_id = ANY (@user_ids)
                    OR authenticated_session_id = ANY (@session_ids)
                    OR lower(identifier) IN (SELECT lower(e) FROM unnest(@identifiers) AS e))
             """;

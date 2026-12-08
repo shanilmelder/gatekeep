@@ -213,6 +213,12 @@ export interface EnrolmentTotpData {
   error: string | null;
 }
 
+/** "Enter your code"'s props (Story 6.7a): the MFA challenge's error code, or null. */
+export interface MfaTotpData {
+  tenant: string;
+  error: string | null;
+}
+
 /**
  * "Use your security key"'s props (Story 6.6): an error's code, or null, and the creation options when the step answers "Use
  * security key"'s options request, or null when it only shows the card.
@@ -270,6 +276,7 @@ export type Step = StepMeta &
     | { step: 'enrolment_choice'; data: EnrolmentChoiceData }
     | { step: 'enrolment_totp'; data: EnrolmentTotpData }
     | { step: 'enrolment_security_key'; data: EnrolmentSecurityKeyData }
+    | { step: 'mfa_totp'; data: MfaTotpData }
   );
 
 type StepName = Step['step'];
@@ -374,6 +381,9 @@ export const ENROLMENT_METHODS: readonly EnrolmentMethod[] = Object.freeze(['pas
 
 /** "Scan with your app"'s error codes (Story 6.5b): a wrong code. */
 export const ENROLMENT_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect']);
+
+/** "Enter your code"'s error codes (Story 6.7a): a wrong, reused or malformed code, alike, or the challenge's last wrong code. */
+export const MFA_TOTP_ERRORS: readonly string[] = Object.freeze(['code_incorrect', 'code_attempts_exhausted']);
 
 /** "Use your security key"'s error codes (Story 6.6): a key already set up, or any other refusal. */
 export const ENROLMENT_SECURITY_KEY_ERRORS: readonly string[] = Object.freeze(['security_key_registered', 'security_key_failed']);
@@ -637,6 +647,12 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
   enrolment_totp: (data, meta) => {
     const tenant = text(data.tenant);
     const error = knownCode(data.error, ENROLMENT_TOTP_ERRORS);
+    return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error };
+  },
+  // Story 6.7a: the authenticator app challenge after the password, on the live transaction.
+  mfa_totp: (data, meta) => {
+    const tenant = text(data.tenant);
+    const error = knownCode(data.error, MFA_TOTP_ERRORS);
     return tenant === undefined || error === undefined || !live(meta) ? undefined : { tenant, error };
   },
   // Story 6.6: "Use your security key", on the live transaction, with its options when it answers their request.
