@@ -2,7 +2,8 @@
 title: 'Story 6.7a: Challenge an authenticator app at sign-in'
 type: 'feature'
 created: '2026-12-08'
-status: 'ready-for-dev'
+baseline_revision: '36b7fda5f727ddd9b9db20776a543432793f6662'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
