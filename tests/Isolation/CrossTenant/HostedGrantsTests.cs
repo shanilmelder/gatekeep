@@ -7,7 +7,8 @@ namespace Gatekeep.Tests.Isolation.CrossTenant;
 /// <summary>
 /// Story 1.31 (AD-2, FR-8, FR-42): the public host's database role, read from the migrated
 /// database's own privilege functions, never from the registry alone. <c>gk_hosted</c> has no
-/// <c>SELECT</c> on any <c>admin*</c>, <c>tenant_role</c> or <c>deployment_*</c> table, and no
+/// <c>SELECT</c> on any <c>admin*</c>, <c>tenant_role</c> or <c>deployment_*</c> table but the restore gate's
+/// <c>deployment_restore</c> (Story 12.2), which holds no Admin or Tenant data and which every host must read, and no
 /// <c>INSERT</c>, <c>UPDATE</c>, <c>DELETE</c> or <c>TRUNCATE</c>, at table or column level, on any
 /// table the registry marks <see cref="TableUse.Configuration"/>. The registry itself grants it no
 /// write there either.
@@ -84,11 +85,11 @@ public sealed class HostedGrantsTests(PostgresFixture postgres)
     {
         // The spec's classification (Story 1.31): every other table is runtime state. Story 4.4 adds email_provider, Story 4.5
         // email_template, Story 4.6 connection, Story 4.12 application_connection, Story 5.6 role and role_permission, Story 5.7
-        // user_role.
+        // user_role, Story 12.2 deployment_restore.
         Assert.Equal(
             [
                 "admin", "admin_credential", "admin_enrolment", "admin_recovery_code", "api", "api_grant", "application", "application_connection", "bootstrap_state", "client_secret",
-                "connection", "email_provider", "email_template", "migration_history", "permission", "protection_key_wrap", "role", "role_permission", "signing_key", "tenant",
+                "connection", "deployment_restore", "email_provider", "email_template", "migration_history", "permission", "protection_key_wrap", "role", "role_permission", "signing_key", "tenant",
                 "tenant_host", "tenant_role", "tenant_settings", "user_role",
             ],
             TableRegistry.Tables.Where(t => t.Use == TableUse.Configuration).Select(t => t.Name).Order(StringComparer.Ordinal));
@@ -104,6 +105,7 @@ public sealed class HostedGrantsTests(PostgresFixture postgres)
         FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
           AND (c.relname LIKE 'admin%' OR c.relname = 'tenant_role' OR c.relname LIKE 'deployment\_%')
+          AND c.relname <> 'deployment_restore'
         """;
 
     private static Task<List<string>> AdminTablesAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction) =>

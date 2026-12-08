@@ -26,12 +26,13 @@ internal sealed class AuditShipLoop : IAuditShipLoop
     private readonly TimeSpan _interval;
     private readonly ILogger? _logger;
     private readonly NpgsqlDataSource _sealerSource;
+    private readonly RestorePending? _restorePending;
     private bool _roleChecked;
 
     /// <summary>Whether a store or custody failure has been logged since the last pass that wasn't stopped by one.</summary>
     private bool _stopReported;
 
-    public AuditShipLoop(string sealerDatabase, OffServerRecordWriter writer, TimeSpan interval, ILogger? logger)
+    public AuditShipLoop(string sealerDatabase, OffServerRecordWriter writer, TimeSpan interval, ILogger? logger, RestorePending? restorePending = null)
     {
         if (string.IsNullOrWhiteSpace(sealerDatabase))
         {
@@ -48,6 +49,7 @@ internal sealed class AuditShipLoop : IAuditShipLoop
         _writer = writer;
         _interval = interval;
         _logger = logger;
+        _restorePending = restorePending;
         _sealerSource = NpgsqlDataSource.Create(sealerDatabase);
     }
 
@@ -94,7 +96,11 @@ internal sealed class AuditShipLoop : IAuditShipLoop
                     announced = true;
                 }
 
-                await PassAsync(cancellationToken);
+                // Story 12.2: no pass while a restore is pending.
+                if (_restorePending is null || !await _restorePending(cancellationToken))
+                {
+                    await PassAsync(cancellationToken);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

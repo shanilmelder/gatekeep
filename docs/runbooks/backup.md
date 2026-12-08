@@ -66,7 +66,7 @@ docker compose -f deploy/compose.yaml exec backup sh /opt/gatekeep/pgbackrest/ba
   docker compose -f deploy/compose.yaml exec backup sh /opt/gatekeep/pgbackrest/backup.sh info
   ```
 
-- **The bucket.** In the provider's console, with the administrator's credential, not the server's: each night adds a `backups/<label>/` prefix and one `records/backup_manifest/` object, each in compliance mode until at least 90 days on. The manifest's `objects` list every object under the prefix with its SHA-256. Checking its signature is `gatekeep restore`'s and the freshness check's job (Stories 12.2 and 12.6).
+- **The bucket.** In the provider's console, with the administrator's credential, not the server's: each night adds a `backups/<label>/` prefix and one `records/backup_manifest/` object, each in compliance mode until at least 90 days on. The manifest's `objects` list every object under the prefix with its SHA-256. Checking its signature is `gatekeep restore`'s job (`docs/runbooks/restore.md`) and, from Story 12.6, the freshness check's.
 
 ## Keys and retention
 

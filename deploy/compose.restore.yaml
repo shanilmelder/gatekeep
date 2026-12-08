@@ -1,0 +1,172 @@
+# Restoring a Deployment onto clean hardware (Story 12.2), added on top of deploy/compose.yaml for
+# the restore's duration only. docs/runbooks/restore.md has every step; in short, on a host with
+# empty volumes, this host's secrets regenerated and the escrowed Master Key and repository key in
+# place, with GATEKEEP_RESTORE_CREDENTIAL_DIR naming the directory that holds the Operator's read
+# credential, outside the secrets directory:
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore-fetch
+#   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml up -d openbao
+#   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm -T openbao-restore < openbao-init.json
+#   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm postgres-restore
+#   docker compose -f deploy/compose.yaml up -d --wait
+#   docker compose -f deploy/compose.yaml -f deploy/compose.restore.yaml run --rm restore
+#
+# With this file, openbao runs in restore mode (GATEKEEP_OPENBAO_RESTORE): its socket answers the
+# unauthenticated generate-root endpoints, which openbao-restore needs once the snapshot is restored
+# and base mode never allows. Starting the stack without this file ends restore mode.
+#
+# The tools share the restore-set volume, which holds the one backup set restore-fetch downloaded:
+# owned by restore-fetch's uid 10008, and readable through group 4503, which only the restore tools
+# join. Only restore-fetch reaches the bucket, and only it gets the read credential, as two Compose
+# secrets from files the Operator writes for the restore and deletes after the fetch: never under
+# the secrets directory, in an image or in an environment value. YAML anchors don't reach across
+# files, so the hardening of deploy/compose.yaml is repeated here.
+
+x-restore-limits: &restore-limits
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-restore-hardened: &restore-hardened
+  <<: *restore-limits
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+  tmpfs: ["/tmp:size=16m,mode=1777"]
+
+services:
+  openbao:
+    environment:
+      GATEKEEP_OPENBAO_RESTORE: "1"
+
+  # gatekeep restore fetch [--label <label>]: picks the newest backup set (or the one named),
+  # downloads it into restore-set, checks every object's size and SHA-256 against its manifest and
+  # prints what the restore loses. The cli image as a uid of its own, on egress, to the bucket alone.
+  restore-fetch:
+    # The cli image: the release digest when deploy/release.env is passed (docs/install.md), else
+    # the local build. Never pulled by this name.
+    image: ${GATEKEEP_CLI_IMAGE:-gatekeep/cli:local}
+    pull_policy: never
+    profiles: [restore]
+    <<: *restore-hardened
+    user: "10008:10008"
+    group_add: ["4503"]
+    command: ["restore", "fetch"]
+    environment:
+      GATEKEEP_RECORDS_ENDPOINT: ${GATEKEEP_RECORDS_ENDPOINT:-}
+      GATEKEEP_RECORDS_REGION: ${GATEKEEP_RECORDS_REGION:-}
+      GATEKEEP_RECORDS_BUCKET: ${GATEKEEP_RECORDS_BUCKET:-}
+      GATEKEEP_RESTORE_ACCESS_KEY_ID_FILE: /run/secrets/restore_access_key_id
+      GATEKEEP_RESTORE_SECRET_ACCESS_KEY_FILE: /run/secrets/restore_secret_access_key
+      GATEKEEP_RESTORE_DIR: /restore
+    secrets:
+      - restore_access_key_id
+      - restore_secret_access_key
+    volumes:
+      - restore-set:/restore
+    networks: [egress]
+
+  # Restores the set's Raft snapshot into an empty OpenBao in restore mode, then writes each
+  # AppRole's IDs for this host from the escrowed recovery shares, typed at its prompt or on
+  # standard input with run --rm -T. Root with only the capabilities chown into approle/ needs, as
+  # openbao-setup; no network, OpenBao's socket, the set read-only and approle/ alone.
+  openbao-restore:
+    image: ${GATEKEEP_OPENBAO_IMAGE:-gatekeep/openbao:local}
+    pull_policy: never
+    profiles: [restore]
+    <<: *restore-hardened
+    network_mode: none
+    user: "0:0"
+    group_add: ["4500", "4503"]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    environment:
+      HOME: /tmp
+      GATEKEEP_RESTORE_DIR: /restore
+      GATEKEEP_APPROLE_DIR: /secrets/approle
+    entrypoint: ["sh", "/opt/gatekeep/openbao/restore-openbao.sh"]
+    volumes:
+      - ${GATEKEEP_SECRETS_DIR:-./secrets}/approle:/secrets/approle
+      - openbao-socket:/run/openbao
+      - restore-set:/restore:ro
+
+  # Restores the set's pgBackRest backup into empty postgres-data and backup-repo volumes, to its
+  # consistency point, sets every role's password from this host's secrets and marks the restore
+  # pending. postgres's own uid, no network, with the postgres service stopped.
+  postgres-restore:
+    image: ${GATEKEEP_POSTGRES_IMAGE:-gatekeep/postgres:local}
+    pull_policy: never
+    profiles: [restore]
+    <<: *restore-hardened
+    network_mode: none
+    user: "999:999"
+    group_add: ["4503"]
+    entrypoint: ["sh", "/opt/gatekeep/pgbackrest/restore-postgres.sh"]
+    environment:
+      GATEKEEP_RESTORE_DIR: /restore
+    secrets:
+      - postgres_password
+      - gk_migrator_password
+      - gk_hosted_password
+      - gk_admin_password
+      - gk_worker_password
+      - gk_dispatch_password
+      - gk_sealer_password
+      - gk_retention_password
+      - gk_cli_password
+      - backup_repo_key
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - backup-repo:/var/lib/pgbackrest
+      - restore-set:/restore:ro
+      - ./postgres/role-passwords.sh:/gatekeep/role-passwords.sh:ro
+
+  # gatekeep restore [--allow-incomplete-bootstrap]: the last stage, on the running stack. It
+  # verifies the set with the restored dep-records, applies the bootstrap guard, runs the restore
+  # steps, alerts, logs the restore and clears the restore gate. The cli service's uid, settings and
+  # networks, with only the secrets it uses, and the set read-only.
+  restore:
+    image: ${GATEKEEP_CLI_IMAGE:-gatekeep/cli:local}
+    pull_policy: never
+    profiles: [restore]
+    <<: *restore-hardened
+    user: "10004:10004"
+    group_add: ["4500", "4503"]
+    command: ["restore"]
+    environment:
+      GATEKEEP_CLI_CONNECTION_FILE: /gatekeep/cli.connection
+      GATEKEEP_CLI_PASSWORD_FILE: /run/secrets/gk_cli_password
+      GATEKEEP_CUSTODY_SOCKET: /run/openbao/openbao.sock
+      GATEKEEP_CUSTODY_ROLE_ID_FILE: /run/secrets/openbao_role_id
+      GATEKEEP_CUSTODY_SECRET_ID_FILE: /run/secrets/openbao_secret_id
+      GATEKEEP_ALERT_URL: ${GATEKEEP_ALERT_URL:-}
+      GATEKEEP_ALERT_TOKEN_FILE: /run/secrets/alert_token
+      GATEKEEP_ALERT_DEPLOYMENT: ${GATEKEEP_ADMIN_HOST:-admin.gatekeep-admin.localhost}
+      GATEKEEP_RESTORE_DIR: /restore
+    secrets:
+      - gk_cli_password
+      - source: openbao_cli_role_id
+        target: openbao_role_id
+      - source: openbao_cli_secret_id
+        target: openbao_secret_id
+      - alert_token
+    volumes:
+      - ./postgres/cli.connection:/gatekeep/cli.connection:ro
+      - openbao-socket:/run/openbao:ro
+      - restore-set:/restore:ro
+    networks: [tools, egress]
+
+secrets:
+  # The Operator's read credential for the bucket, for restore-fetch alone: a directory outside the
+  # secrets directory, written for the restore and deleted after the fetch (docs/runbooks/restore.md).
+  restore_access_key_id:
+    file: ${GATEKEEP_RESTORE_CREDENTIAL_DIR:?set it to the directory holding the restore credential, outside the secrets directory}/access-key-id
+  restore_secret_access_key:
+    file: ${GATEKEEP_RESTORE_CREDENTIAL_DIR:?set it to the directory holding the restore credential, outside the secrets directory}/secret-access-key
+
+volumes:
+  # The one backup set restore-fetch downloaded, until the restore ends (Story 12.2).
+  restore-set:

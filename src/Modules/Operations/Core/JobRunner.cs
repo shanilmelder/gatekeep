@@ -114,6 +114,10 @@ internal sealed class JobRunner : IJobRunner
     private readonly IEmailSender? _email;
     private readonly IAuditAppender _appender = AuditContract.CreateAppender();
     private readonly NpgsqlDataSource _dispatch;
+    private readonly RestorePending? _restorePending;
+
+    /// <summary>How soon the runner reads the restore gate again while it is set: the gate's own recheck interval.</summary>
+    private static readonly TimeSpan RestorePollInterval = TimeSpan.FromSeconds(5);
     private readonly Dictionary<string, NpgsqlDataSource> _runAs;
     private readonly SemaphoreSlim _roleCheck = new(1, 1);
     private bool _rolesChecked;
@@ -125,7 +129,8 @@ internal sealed class JobRunner : IJobRunner
         IKeyCustody? custody,
         OperationRegistry operations,
         ILogger? logger,
-        IEmailSender? email = null)
+        IEmailSender? email = null,
+        RestorePending? restorePending = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(operations);
@@ -145,6 +150,7 @@ internal sealed class JobRunner : IJobRunner
         _operations = operations;
         _logger = logger;
         _email = email;
+        _restorePending = restorePending;
 
         _dispatch = Create(databases.Dispatch, nameof(databases.Dispatch));
         _runAs = new Dictionary<string, NpgsqlDataSource>(StringComparer.Ordinal)
@@ -220,12 +226,20 @@ internal sealed class JobRunner : IJobRunner
 
                 while (!cancellationToken.IsCancellationRequested)
                 {
-                    while (await RunOnceAsync(cancellationToken))
+                    // Story 12.2: no job is claimed while a restore is pending.
+                    var pending = _restorePending is not null && await _restorePending(cancellationToken);
+                    if (!pending)
                     {
+                        while (await RunOnceAsync(cancellationToken))
+                        {
+                        }
                     }
 
-                    // A notification wakes the runner at once; the timeout is the polling fallback.
-                    await listener.WaitAsync(_options.PollInterval, cancellationToken);
+                    // A notification wakes the runner at once; the timeout is the polling fallback. Clearing
+                    // the restore gate sends no notification, so while it is set the runner looks again sooner.
+                    await listener.WaitAsync(
+                        pending && RestorePollInterval < _options.PollInterval ? RestorePollInterval : _options.PollInterval,
+                        cancellationToken);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

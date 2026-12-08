@@ -14,8 +14,8 @@ namespace Gatekeep.Tests.Isolation.Audit;
 /// on the real <c>Host.Admin</c> and PostgreSQL. The Deployment Owner searches the Deployment Log by
 /// event type, Admin, Tenant, outcome and time range, newest first, 50 a page, and opens any event
 /// with its raw envelope, seal and detail. Bootstrap, Admin sign-in, recovery and Tenant events come
-/// from their real flows; the upgrade, restore and configuration classes, not built yet, are
-/// fixture rows. Any other Admin is 403 and audited, no Session is 401, a machine principal is
+/// from their real flows; the upgrade, rekey and configuration classes, not built yet, are
+/// fixture rows (the restore class is catalogued from Story 12.2). Any other Admin is 403 and audited, no Session is 401, a machine principal is
 /// never allowed, and nothing read is audited.
 /// </summary>
 public sealed class DeploymentLogTests(PostgresFixture postgres)
@@ -24,8 +24,8 @@ public sealed class DeploymentLogTests(PostgresFixture postgres)
 
     private const string Denied = "admin.access.denied";
 
-    /// <summary>Deployment classes no story writes yet (Epics 8 and 12): their codes are no catalogue's.</summary>
-    private static readonly string[] FixtureCodes = ["deployment.upgrade.completed", "deployment.restore.completed", "deployment.configuration.changed"];
+    /// <summary>Deployment classes no story writes yet (Epics 8, 12 and 13): their codes are no catalogue's.</summary>
+    private static readonly string[] FixtureCodes = ["deployment.upgrade.completed", "deployment.rekey.completed", "deployment.configuration.changed"];
 
     private const string Email = "owner-detail@example.test";
 

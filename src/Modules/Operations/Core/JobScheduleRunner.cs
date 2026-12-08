@@ -31,13 +31,15 @@ internal sealed class JobScheduleRunner : IJobScheduleRunner
     private readonly IJobEnqueuer _enqueuer;
     private readonly ILogger? _logger;
     private readonly NpgsqlDataSource _worker;
+    private readonly RestorePending? _restorePending;
     private bool _roleChecked;
 
     public JobScheduleRunner(
         JobRegistry registry,
         IReadOnlyList<ScheduleEntry> entries,
         string workerDatabase,
-        ILogger? logger)
+        ILogger? logger,
+        RestorePending? restorePending = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(entries);
@@ -70,6 +72,7 @@ internal sealed class JobScheduleRunner : IJobScheduleRunner
         _entries = [.. entries];
         _enqueuer = new JobEnqueuer(registry, custody: null);
         _logger = logger;
+        _restorePending = restorePending;
         _worker = NpgsqlDataSource.Create(workerDatabase);
     }
 
@@ -150,7 +153,11 @@ internal sealed class JobScheduleRunner : IJobScheduleRunner
         {
             try
             {
-                await TickAsync(cancellationToken);
+                // Story 12.2: no tick while a restore is pending.
+                if (_restorePending is null || !await _restorePending(cancellationToken))
+                {
+                    await TickAsync(cancellationToken);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

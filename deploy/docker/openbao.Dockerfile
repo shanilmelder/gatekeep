@@ -26,7 +26,8 @@ RUN addgroup -S -g 4500 gatekeep-custody \
 
 COPY deploy/openbao/openbao.hcl /etc/openbao/openbao.hcl
 COPY deploy/openbao/start-openbao.sh deploy/openbao/setup.sh deploy/openbao/generate-master-key.sh \
-    deploy/openbao/rotate-master-key.sh deploy/openbao/rotate-root-key.sh /opt/gatekeep/openbao/
+    deploy/openbao/rotate-master-key.sh deploy/openbao/rotate-root-key.sh deploy/openbao/restore-openbao.sh \
+    /opt/gatekeep/openbao/
 COPY deploy/openbao/policies/ /opt/gatekeep/openbao/policies/
 
 USER openbao

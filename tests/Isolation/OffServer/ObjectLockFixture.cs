@@ -26,7 +26,10 @@ public sealed record ObjectLock(HttpStatusCode Status, string? Mode, DateTimeOff
 /// come from the headers the adapter sent, never from the bucket filling them in. Its server
 /// user, made through <c>mc</c>, may only <c>PutObject</c> and <c>PutObjectRetention</c>: the second
 /// is what S3 and MinIO require of a <c>PUT</c> that carries Object Lock headers, and compliance mode
-/// keeps it from shortening anything. Every credential is fresh and random for the run.
+/// keeps it from shortening anything. Every credential is fresh and random for the run. From Story 12.2
+/// a second, read-only user stands for the Operator's restore credential: it may only <c>GetObject</c>
+/// and <c>ListBucket</c>, on this bucket and on the unlocked <c>gatekeep-restore-*</c> buckets a restore
+/// test makes for itself with <see cref="NewBucketAsync"/>, so its listings hold only what it wrote.
 /// </summary>
 /// <remarks>
 /// MinIO's own <c>minio/minio</c> images are no longer pullable from Docker Hub, so this is Bitnami's
@@ -44,6 +47,11 @@ public sealed class ObjectLockFixture : IAsyncLifetime
     private const int Port = 9000;
     private const string PolicyName = "gatekeep-put-only";
     private const string PolicyFile = "/tmp/gatekeep-put-only.json";
+    private const string ReaderPolicyName = "gatekeep-read-only";
+    private const string ReaderPolicyFile = "/tmp/gatekeep-read-only.json";
+
+    /// <summary>The prefix of every bucket <see cref="NewBucketAsync"/> makes.</summary>
+    public const string RestoreBucketPrefix = "gatekeep-restore-";
 
     private readonly string _directory = Directory.CreateTempSubdirectory("gatekeep-bucket-").FullName;
 
@@ -58,12 +66,21 @@ public sealed class ObjectLockFixture : IAsyncLifetime
 
     public string SecretAccessKey { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
 
+    /// <summary>The Operator's read-only restore credential (Story 12.2).</summary>
+    public string ReaderAccessKeyId { get; } = "gr" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(9));
+
+    public string ReaderSecretAccessKey { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
+
     /// <summary>The S3 API, over plain HTTP at the mapped address: only EgressHttp's test permit reaches it.</summary>
     public Uri Endpoint { get; private set; } = null!;
 
     public string AccessKeyIdFile => Path.Combine(_directory, "access-key-id");
 
     public string SecretAccessKeyFile => Path.Combine(_directory, "secret-access-key");
+
+    public string ReaderAccessKeyIdFile => Path.Combine(_directory, "reader-access-key-id");
+
+    public string ReaderSecretAccessKeyFile => Path.Combine(_directory, "reader-secret-access-key");
 
     public IContainer Container => _container ?? throw new InvalidOperationException("Not started.");
 
@@ -90,15 +107,24 @@ public sealed class ObjectLockFixture : IAsyncLifetime
             {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectRetention"],"Resource":["arn:aws:s3:::{{Bucket}}/*"]}]}
             """;
         await _container.CopyAsync(Encoding.UTF8.GetBytes(policy), PolicyFile);
+        var readerPolicy = $$"""
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion","s3:ListBucket","s3:ListBucketVersions"],"Resource":["arn:aws:s3:::{{Bucket}}","arn:aws:s3:::{{Bucket}}/*","arn:aws:s3:::{{RestoreBucketPrefix}}*","arn:aws:s3:::{{RestoreBucketPrefix}}*/*"]}]}
+            """;
+        await _container.CopyAsync(Encoding.UTF8.GetBytes(readerPolicy), ReaderPolicyFile);
 
         await McAsync("mb", "--with-lock", $"local/{Bucket}");
         await McAsync("retention", "set", "--default", "GOVERNANCE", "1d", $"local/{Bucket}");
         await McAsync("admin", "policy", "create", "local", PolicyName, PolicyFile);
         await McAsync("admin", "user", "add", "local", AccessKeyId, SecretAccessKey);
         await McAsync("admin", "policy", "attach", "local", PolicyName, "--user", AccessKeyId);
+        await McAsync("admin", "policy", "create", "local", ReaderPolicyName, ReaderPolicyFile);
+        await McAsync("admin", "user", "add", "local", ReaderAccessKeyId, ReaderSecretAccessKey);
+        await McAsync("admin", "policy", "attach", "local", ReaderPolicyName, "--user", ReaderAccessKeyId);
 
         await File.WriteAllTextAsync(AccessKeyIdFile, AccessKeyId + "\n");
         await File.WriteAllTextAsync(SecretAccessKeyFile, SecretAccessKey + "\n");
+        await File.WriteAllTextAsync(ReaderAccessKeyIdFile, ReaderAccessKeyId + "\n");
+        await File.WriteAllTextAsync(ReaderSecretAccessKeyFile, ReaderSecretAccessKey + "\n");
     }
 
     public async ValueTask DisposeAsync()
@@ -122,6 +148,43 @@ public sealed class ObjectLockFixture : IAsyncLifetime
     };
 
     public S3ObjectLockStore Store(TimeProvider? time = null) => new(Permitted(), Options(), time ?? TimeProvider.System);
+
+    /// <summary>The adapter's options for the read-only restore credential (Story 12.2), on <paramref name="bucket"/>.</summary>
+    public ObjectLockOptions ReaderOptions(string bucket = Bucket, string? secretAccessKeyFile = null) => new()
+    {
+        Endpoint = Endpoint,
+        Region = Region,
+        Bucket = bucket,
+        AccessKeyIdFile = ReaderAccessKeyIdFile,
+        SecretAccessKeyFile = secretAccessKeyFile ?? ReaderSecretAccessKeyFile,
+    };
+
+    /// <summary>A reader with the restore credential, on <paramref name="bucket"/>.</summary>
+    public S3ObjectLockReader Reader(string bucket = Bucket, TimeProvider? time = null) =>
+        new(Permitted(), ReaderOptions(bucket), time ?? TimeProvider.System);
+
+    /// <summary>
+    /// A fresh, unlocked, empty bucket of a restore test's own (Story 12.2), which only the restore
+    /// credential and root may read, so what a test lists there is only what it wrote.
+    /// </summary>
+    public async Task<string> NewBucketAsync()
+    {
+        var name = RestoreBucketPrefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
+        await McAsync("mb", "--with-versioning", $"local/{name}");
+        return name;
+    }
+
+    /// <summary>Writes one object to <paramref name="bucket"/> as root.</summary>
+    public async Task PutAsync(string bucket, string key, byte[] content)
+    {
+        var (status, body, response) = await SendAsync(
+            HttpMethod.Put, $"/{bucket}/{SigV4.UriEncode(key, path: true)}", asRoot: true, content);
+        response.Dispose();
+        if (status != HttpStatusCode.OK)
+        {
+            throw new InvalidOperationException($"Writing {key} failed with {(int)status}: {body}");
+        }
+    }
 
     /// <summary>One raw request, signed for the root user or the server credential, to show what each may do.</summary>
     public async Task<(HttpStatusCode Status, string Body, HttpResponseMessage Response)> SendAsync(

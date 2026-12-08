@@ -19,9 +19,10 @@ internal sealed class AuditSealLoop : IAuditSealLoop
     private readonly TimeSpan _interval;
     private readonly ILogger? _logger;
     private readonly NpgsqlDataSource _sealerSource;
+    private readonly RestorePending? _restorePending;
     private bool _roleChecked;
 
-    public AuditSealLoop(string sealerDatabase, TimeSpan interval, ILogger? logger)
+    public AuditSealLoop(string sealerDatabase, TimeSpan interval, ILogger? logger, RestorePending? restorePending = null)
     {
         if (string.IsNullOrWhiteSpace(sealerDatabase))
         {
@@ -35,6 +36,7 @@ internal sealed class AuditSealLoop : IAuditSealLoop
 
         _interval = interval;
         _logger = logger;
+        _restorePending = restorePending;
         _sealerSource = NpgsqlDataSource.Create(sealerDatabase);
     }
 
@@ -89,7 +91,11 @@ internal sealed class AuditSealLoop : IAuditSealLoop
                     announced = true;
                 }
 
-                await PassAsync(cancellationToken);
+                // Story 12.2: no pass while a restore is pending.
+                if (_restorePending is null || !await _restorePending(cancellationToken))
+                {
+                    await PassAsync(cancellationToken);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

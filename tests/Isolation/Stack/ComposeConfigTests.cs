@@ -35,6 +35,14 @@ public sealed class ComposeConfigTests
         new Dictionary<string, string>(),
         "--profile", "tools", "--profile", "setup", "--profile", "rotate"));
 
+    /// <summary>Story 12.2: a restore onto clean hardware, the restore overlay on top, with the read credential outside the secrets directory.</summary>
+    private const string RestoreCredentialDirectory = "/restore-credential";
+
+    private static readonly Lazy<JsonElement> RestoreStack = new(() => Config(
+        ["deploy/compose.yaml", "deploy/compose.restore.yaml"],
+        new Dictionary<string, string> { ["GATEKEEP_RESTORE_CREDENTIAL_DIR"] = RestoreCredentialDirectory },
+        "--profile", "tools", "--profile", "setup", "--profile", "restore"));
+
     /// <summary>Dev and CI: the same stack, and the test-only services beside it.</summary>
     private static readonly Lazy<JsonElement> DevStack = new(() => Config(
         "deploy/compose.dev.yaml", "--profile", "tools", "--profile", "setup", "--profile", "tests",
@@ -370,6 +378,169 @@ public sealed class ComposeConfigTests
         Assert.Equal(("volume", "openbao-socket", "/run/openbao"), Assert.Single(Volumes(root)));
     }
 
+    /// <summary>
+    /// Story 12.2: the restore overlay puts <c>openbao</c> in restore mode and adds four one-shot tools,
+    /// hardened, each with only what its stage needs. Only <c>restore-fetch</c> reaches the bucket and gets
+    /// the read credential, from files outside the secrets directory; the base services are unchanged.
+    /// </summary>
+    [Fact]
+    public void Restore_overlay_adds_four_hardened_tools_and_the_read_credential_reaches_only_restore_fetch()
+    {
+        var services = RestoreStack.Value.GetProperty("services");
+        var secrets = RestoreStack.Value.GetProperty("secrets");
+        string[] tools = ["restore-fetch", "openbao-restore", "postgres-restore", "restore"];
+
+        // Nothing of the base stack changes but openbao's restore mode.
+        foreach (var service in Services.EnumerateObject())
+        {
+            var restored = services.GetProperty(service.Name);
+            if (service.Name == "openbao")
+            {
+                Assert.Equal("1", restored.GetProperty("environment").GetProperty("GATEKEEP_OPENBAO_RESTORE").GetString());
+                Assert.False(service.Value.TryGetProperty("environment", out var environment) && environment.TryGetProperty("GATEKEEP_OPENBAO_RESTORE", out _));
+                Assert.Equal(
+                    service.Value.GetProperty("secrets").GetArrayLength(),
+                    restored.GetProperty("secrets").GetArrayLength());
+                continue;
+            }
+
+            Assert.Equal(WithoutProjectName(service.Value), WithoutProjectName(restored));
+        }
+
+        Assert.Equal(
+            tools.Order(StringComparer.Ordinal),
+            services.EnumerateObject().Select(s => s.Name).Except(Services.EnumerateObject().Select(s => s.Name)).Order(StringComparer.Ordinal));
+
+        foreach (var name in tools)
+        {
+            var service = services.GetProperty(name);
+            Assert.Equal(["restore"], Strings(service, "profiles"));
+            Assert.Equal("never", service.GetProperty("pull_policy").GetString());
+            Assert.True(service.GetProperty("read_only").GetBoolean(), $"{name} has a writable root filesystem.");
+            Assert.Equal(["ALL"], Strings(service, "cap_drop"));
+            Assert.Contains("no-new-privileges:true", Strings(service, "security_opt"));
+            Assert.False(service.TryGetProperty("privileged", out var privileged) && privileged.GetBoolean());
+            Assert.Equal("no", service.GetProperty("restart").GetString());
+            Assert.True(service.GetProperty("pids_limit").GetInt64() > 0);
+            Assert.Equal("json-file", service.GetProperty("logging").GetProperty("driver").GetString());
+            Assert.False(service.TryGetProperty("ports", out var ports) && ports.GetArrayLength() > 0);
+            Assert.Contains("4503", Strings(service, "group_add"));
+            Assert.DoesNotContain(Volumes(service), v => v.Source.Contains("docker.sock", StringComparison.Ordinal));
+
+            // The restore set, read-write for restore-fetch alone.
+            var set = Assert.Single(service.GetProperty("volumes").EnumerateArray(), v => v.GetProperty("source").GetString() == "restore-set");
+            Assert.Equal("/restore", set.GetProperty("target").GetString());
+            Assert.Equal(name != "restore-fetch", set.TryGetProperty("read_only", out var readOnly) && readOnly.GetBoolean());
+
+            // The read credential, for restore-fetch alone.
+            var credential = service.TryGetProperty("secrets", out var received)
+                && received.EnumerateArray().Any(s => s.GetProperty("source").GetString()!.StartsWith("restore_", StringComparison.Ordinal));
+            Assert.Equal(name == "restore-fetch", credential);
+        }
+
+        // Group 4503 is the restore tools' alone, and the restore set theirs.
+        foreach (var service in services.EnumerateObject().Where(s => !tools.Contains(s.Name)))
+        {
+            Assert.DoesNotContain("4503", Strings(service.Value, "group_add"));
+            Assert.DoesNotContain(Volumes(service.Value), v => v.Source == "restore-set");
+            Assert.False(
+                service.Value.TryGetProperty("secrets", out var received)
+                    && received.EnumerateArray().Any(s => s.GetProperty("source").GetString()!.StartsWith("restore_", StringComparison.Ordinal)),
+                $"{service.Name} gets the restore credential.");
+        }
+
+        // The credential's files are under the Operator's directory, never the secrets directory.
+        var secretsDirectory = Normalized(secrets.GetProperty("master_key").GetProperty("file").GetString()!)[..^"/master/master-key".Length];
+        foreach (var (secret, file) in new[] { ("restore_access_key_id", "access-key-id"), ("restore_secret_access_key", "secret-access-key") })
+        {
+            var path = Normalized(secrets.GetProperty(secret).GetProperty("file").GetString()!);
+            Assert.EndsWith($"{RestoreCredentialDirectory}/{file}", path, StringComparison.Ordinal);
+            Assert.False(path.StartsWith(secretsDirectory + "/", StringComparison.Ordinal), $"{secret} is under the secrets directory.");
+        }
+
+        var fetch = services.GetProperty("restore-fetch");
+        Assert.Equal(["restore", "fetch"], Strings(fetch, "command"));
+        Assert.Equal(["egress"], NetworksOf(fetch));
+        Assert.Equal(
+            ["restore_access_key_id", "restore_secret_access_key"],
+            fetch.GetProperty("secrets").EnumerateArray().Select(s => s.GetProperty("source").GetString()!).Order(StringComparer.Ordinal));
+        Assert.Empty(Strings(fetch, "cap_add"));
+        Assert.Equal("10008", fetch.GetProperty("user").GetString()!.Split(':')[0]);
+        Assert.Equal(("volume", "restore-set", "/restore"), Assert.Single(Volumes(fetch)));
+        var fetchEnvironment = fetch.GetProperty("environment");
+        Assert.Equal("/run/secrets/restore_access_key_id", fetchEnvironment.GetProperty("GATEKEEP_RESTORE_ACCESS_KEY_ID_FILE").GetString());
+        Assert.Equal("/run/secrets/restore_secret_access_key", fetchEnvironment.GetProperty("GATEKEEP_RESTORE_SECRET_ACCESS_KEY_FILE").GetString());
+        Assert.False(fetchEnvironment.TryGetProperty("GATEKEEP_RECORDS_ACCESS_KEY_ID_FILE", out _));
+        Assert.Equal("/restore", fetchEnvironment.GetProperty("GATEKEEP_RESTORE_DIR").GetString());
+
+        // Every uid is its own: restore-fetch's is no other service's.
+        Assert.DoesNotContain("10008", services.EnumerateObject().Where(s => s.Name != "restore-fetch")
+            .Select(s => s.Value.TryGetProperty("user", out var user) ? user.GetString()!.Split(':')[0] : string.Empty));
+        Assert.Contains("COPY --from=build --chown=10008:4503 /restore-set /restore",
+            File.ReadAllText(Path.Combine(Repository.Root, "deploy", "docker", "cli.Dockerfile")));
+
+        var openBao = services.GetProperty("openbao-restore");
+        Assert.Equal("none", openBao.GetProperty("network_mode").GetString());
+        Assert.Equal("0:0", openBao.GetProperty("user").GetString());
+        Assert.Equal(Strings(services.GetProperty("openbao-setup"), "cap_add").Order(), Strings(openBao, "cap_add").Order());
+        Assert.Equal(["/opt/gatekeep/openbao/restore-openbao.sh"], Strings(openBao, "entrypoint").Skip(1));
+        Assert.False(openBao.TryGetProperty("secrets", out _), "openbao-restore gets a Compose secret.");
+        Assert.Equal(
+            ["bind:/secrets/approle", "volume:/restore", "volume:/run/openbao"],
+            Volumes(openBao).Select(v => $"{v.Type}:{v.Target}").Order(StringComparer.Ordinal));
+        Assert.Equal(secretsDirectory + "/approle", Normalized(Volumes(openBao).Single(v => v.Type == "bind").Source));
+
+        var postgres = services.GetProperty("postgres-restore");
+        Assert.Equal("none", postgres.GetProperty("network_mode").GetString());
+        Assert.Equal("999:999", postgres.GetProperty("user").GetString());
+        Assert.Empty(Strings(postgres, "cap_add"));
+        Assert.Equal(["/opt/gatekeep/pgbackrest/restore-postgres.sh"], Strings(postgres, "entrypoint").Skip(1));
+        Assert.Equal(
+            services.GetProperty("postgres").GetProperty("secrets").EnumerateArray().Select(s => s.GetProperty("source").GetString()).Order(StringComparer.Ordinal),
+            postgres.GetProperty("secrets").EnumerateArray().Select(s => s.GetProperty("source").GetString()).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["backup-repo:/var/lib/pgbackrest", "postgres-data:/var/lib/postgresql", "restore-set:/restore"],
+            Volumes(postgres).Where(v => v.Type == "volume").Select(v => $"{v.Source}:{v.Target}").Order(StringComparer.Ordinal));
+        Assert.Contains("deploy/backup/restore-postgres.sh", File.ReadAllText(Path.Combine(Repository.Root, "deploy", "docker", "postgres.Dockerfile")));
+        Assert.Contains("deploy/openbao/restore-openbao.sh", File.ReadAllText(Path.Combine(Repository.Root, "deploy", "docker", "openbao.Dockerfile")));
+
+        // The last stage is the cli, with only the secrets it uses, on the cli's networks.
+        var restore = services.GetProperty("restore");
+        var cli = services.GetProperty("cli");
+        Assert.Equal(["restore"], Strings(restore, "command"));
+        Assert.Equal(cli.GetProperty("user").GetString(), restore.GetProperty("user").GetString());
+        Assert.Equal(NetworksOf(cli), NetworksOf(restore));
+        Assert.Empty(Strings(restore, "cap_add"));
+        Assert.Equal(
+            ["alert_token", "gk_cli_password", "openbao_cli_role_id", "openbao_cli_secret_id"],
+            restore.GetProperty("secrets").EnumerateArray().Select(s => s.GetProperty("source").GetString()).Order(StringComparer.Ordinal));
+        var restoreEnvironment = restore.GetProperty("environment");
+        var cliEnvironment = cli.GetProperty("environment");
+        foreach (var variable in new[]
+        {
+            "GATEKEEP_CLI_CONNECTION_FILE", "GATEKEEP_CLI_PASSWORD_FILE", "GATEKEEP_CUSTODY_SOCKET", "GATEKEEP_CUSTODY_ROLE_ID_FILE",
+            "GATEKEEP_CUSTODY_SECRET_ID_FILE", "GATEKEEP_ALERT_TOKEN_FILE", "GATEKEEP_ALERT_DEPLOYMENT",
+        })
+        {
+            Assert.Equal(cliEnvironment.GetProperty(variable).GetString(), restoreEnvironment.GetProperty(variable).GetString());
+        }
+
+        Assert.Equal("/restore", restoreEnvironment.GetProperty("GATEKEEP_RESTORE_DIR").GetString());
+    }
+
+    /// <summary>Story 12.2: the restore overlay can't be used without naming where the read credential is.</summary>
+    [Fact]
+    public void Restore_overlay_refuses_to_run_without_the_restore_credential_directory()
+    {
+        var (exitCode, _, error) = TryConfig(
+            ["deploy/compose.yaml", "deploy/compose.restore.yaml"],
+            ["--profile", "restore"],
+            new Dictionary<string, string>());
+
+        Assert.NotEqual(0, exitCode);
+        Assert.Contains("GATEKEEP_RESTORE_CREDENTIAL_DIR", error, StringComparison.Ordinal);
+    }
+
     /// <summary>Story 12.7: the base config and its renderer never allow unauthenticated generate-root outside rotation mode.</summary>
     [Fact]
     public void Base_OpenBao_config_disables_unauthenticated_generate_root_and_only_rotation_mode_reopens_it()
@@ -385,6 +556,11 @@ public sealed class ComposeConfigTests
         Assert.Contains("if [ -e \"$PREVIOUS_KEY_FILE\" ] || [ -e \"$PREVIOUS_ID_FILE\" ]; then", start);
         Assert.Contains("previous != \"\" && unix && /^[ \\t]*disable_unauthed_generate_root_endpoints", start);
         Assert.Contains("[ \"$opened\" -eq 0 ] || refuse", start);
+
+        // Story 12.2: restore mode opens the socket's generate-root as rotation mode does, never with it.
+        Assert.Contains("RESTORE=\"${GATEKEEP_OPENBAO_RESTORE:-}\"", start);
+        Assert.Contains("restore != \"\" && unix && /^[ \\t]*disable_unauthed_generate_root_endpoints", start);
+        Assert.Contains("restore mode and rotation mode can't be on together", start);
         Assert.Contains("ENTRYPOINT [\"sh\", \"/opt/gatekeep/openbao/start-openbao.sh\"]", File.ReadAllText(Path.Combine(Repository.Root, "deploy", "docker", "openbao.Dockerfile")));
     }
 

@@ -25,6 +25,10 @@ builder.AddGatekeepHost(new HostProfile(
 builder.Services.AddAdminApi();
 var app = builder.Build();
 
+// Story 12.2: first of all, while the database says a restore is pending, every public request gets 503
+// restore_in_progress, so no Admin, session or API code runs on a half-restored Deployment. The health port is unchanged.
+app.UseRestoreGate(() => app.Services.GetRequiredService<HostDatabases>()["Admin"], "Host.Admin");
+
 // Every public-port response carries the AD-21 headers, 404s and API paths included.
 app.UseGatekeepSecurityHeaders();
 

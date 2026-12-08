@@ -1,0 +1,19 @@
+# CI only (Story 12.2): front, in deploy/ci/restore/compose.minio.yaml. Both names get certificates from Caddy's own
+# internal CA, whose root run.sh hands to the Deployment's egress services.
+{
+	admin off
+	local_certs
+	skip_install_trust
+	auto_https disable_redirects
+}
+
+# The bucket. The Host header passes through unchanged, so MinIO checks each SigV4 signature against the name it was
+# signed for.
+objects.gatekeep-restore.test {
+	reverse_proxy minio:9000
+}
+
+# The alert channel: every Security Alert is answered 204, so gatekeep restore can confirm delivery.
+alerts.gatekeep-restore.test {
+	respond 204
+}

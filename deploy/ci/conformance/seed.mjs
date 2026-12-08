@@ -15,6 +15,9 @@
 //
 // Secrets are written only under /out/seed, which run.sh never prints and CI never uploads, and nothing secret is logged:
 // a failure names the request and its status or problem code only.
+//
+// With GATEKEEP_SEED_SKIP_SIGNUP=1, as deploy/ci/restore/run.sh runs it with no conformance suite to return to (Story
+// 12.2), step 6 is left out and no user.json is written: the rest is the same.
 
 import { X509Certificate, createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -33,6 +36,7 @@ const ALIAS = 'gatekeep';
 const CALLBACK = `${SUITE}/test/a/${ALIAS}/callback`;
 const LOGOUT = `${SUITE}/test/a/${ALIAS}/post_logout_redirect`;
 const OUT = '/out/seed';
+const SKIP_SIGNUP = process.env.GATEKEEP_SEED_SKIP_SIGNUP === '1';
 
 const say = (message) => console.log(`seed: ${message}`);
 
@@ -407,7 +411,7 @@ async function main() {
   const browser = await launch();
   try {
     const clients = await seedAdmin(browser);
-    const user = await signUp(browser, clients.client);
+    const user = SKIP_SIGNUP ? null : await signUp(browser, clients.client);
 
     await mkdir(OUT, { recursive: true });
     const config = {
@@ -420,8 +424,12 @@ async function main() {
       client_secret_post: clients.client,
     };
     await writeFile(`${OUT}/suite-config.json`, JSON.stringify(config, null, 2), { mode: 0o600 });
-    await writeFile(`${OUT}/user.json`, JSON.stringify(user), { mode: 0o600 });
-    say('wrote the suite configuration and the User under out/seed.');
+    if (user) {
+      await writeFile(`${OUT}/user.json`, JSON.stringify(user), { mode: 0o600 });
+      say('wrote the suite configuration and the User under out/seed.');
+    } else {
+      say('wrote the suite configuration under out/seed, with no User: sign-up was skipped.');
+    }
   } finally {
     await browser.close();
   }

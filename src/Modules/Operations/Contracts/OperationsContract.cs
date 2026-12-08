@@ -191,8 +191,9 @@ public static class OperationsContract
         IKeyCustody? custody,
         ILogger? logger,
         OperationRegistry? operations = null,
-        IEmailSender? email = null) =>
-        new JobRunner(registry, databases, options ?? new JobRunnerOptions(), custody, operations ?? ProductionOperations.Registry, logger, email);
+        IEmailSender? email = null,
+        RestorePending? restorePending = null) =>
+        new JobRunner(registry, databases, options ?? new JobRunnerOptions(), custody, operations ?? ProductionOperations.Registry, logger, email, restorePending);
 
     /// <summary>
     /// Sends one email to a User through the Tenant's provider (Story 4.5): <c>notifications.email.send</c>,
@@ -200,28 +201,37 @@ public static class OperationsContract
     /// </summary>
     public static JobType SendEmail => ProductionJobs.SendEmail;
 
-    /// <summary>A schedule runner. It enqueues as the role of <paramref name="workerDatabase"/>.</summary>
+    /// <summary>
+    /// A schedule runner. It enqueues as the role of <paramref name="workerDatabase"/>, and skips its ticks while
+    /// <paramref name="restorePending"/> says a restore is pending (Story 12.2).
+    /// </summary>
     public static IJobScheduleRunner CreateScheduleRunner(
         JobRegistry registry,
         IReadOnlyList<ScheduleEntry> entries,
         string workerDatabase,
-        ILogger? logger) =>
-        new JobScheduleRunner(registry, entries, workerDatabase, logger);
+        ILogger? logger,
+        RestorePending? restorePending = null) =>
+        new JobScheduleRunner(registry, entries, workerDatabase, logger, restorePending);
 
     /// <summary>
     /// The audit seal loop (AD-16). <paramref name="sealerDatabase"/> must connect as
     /// <c>gk_sealer</c>: the first pass checks it, and a wrong role stops the loop.
     /// </summary>
-    public static IAuditSealLoop CreateSealLoop(string sealerDatabase, TimeSpan interval, ILogger? logger) =>
-        new AuditSealLoop(sealerDatabase, interval, logger);
+    public static IAuditSealLoop CreateSealLoop(string sealerDatabase, TimeSpan interval, ILogger? logger, RestorePending? restorePending = null) =>
+        new AuditSealLoop(sealerDatabase, interval, logger, restorePending);
 
     /// <summary>
     /// The audit ship loop (AD-17, Story 7.2): every chain's sealed events, as signed <c>audit_segment</c> records written
     /// through <paramref name="writer"/>. <paramref name="sealerDatabase"/> must connect as <c>gk_sealer</c>: the first pass
     /// checks it, and a wrong role stops the loop.
     /// </summary>
-    public static IAuditShipLoop CreateShipLoop(string sealerDatabase, OffServerRecordWriter writer, TimeSpan interval, ILogger? logger) =>
-        new AuditShipLoop(sealerDatabase, writer, interval, logger);
+    public static IAuditShipLoop CreateShipLoop(
+        string sealerDatabase,
+        OffServerRecordWriter writer,
+        TimeSpan interval,
+        ILogger? logger,
+        RestorePending? restorePending = null) =>
+        new AuditShipLoop(sealerDatabase, writer, interval, logger, restorePending);
 
     /// <summary>
     /// The SQL that replaces <c>job_guard_insert()</c> with one checking <paramref name="registry"/>.
