@@ -59,8 +59,12 @@ internal sealed class TokenEndpointServices(
     TotpLimits? totpLimits = null,
     ISecurityKeyEnrolment? securityKeyEnrolment = null,
     MfaSecurityKeyLimits? mfaSecurityKeyLimits = null,
-    MfaPasskeyLimits? mfaPasskeyLimits = null)
+    MfaPasskeyLimits? mfaPasskeyLimits = null,
+    RecoveryCodeLimits? recoveryCodeLimits = null)
 {
+    /// <summary>The limits refused Recovery Codes at the MFA challenge count under (Story 6.8a).</summary>
+    public RecoveryCodeLimits RecoveryCodeLimits { get; } = recoveryCodeLimits ?? RecoveryCodeLimits.Default;
+
     /// <summary>The limits refused security key assertions at the MFA challenge count under (Story 6.7b).</summary>
     public MfaSecurityKeyLimits MfaSecurityKeyLimits { get; } = mfaSecurityKeyLimits ?? MfaSecurityKeyLimits.Default;
 

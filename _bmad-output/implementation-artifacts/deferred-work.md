@@ -571,3 +571,12 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7b-challenge-a-key-or-passkey.md`
   summary: Refresh prefetched WebAuthn options before they expire, so the sheet opens without awaiting the network after the click (Safari user activation).
   evidence: Story 6.7b review (BH9). A stale cache awaits options before navigator.credentials.get; the uncounted failed error shows instead.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-8a-recovery-code-at-the-challenge.md`
+  summary: Look Recovery Codes up under every HMAC key version still held (or re-key them) before Tenant HMAC keys can rotate.
+  evidence: Story 6.8a review (BH1, EC4, VG4). UseAsync hashes under the current version only. The rotation CLI skips HMAC keys today, so this is latent. AdminRecoveryCodes has the same limit.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-8a-recovery-code-at-the-challenge.md`
+  summary: Bind Recovery Code confirmation to the issued set (an issue id), so a concurrent completion can't replace the codes a User is shown before they confirm.
+  evidence: Story 6.8a review (EC2). Pre-existing since 6.2; it matters now that codes are consumed.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-8a-recovery-code-at-the-challenge.md`
+  summary: On recovery, also end the Token Families issued under the kept Session's earlier sign-in, and audit a Blocked User's correct code.
+  evidence: Story 6.8a review (EC6, EC7, VG7). EnrolmentCompletion spares the kept Session's families the same way.

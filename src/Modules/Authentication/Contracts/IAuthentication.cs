@@ -32,7 +32,7 @@ public sealed record StartedSignIn(Guid TransactionId, Secret<string> Binding);
 /// allows records <see cref="MfaTotp"/> in place of <see cref="Authenticated"/>, and its correct code <see cref="Authenticated"/>.
 /// From Story 6.7b, every User the enrolment lets through under Always is challenged: the first factor records the strongest
 /// held method's step (<see cref="MfaPasskey"/>, <see cref="MfaSecurityKey"/> or <see cref="MfaTotp"/>), "Try another method"
-/// <see cref="MfaChoice"/>, and a chosen method its step. Each moves to the end of <c>completed_steps</c>, so the last is the
+/// <see cref="MfaChoice"/>, and a chosen method its step (from Story 6.8a, <see cref="MfaRecoveryCode"/> too). Each moves to the end of <c>completed_steps</c>, so the last is the
 /// one the transaction stands at (<see cref="SignInTransaction.MfaStep"/>), until the passed challenge records
 /// <see cref="Authenticated"/>.
 /// </summary>
@@ -127,11 +127,17 @@ public static class SignInSteps
     /// <summary>Story 6.7b: "Choose another method", the MFA challenge's method picker, listing the held User's methods.</summary>
     public const string MfaChoice = "mfa_choice";
 
-    /// <summary>The MFA challenge's steps (Stories 6.7a and 6.7b): its three challenges and its picker.</summary>
-    public static IReadOnlyList<string> MfaSteps { get; } = [MfaPasskey, MfaSecurityKey, MfaTotp, MfaChoice];
+    /// <summary>
+    /// Story 6.8a: "Use a recovery code", reached only from the picker: one of the held User's confirmed, unused Recovery Codes
+    /// in place of the second factor, until one is used and records <see cref="Authenticated"/>.
+    /// </summary>
+    public const string MfaRecoveryCode = "mfa_recovery_code";
+
+    /// <summary>The MFA challenge's steps (Stories 6.7a, 6.7b and 6.8a): its three challenges, its picker and the Recovery Code.</summary>
+    public static IReadOnlyList<string> MfaSteps { get; } = [MfaPasskey, MfaSecurityKey, MfaTotp, MfaChoice, MfaRecoveryCode];
 
     /// <summary>Whether <paramref name="step"/> is one of <see cref="MfaSteps"/>.</summary>
-    public static bool IsMfa(string? step) => step is MfaPasskey or MfaSecurityKey or MfaTotp or MfaChoice;
+    public static bool IsMfa(string? step) => step is MfaPasskey or MfaSecurityKey or MfaTotp or MfaChoice or MfaRecoveryCode;
 }
 
 /// <summary>

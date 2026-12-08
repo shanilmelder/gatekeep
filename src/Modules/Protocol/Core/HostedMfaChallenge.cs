@@ -12,7 +12,8 @@ namespace Gatekeep.Modules.Protocol.Core;
 /// Hosted Login's MFA challenge (Story 6.7a, FR-25, AD-29): after the first factor under an MFA policy of Always, "Enter your
 /// code" takes the User's authenticator app code, which starts the Session the challenge held back. From Story 6.7b, "Use your
 /// security key" and "Use your passkey" take a second factor's assertion limited to the User's own credentials of that kind, and
-/// "Try another method" opens "Choose another method", listing only the methods the User holds and the Tenant allows. Each
+/// "Try another method" opens "Choose another method", listing only the methods the User holds and the Tenant allows; from Story
+/// 6.8a with "Recovery code" last while the User holds an unused one, which "Use a recovery code" takes once. Each
 /// request passes the exact-host <c>Origin</c> and the transaction's CSRF token first, and a request for another step, or a stale
 /// step version, gets the current step with nothing written. The Relying Party is the resolved Tenant's, never a request header's.
 /// </summary>
@@ -115,6 +116,119 @@ internal static partial class LoginEndpoints
         var now = login.Services.Time.GetUtcNow();
 
         // The challenge started (or rotated) the Session it held back; its cookie is set with this answer.
+        if (result.Session is { } session)
+        {
+            SignInCookies.SetSession(http, session.Token, session.AbsoluteExpiresAt, now);
+        }
+
+        await login.AnswerAsync(
+            StatusCodes.Status200OK,
+            StepResponse.Redirect(
+                login.Tenant.Name,
+                result.StepVersion,
+                SignInStepResponses.ExpiresIn(result.ExpiresAt, now),
+                SignInStepResponses.ResumeLocation(transaction.Parameters)));
+    }
+
+    /// <summary>
+    /// "Verify" at "Use a recovery code" (Story 6.8a): one of the User's confirmed, unused Recovery Codes, normalized, is used in
+    /// place of the second factor. It sets the Session cookie, rotating a Session the browser presented, ends the User's other
+    /// Sessions, enqueues the security notice and answers the redirect, all in one command. A wrong, used, another User's or
+    /// another Tenant's code answers the step again with <see cref="MfaRecoveryCodeErrors.Invalid"/>, alike, and is then counted
+    /// under <see cref="RecoveryCodeLimits"/>, past either limit 429; the transaction's <see cref="MfaChallenge.MaxFailures"/>th
+    /// failure, across methods, retires the challenge. A source or Tenant already past a limit gets 429 for any code before it is
+    /// checked. Input that isn't a code gets <see cref="MfaRecoveryCodeErrors.Invalid"/> with nothing written or counted. A
+    /// custody failure is 503 with nothing kept, the code unused.
+    /// </summary>
+    private static async Task MfaRecoveryCodeAsync(HttpContext http)
+    {
+        var login = Login.Of(http);
+        if (await login.CheckAsync() is not { } binding)
+        {
+            return;
+        }
+
+        using var body = await ReadBodyAsync(http, login.Cancellation);
+        if (StepVersion(body) is not { } stepVersion || Text(body, "code") is not { } typed)
+        {
+            await login.InvalidRequestAsync();
+            return;
+        }
+
+        var code = new Secret<string>(typed);
+        await using var scope = await TenantScope.BeginAsync(login.Services.Database.Source, login.Tenant.TenantId, login.Cancellation);
+        var context = scope.CreateCommandContext();
+        if (await login.UsableAsync(scope, binding) is not { } transaction)
+        {
+            return;
+        }
+
+        if (stepVersion != transaction.StepVersion || transaction.MfaStep != SignInSteps.MfaRecoveryCode)
+        {
+            await login.AnswerCurrentAsync(context, transaction, binding);
+            return;
+        }
+
+        // A source or Tenant already past the limit gets 429 for any code, right or wrong, before it is checked, so the limit
+        // tells nothing about the code. Only a refused code is counted, after the check.
+        var limits = login.Services.RecoveryCodeLimits;
+        if (await login.OverLimitAsync(limits.Tenant, limits.Source) is { } over)
+        {
+            await login.AnswerLimitedAsync(over);
+            return;
+        }
+
+        MfaChallengeResult result;
+        try
+        {
+            result = await login.Services.MfaChallenge.VerifyRecoveryCodeAsync(
+                context, transaction, code, SignInCookies.Read(http, ProtocolContract.SessionCookie), login.Cancellation);
+        }
+        catch (KeyCustodyException e)
+        {
+            // The code's HMAC couldn't be computed. Nothing is committed, so the code stays unused.
+            await login.CustodyFailedAsync(e);
+            return;
+        }
+
+        if (await AnswerMovedAsync(login, scope, context, binding, result.Status))
+        {
+            return;
+        }
+
+        switch (result.Status)
+        {
+            // A User blocked or deleted meanwhile, or a disabled Connection, keeps nothing, the code unused, and answers what a
+            // sign-in would.
+            case MfaChallengeStatus.Blocked:
+                await login.AnswerAsync(StatusCodes.Status200OK, StepResponse.Blocked(login.Tenant.Name));
+                return;
+            case MfaChallengeStatus.Unavailable:
+                await login.AnswerAsync(
+                    StatusCodes.Status200OK, StepResponse.GenericError(login.Tenant.Name, SignInStepResponses.TemporarilyUnavailable, login.TraceId));
+                return;
+            case MfaChallengeStatus.Incorrect or MfaChallengeStatus.Exhausted:
+            {
+                // A refused code's event and the transaction's count of it are kept, its step unchanged; the last one the
+                // challenge takes retires it. Only then is it counted under the limits, in its own scope.
+                var error = result.Status == MfaChallengeStatus.Exhausted ? MfaRecoveryCodeErrors.AttemptsExhausted : MfaRecoveryCodeErrors.Invalid;
+                var again = await login.CurrentAsync(context, transaction, binding, error);
+                await scope.CommitAsync(login.Cancellation);
+                if (result.Counted && await login.LimitAsync(limits.Tenant, limits.Source) is { } retryAfter)
+                {
+                    await login.AnswerLimitedAsync(retryAfter);
+                    return;
+                }
+
+                await login.AnswerAsync(StatusCodes.Status200OK, again);
+                return;
+            }
+        }
+
+        await scope.CommitAsync(login.Cancellation);
+        var now = login.Services.Time.GetUtcNow();
+
+        // The code started (or rotated) the Session the challenge held back; its cookie is set with this answer.
         if (result.Session is { } session)
         {
             SignInCookies.SetSession(http, session.Token, session.AbsoluteExpiresAt, now);
@@ -387,8 +501,11 @@ internal static partial class LoginEndpoints
                 return true;
             case MfaChallengeStatus.NotAtStep:
             {
-                // Not committed: disposing the scope undoes anything this request wrote.
-                var current = await login.HeldCurrentAsync(context, binding);
+                // Not committed: disposing the scope first undoes anything this request wrote (a code consumed, a Session
+                // started), so the step answered is read from committed state in a fresh scope, which writes nothing.
+                await scope.DisposeAsync();
+                await using var fresh = await TenantScope.BeginAsync(login.Services.Database.Source, login.Tenant.TenantId, login.Cancellation);
+                var current = await login.HeldCurrentAsync(fresh.CreateCommandContext(), binding);
                 await login.AnswerAsync(StatusCodes.Status200OK, current);
                 return true;
             }

@@ -113,6 +113,12 @@ public static class TenantKeyedTypes
         ["Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits.Source"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits.TenantPolicy"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.MfaPasskeyLimits.SourcePolicy"] = KeyScope.Tenant,
+        // Story 6.8a: refused Recovery Codes at the MFA challenge, counted in each Tenant's own tenant_attempt rows, never by
+        // account or code.
+        ["Gatekeep.Modules.Protocol.Contracts.RecoveryCodeLimits.Tenant"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.RecoveryCodeLimits.Source"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.RecoveryCodeLimits.TenantPolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.RecoveryCodeLimits.SourcePolicy"] = KeyScope.Tenant,
         // Story 4.11: password reset requests, counted in each Tenant's own tenant_attempt rows. The recipient key is an
         // address, counted for every address alike before any lookup, so it can't reveal an account.
         ["Gatekeep.Modules.Protocol.Contracts.PasswordResetLimits.Tenant"] = KeyScope.Tenant,

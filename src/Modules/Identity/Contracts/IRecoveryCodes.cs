@@ -8,7 +8,7 @@ namespace Gatekeep.Modules.Identity.Contracts;
 /// A User's Recovery Code's value (Story 6.2, FR-27): 8 characters from Crockford's base32 alphabet (<c>0–9</c> and
 /// <c>A–Z</c> without <c>I L O U</c>), 40 bits, drawn from the CSPRNG and shown as <c>XXXX-XXXX</c>. Input is normalized
 /// before any check: uppercase, hyphens and spaces removed, <c>O</c> read as <c>0</c> and <c>I</c> and <c>L</c> as <c>1</c>.
-/// Story 6.8 reads typed codes through <see cref="Normalize"/>.
+/// Story 6.8a reads typed codes through <see cref="Normalize"/>.
 /// </summary>
 public static class UserRecoveryCode
 {
@@ -102,9 +102,25 @@ public static class UserRecoveryCode
 /// </summary>
 public interface IRecoveryCodes
 {
-    /// <summary>Whether the User <paramref name="userId"/> holds any confirmed Recovery Code, used or not. It writes nothing.</summary>
+    /// <summary>
+    /// Whether the User <paramref name="userId"/> holds a confirmed Recovery Code not yet used (Story 6.8a): the MFA challenge
+    /// offers "Recovery code" only then, and an enrolment issues a new set only when not. It writes nothing.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
-    Task<bool> HasConfirmedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+    Task<bool> HoldsUnusedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Uses one of the User <paramref name="userId"/>'s Recovery Codes at the MFA challenge (Story 6.8a): <paramref name="code"/>
+    /// is normalized (<see cref="UserRecoveryCode.Normalize"/>), its HMAC computed under the Tenant's <c>hmac</c> key as the issue
+    /// stores it, and the one confirmed, unused code of this User with that HMAC marked used, with
+    /// <see cref="IdentityEvents.RecoveryCodeUsed"/>, the User as Actor and target, with no detail. Whether a code was used:
+    /// false for input that isn't a code (no HMAC is computed), a wrong code, one already used, unconfirmed, another User's or
+    /// another Tenant's, alike, each writing nothing. The code is never logged, audited or returned.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    /// <exception cref="KeyCustodyException">Key custody failed or didn't answer. The caller rolls back.</exception>
+    [StateChanging]
+    Task<bool> UseAsync(CommandContext context, Guid userId, Secret<string> code, CancellationToken cancellationToken);
 
     /// <summary>
     /// Issues a new set of <see cref="UserRecoveryCode.SetSize"/> codes to the User <paramref name="userId"/>, unconfirmed:
@@ -118,8 +134,9 @@ public interface IRecoveryCodes
     Task<Secret<string[]>> IssueAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Confirms the User's unconfirmed codes, setting their <c>confirmed_at</c>, and, when any were, writes
-    /// <see cref="IdentityEvents.RecoveryCodesIssued"/>, the User as Actor and target, with no detail. How many it confirmed.
+    /// Confirms the User's unconfirmed codes, setting their <c>confirmed_at</c>, and, when any were, deletes the User's used codes
+    /// of earlier sets (Story 6.8a: the new set replaces them) and writes <see cref="IdentityEvents.RecoveryCodesIssued"/>, the
+    /// User as Actor and target, with no detail. How many it confirmed.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     [StateChanging]

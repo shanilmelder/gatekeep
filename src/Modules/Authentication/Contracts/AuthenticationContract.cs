@@ -168,7 +168,9 @@ public static class AuthenticationContract
     /// Tenant's <c>totp</c> key through <paramref name="custody"/>, the host's, only for the check; from Story 6.7b the method
     /// picker and the security key and Passkey challenges, each a second factor's assertion verified by
     /// <paramref name="verifier"/>, the host's stateless WebAuthn adapter; the Session started or rotated through Sessions' own
-    /// <c>ISessions</c>, after the User's hold and the database Connection are checked.
+    /// <c>ISessions</c>, after the User's hold and the database Connection are checked. From Story 6.8a, a Recovery Code in place
+    /// of the second factor, found by its HMAC under the Tenant's <c>hmac</c> key through the same custody; its use ends the
+    /// User's other Sessions and enqueues the security notice through <paramref name="enqueuer"/>.
     /// </summary>
     public static IMfaChallenge CreateMfaChallenge(
         IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody, IWebAuthnVerifier verifier) =>
@@ -180,14 +182,16 @@ public static class AuthenticationContract
             IdentityContract.CreateTotpFactors(audit, custody),
             verifier ?? throw new ArgumentNullException(nameof(verifier)),
             CreateEnrolmentCompletion(audit, time, enqueuer, custody),
-            CreateMfaChallengeGate(audit));
+            CreateMfaChallengeGate(audit),
+            IdentityContract.CreateRecoveryCodes(audit, custody),
+            enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)));
 
     /// <summary>
     /// Story 6.7a's gate, from Story 6.7b for every method: whether the Tenant's policy sends a User holding an allowed method to
-    /// its challenge, and which step comes first.
+    /// its challenge, and which step comes first. From Story 6.8a it lists a User's unused Recovery Codes too, which it only reads.
     /// </summary>
     private static MfaChallengeGate CreateMfaChallengeGate(IAuditAppender audit) =>
-        new(TenancyContract.CreateTenants(audit), IdentityContract.CreatePasskeys(audit));
+        new(TenancyContract.CreateTenants(audit), IdentityContract.CreatePasskeys(audit), IdentityContract.CreateRecoveryCodes(audit, custody: null));
 
     private static EnrolmentGate CreateEnrolmentGate(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IKeyCustody? custody) =>
         new(

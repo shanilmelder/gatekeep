@@ -12,6 +12,7 @@ import {
   postIdentifier,
   postLogout,
   postMfaChoose,
+  postMfaRecoveryCode,
   postMfaTotp,
   postMfaWebAuthn,
   postMfaWebAuthnOptions,
@@ -70,6 +71,7 @@ const LIVE_STEPS: ReadonlySet<Step['step']> = new Set([
   'mfa_security_key',
   'mfa_passkey',
   'mfa_choice',
+  'mfa_recovery_code',
 ]);
 
 /**
@@ -813,9 +815,26 @@ export function App({ initial }: { initial: Step }) {
     void send(() => postMfaTotp(stepVersion, typed, csrfToken, step.data.tenant));
   }
 
-  /** Story 6.7b: "Try another method" at an MFA challenge: "Choose another method". */
+  /**
+   * Story 6.8a: "Verify" at "Use a recovery code". An empty field, or a request already under way, sends nothing; the server
+   * normalizes the rest. The shared `code` field is emptied by `show` on every answer, so it starts empty on entering the step,
+   * after a refused code, and on leaving it.
+   */
+  function onMfaRecoveryCodeVerify() {
+    if (step.step !== 'mfa_recovery_code' || step.csrfToken === null || inFlight.current || code.trim() === '') return;
+    const { stepVersion, csrfToken } = step;
+    const typed = code;
+    void send(() => postMfaRecoveryCode(stepVersion, typed, csrfToken, step.data.tenant));
+  }
+
+  /** Story 6.7b: "Try another method" at an MFA challenge: "Choose another method". Story 6.8a: and at "Use a recovery code". */
   function onMfaTryAnother() {
-    if ((step.step !== 'mfa_totp' && step.step !== 'mfa_security_key' && step.step !== 'mfa_passkey') || step.csrfToken === null || inFlight.current) return;
+    if (
+      (step.step !== 'mfa_totp' && step.step !== 'mfa_security_key' && step.step !== 'mfa_passkey' && step.step !== 'mfa_recovery_code') ||
+      step.csrfToken === null ||
+      inFlight.current
+    )
+      return;
     const { stepVersion, csrfToken } = step;
     void send(() => postMfaChoose(stepVersion, null, csrfToken, step.data.tenant));
   }
@@ -896,6 +915,7 @@ export function App({ initial }: { initial: Step }) {
     totpSetup,
     onTotpVerify,
     onMfaTotpVerify,
+    onMfaRecoveryCodeVerify,
     onMfaTryAnother,
     onMfaChoose,
     onMfaWebAuthnUse: () => void onMfaWebAuthnUse(),

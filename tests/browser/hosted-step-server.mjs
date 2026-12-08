@@ -163,6 +163,14 @@
 //   gets the redirect; anything else the step with security_key_failed or passkey_failed.
 // - POST /login/api/transaction/extend from any of them: that step with a fresh life.
 //
+// Story 6.8a: a Recovery Code at the MFA challenge. mfa_choice also lists recovery_code; mfa_recovery_code is "Use a recovery
+// code", with "Try another method"; mfa_recovery_code_exhausted is the same with code_attempts_exhausted, as a retired
+// challenge renders it.
+// - POST /login/api/mfa/choose with recovery_code: mfa_recovery_code.
+// - POST /login/api/mfa/recovery-code from it: MFA_RECOVERY_CODE, in any case and with or without its hyphen or spaces, gets the
+//   redirect; any other code the step with recovery_code_invalid.
+// - POST /login/api/transaction/extend from it: the step with a fresh life.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -517,7 +525,12 @@ export const MFA_SECURITY_KEY_ONLY_CSRF = 'fixture-csrf-mfa-security-key-only';
 export const MFA_PASSKEY_CSRF = 'fixture-csrf-mfa-passkey';
 export const MFA_CHOICE_CSRF = 'fixture-csrf-mfa-choice';
 export const MFA_TOTP_OTHER_CSRF = 'fixture-csrf-mfa-totp-other';
-const MFA_CSRFS = [MFA_SECURITY_KEY_CSRF, MFA_SECURITY_KEY_ONLY_CSRF, MFA_PASSKEY_CSRF, MFA_CHOICE_CSRF, MFA_TOTP_OTHER_CSRF];
+
+/** Story 6.8a: "Use a recovery code"'s CSRF token and the code it accepts. */
+export const MFA_RECOVERY_CODE_CSRF = 'fixture-csrf-mfa-recovery-code';
+export const MFA_RECOVERY_CODE = 'K7QM-2XRP';
+
+const MFA_CSRFS = [MFA_SECURITY_KEY_CSRF, MFA_SECURITY_KEY_ONLY_CSRF, MFA_PASSKEY_CSRF, MFA_CHOICE_CSRF, MFA_TOTP_OTHER_CSRF, MFA_RECOVERY_CODE_CSRF];
 
 /** Story 6.7b: the challenges the stubbed request options carry, and the credentials they list, as base64url. */
 export const MFA_KEY_CHALLENGE = Buffer.alloc(32, 10).toString('base64url');
@@ -563,9 +576,20 @@ const mfaChoice = () => ({
   step: 'mfa_choice',
   stepVersion: 4,
   expiresInSeconds: LIFE,
-  data: { tenant: 'Northwind', methods: ['passkey', 'security_key', 'totp', 'carrier_pigeon'] },
+  data: { tenant: 'Northwind', methods: ['passkey', 'security_key', 'totp', 'recovery_code', 'carrier_pigeon'] },
   csrfToken: MFA_CHOICE_CSRF,
 });
+
+const mfaRecoveryCode = (error = null) => ({
+  step: 'mfa_recovery_code',
+  stepVersion: 5,
+  expiresInSeconds: LIFE,
+  data: { tenant: 'Northwind', error, otherMethods: true },
+  csrfToken: MFA_RECOVERY_CODE_CSRF,
+});
+
+/** Story 6.8a: a typed code as the server normalizes it: upper case, hyphens and spaces gone. */
+const normalizedRecoveryCode = (code) => (typeof code === 'string' ? code.replace(/[-\s]/g, '').toUpperCase() : '');
 
 /** Story 6.7b: whether a posted credential is an assertion of `credentialId` for `challenge` at `origin`; a user handle may be absent. */
 function assertedAtMfa(credential, origin, challenge, credentialId) {
@@ -730,6 +754,8 @@ const fixtures = {
   mfa_security_key_exhausted: JSON.stringify(mfaSecurityKey('code_attempts_exhausted')),
   mfa_passkey: JSON.stringify(mfaPasskey()),
   mfa_choice: JSON.stringify(mfaChoice()),
+  mfa_recovery_code: JSON.stringify(mfaRecoveryCode()),
+  mfa_recovery_code_exhausted: JSON.stringify(mfaRecoveryCode('code_attempts_exhausted')),
   enrolment_security_key_registered: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REGISTERED_CSRF)),
   enrolment_security_key_refusing: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REFUSE_CSRF)),
   recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
@@ -792,6 +818,7 @@ function answer(pathname, body, csrf, origin) {
     if (csrf === MFA_SECURITY_KEY_CSRF || csrf === MFA_SECURITY_KEY_ONLY_CSRF) return mfaSecurityKey(null, null, csrf);
     if (csrf === MFA_PASSKEY_CSRF) return mfaPasskey();
     if (csrf === MFA_CHOICE_CSRF) return mfaChoice();
+    if (csrf === MFA_RECOVERY_CODE_CSRF) return mfaRecoveryCode();
     if (csrf === RECOVERY_CSRF || csrf === RECOVERY_FAIL_CSRF || csrf === RECOVERY_MALFORMED_CSRF) return recoveryCodes(null, csrf);
     if (csrf === SIGNUP_CSRF) return signup('new.user@example.com');
     if (csrf === VERIFY_CSRF) return verifyEmail();
@@ -907,6 +934,11 @@ function answer(pathname, body, csrf, origin) {
       return assertedAtMfa(body.credential, origin, MFA_PASSKEY_CHALLENGE, MFA_PASSKEY_CREDENTIAL_ID)
         ? { step: 'redirect', stepVersion: 5, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
         : mfaPasskey('passkey_failed');
+    case '/login/api/mfa/recovery-code':
+      if (csrf !== MFA_RECOVERY_CODE_CSRF) return login();
+      return normalizedRecoveryCode(body.code) === normalizedRecoveryCode(MFA_RECOVERY_CODE)
+        ? { step: 'redirect', stepVersion: 6, expiresInSeconds: LIFE, data: { tenant: 'Northwind', location: '/login/?fixture=generic_error' }, csrfToken: null }
+        : mfaRecoveryCode('recovery_code_invalid');
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -927,7 +959,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two, Story 6.6's two, Story 6.7a's one and Story 6.7b's five. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two, Story 6.6's two, Story 6.7a's one, Story 6.7b's five and Story 6.8a's one. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -966,6 +998,7 @@ const API_PATHS = new Set([
   '/login/api/mfa/security-key',
   '/login/api/mfa/passkey/options',
   '/login/api/mfa/passkey',
+  '/login/api/mfa/recovery-code',
 ]);
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
@@ -978,6 +1011,7 @@ const OK_FIXTURES = new Set([
   'enrolment_code', 'enrolment_choice', 'passkey_required', 'enrolment_totp', 'enrolment_totp_reveal_failing',
   'enrolment_totp_reveal_malformed', 'enrolment_security_key', 'enrolment_security_key_registered', 'enrolment_security_key_refusing',
   'mfa_totp', 'mfa_totp_other', 'mfa_security_key', 'mfa_security_key_only', 'mfa_security_key_exhausted', 'mfa_passkey', 'mfa_choice',
+  'mfa_recovery_code', 'mfa_recovery_code_exhausted',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -1033,6 +1067,7 @@ const server = createServer((request, response) => {
         if (body.method === 'passkey') return json(200, mfaPasskey());
         if (body.method === 'security_key') return json(200, mfaSecurityKey());
         if (body.method === 'totp') return json(200, mfaTotpOther());
+        if (body.method === 'recovery_code') return json(200, mfaRecoveryCode());
         return json(400, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'method_unavailable' } });
       }
       // Story 6.2: a key custody failure at the reveal, as Host.Hosted answers it.

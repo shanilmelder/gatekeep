@@ -43,3 +43,5 @@ export { MfaTotpScreen, type MfaTotpScreenProps } from './MfaTotpScreen';
 export { MfaSecurityKeyScreen, type MfaSecurityKeyScreenProps } from './MfaSecurityKeyScreen';
 export { MfaPasskeyScreen, type MfaPasskeyScreenProps } from './MfaPasskeyScreen';
 export { MfaChoiceScreen, type MfaChoiceScreenProps, type MfaMethod } from './MfaChoiceScreen';
+// Story 6.8a: "Use a recovery code" at the MFA challenge.
+export { MfaRecoveryCodeScreen, type MfaRecoveryCodeScreenProps } from './MfaRecoveryCodeScreen';
