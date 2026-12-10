@@ -283,6 +283,13 @@ internal sealed class EnrolmentService(
         ArgumentNullException.ThrowIfNull(code);
         Require(context, transaction, transaction?.EnrolmentTotpPending == true, "the authenticator app's setup");
 
+        // Story 6.8b: a transaction a Recovery Code from Login holds completes only by its new Passkey, never as a password
+        // sign-in's enrolment would: it is refused, keeping nothing, so the User starts over.
+        if (transaction!.HasPassed(SignInSteps.RecoveryLogin))
+        {
+            return new TotpEnrolmentResult(TotpEnrolmentStatus.Superseded, transaction.StepVersion, transaction.ExpiresAt, Counted: false);
+        }
+
         // Story 6.5b: the Tenant may have disallowed TOTP since the choice. Then nothing is checked or stored.
         if (await WithdrawDisallowedAsync(context, transaction!, cancellationToken) is { } withdrawn)
         {

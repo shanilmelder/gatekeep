@@ -441,10 +441,11 @@ public static class TableRegistry
         // Story 6.1: a User's WebAuthn credentials, Passkeys for now. Host.Hosted reads and inserts them and updates only their
         // counter and last use; a Tenant's deletion and a deleted User's purge, as gk_worker, delete them, reading only the
         // references their WHEREs name; a User's data export, as gk_admin, reads a Passkey's kind, times and backup state, never
-        // its credential ID or public key.
+        // its credential ID or public key. Story 6.8b: Host.Hosted deletes a User's other credentials when a Recovery Code from
+        // Login ends in a new Passkey, so the lost device stops working.
         new("webauthn_credential", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
         {
-            [Hosted] = [Select, Insert],
+            [Hosted] = [Select, Insert, Delete],
             [Worker] = [Delete],
         }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
         {

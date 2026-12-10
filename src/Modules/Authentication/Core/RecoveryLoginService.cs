@@ -22,7 +22,6 @@ internal sealed class RecoveryLoginService(
     IAuditAppender audit,
     TimeProvider time,
     ISessions sessions,
-    IIdentity identity,
     IPasskeys passkeys,
     IRecoveryCodes codes,
     IJobEnqueuer enqueuer) : IRecoveryLogin
@@ -64,7 +63,6 @@ internal sealed class RecoveryLoginService(
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
     private readonly TimeProvider _time = time ?? throw new ArgumentNullException(nameof(time));
     private readonly ISessions _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
-    private readonly IIdentity _identity = identity ?? throw new ArgumentNullException(nameof(identity));
     private readonly IPasskeys _passkeys = passkeys ?? throw new ArgumentNullException(nameof(passkeys));
     private readonly IRecoveryCodes _codes = codes ?? throw new ArgumentNullException(nameof(codes));
     private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
@@ -128,12 +126,11 @@ internal sealed class RecoveryLoginService(
             return invalid with { Looked = false };
         }
 
-        // The same three statements for every address (NFR-20): the Passkey-only User, if any; their hold, read as a sign-in reads
-        // it, so a User blocked or deleted since is refused in this command; and the code's HMAC and one guarded update, against
-        // that User only when the hold allows a Session, else against an ID no User has, which matches nothing.
-        var found = await _passkeys.FindPasskeyOnlyUserAsync(context, address, cancellationToken);
-        var hold = await _identity.HoldForSessionAsync(context, found ?? Guid.Empty, cancellationToken);
-        var userId = found is { } candidate && hold == SessionHold.Allowed ? candidate : Guid.Empty;
+        // The same two statements for every address (NFR-20): one that holds any live User with the address FOR SHARE, whatever
+        // their credentials, as a sign-in holds its User, and says whether they are Passkey-only and not blocked, so a Block or a
+        // Delete under way makes every existing account wait alike; then the code's HMAC and one guarded update, against that
+        // User only when eligible, else against an ID no User has, which matches nothing.
+        var userId = await _passkeys.HoldPasskeyOnlyUserAsync(context, address, cancellationToken) ?? Guid.Empty;
         if (!await _codes.UseAsync(context, userId, code, cancellationToken) || userId == Guid.Empty)
         {
             return invalid;

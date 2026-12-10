@@ -487,6 +487,13 @@ internal sealed class MfaChallengeService(
     {
         var incorrect = refused with { Counted = false };
 
+        // Story 6.8b: a transaction a Recovery Code from Login held never completes as a password sign-in, so no pwd amr is
+        // issued to it: the caller keeps nothing and answers the current step.
+        if (transaction.HasPassed(SignInSteps.RecoveryLogin))
+        {
+            return incorrect with { Status = MfaChallengeStatus.NotAtStep };
+        }
+
         // A User blocked or deleted meanwhile, or a disabled Connection: the caller keeps nothing, the used step included.
         if (await _passkeys.FindAccountAsync(context, userId, cancellationToken) is not { } account)
         {

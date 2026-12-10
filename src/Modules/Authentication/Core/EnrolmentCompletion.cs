@@ -102,11 +102,14 @@ internal sealed class EnrolmentCompletion(
     /// <exception cref="KeyCustodyException">The Recovery Codes couldn't be issued; the caller's rollback keeps nothing.</exception>
     public Task<EnrolmentCompleted> CompleteAsync(
         CommandContext context, Guid tenantId, Guid userId, Guid? enrolmentConnection, Guid? keptSessionId, CancellationToken cancellationToken) =>
-        CompleteAsync(context, tenantId, userId, enrolmentConnection, keptSessionId, EnrolledAmr, cancellationToken);
+        CompleteAsync(context, tenantId, userId, enrolmentConnection, keptSessionId, recovered: false, cancellationToken);
 
     /// <summary>
-    /// <see cref="CompleteAsync(CommandContext, Guid, Guid, Guid?, Guid?, CancellationToken)"/>, the Session recording
-    /// <paramref name="amr"/> (Story 6.8b: <see cref="RecoveredAmr"/> after a Recovery Code from Login).
+    /// <see cref="CompleteAsync(CommandContext, Guid, Guid, Guid?, Guid?, CancellationToken)"/>; when <paramref name="recovered"/>
+    /// (Story 6.8b: the new Passkey after a Recovery Code from Login), the Session records <see cref="RecoveredAmr"/> with
+    /// <see cref="AuthenticationEvents.RecoveryLoginSucceeded"/> in place of a password sign-in's event, no second security notice
+    /// is enqueued (the code's use sent one), and the User's remaining Recovery Codes are retired and a new set issued whatever
+    /// they held.
     /// </summary>
     /// <exception cref="KeyCustodyException">The Recovery Codes couldn't be issued; the caller's rollback keeps nothing.</exception>
     public async Task<EnrolmentCompleted> CompleteAsync(
@@ -115,19 +118,24 @@ internal sealed class EnrolmentCompletion(
         Guid userId,
         Guid? enrolmentConnection,
         Guid? keptSessionId,
-        IReadOnlyList<string> amr,
+        bool recovered,
         CancellationToken cancellationToken)
     {
         StartedSession? started = null;
         if (enrolmentConnection is { } connectionId)
         {
             started = await _sessions.StartOrRotateAsync(
-                context, new NewSession(userId, amr, _time.GetUtcNow(), connectionId), presented: null, cancellationToken);
+                context,
+                new NewSession(userId, recovered ? RecoveredAmr : EnrolledAmr, _time.GetUtcNow(), connectionId),
+                presented: null,
+                cancellationToken);
 
-            // The sign-in completes with the Session: the Tenant's sign-in log records it as a password sign-in's would.
+            // The sign-in completes with the Session: the Tenant's sign-in log records it as a password sign-in's would, or (Story
+            // 6.8b) as a Recovery Code's, which proved no password.
+            var signedIn = recovered ? AuthenticationEvents.RecoveryLoginSucceeded : AuthenticationEvents.SignInSucceeded;
             await _audit.AppendAsync(
                 context,
-                new AuditEvent(AuthenticationEvents.SignInSucceeded.Code, Actor.User(userId), AuditTargetKind.User, userId),
+                new AuditEvent(signedIn.Code, Actor.User(userId), AuditTargetKind.User, userId),
                 detail: null,
                 cancellationToken);
         }
@@ -140,18 +148,29 @@ internal sealed class EnrolmentCompletion(
             RevocationReason.CredentialChange,
             Actor.User(userId),
             cancellationToken);
-        await _enqueuer.EnqueueAsync(
-            context,
-            NotificationsContract.SendEmailJob,
-            NotificationsContract.EmailPayload(userId, NotificationsContract.SecurityNotificationTemplate),
-            runAfter: null,
-            cancellationToken);
+
+        // Story 6.8b: a recovery's code use already enqueued the notice, in its own command; one is enough.
+        if (!recovered)
+        {
+            await _enqueuer.EnqueueAsync(
+                context,
+                NotificationsContract.SendEmailJob,
+                NotificationsContract.EmailPayload(userId, NotificationsContract.SecurityNotificationTemplate),
+                runAfter: null,
+                cancellationToken);
+        }
 
         // Story 6.2: an enrolment issues the User's Recovery Codes, unless they still hold a confirmed, unused one; a User who
-        // used every code (Story 6.8a) gets a new set. Custody comes before any code is written; a failure throws, and the
-        // caller's rollback keeps nothing, the new method included.
+        // used every code (Story 6.8a) gets a new set. Story 6.8b: a recovery retires whatever codes are left and issues a new
+        // set. Custody comes before any code is written; a failure throws, and the caller's rollback keeps nothing, the new
+        // method included.
+        if (recovered)
+        {
+            await _recoveryCodes.RetireAsync(context, userId, cancellationToken);
+        }
+
         KeyCiphertext? codes = null;
-        if (!await _recoveryCodes.HoldsUnusedAsync(context, userId, cancellationToken))
+        if (recovered || !await _recoveryCodes.HoldsUnusedAsync(context, userId, cancellationToken))
         {
             var issued = await _recoveryCodes.IssueAsync(context, userId, cancellationToken);
             codes = await RecoveryCodeSets.EncryptAsync(_custody, tenantId, issued, cancellationToken);

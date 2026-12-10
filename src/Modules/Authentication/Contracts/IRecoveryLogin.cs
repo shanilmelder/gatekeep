@@ -49,13 +49,15 @@ public interface IRecoveryLogin
     /// <summary>
     /// "Continue" at "Use a recovery code" (<see cref="SignInTransaction.RecoveryLoginPending"/>). Input that isn't a valid
     /// address (<see cref="AuthenticationContract.TryNormalizeEmail"/>) and a Recovery Code once normalized is
-    /// <see cref="RecoveryLoginStatus.Invalid"/>, looking nothing up. Otherwise the same work for every address: the
-    /// Passkey-only User with that address, if any, is found and held as a sign-in holds it, then the code's HMAC is computed and
-    /// one guarded update run, against that User only when the hold allows a Session and else against an ID no User has, so
-    /// only a Passkey-only User's own confirmed, unused code is ever used. Used, in the caller's one command: every Session and
-    /// Token Family of the User ends for a credential change, the security notice is enqueued, and the transaction records the
-    /// address as its identifier, holds the User for enrolment and records <see cref="SignInSteps.PasskeyOffered"/>, the
-    /// required Passkey creation; no Session starts. A Passkey created there completes as an enrolment's does.
+    /// <see cref="RecoveryLoginStatus.Invalid"/>, looking nothing up. Otherwise the same work for every address: one statement
+    /// holds any live User with that address as a sign-in holds it, whatever their credentials, and says whether they are
+    /// Passkey-only and unblocked; then the code's HMAC is computed and one guarded update run, against that User only when
+    /// eligible and else against an ID no User has, so only a Passkey-only User's own confirmed, unused code is ever used. Used,
+    /// in the caller's one command: every Session and Token Family of the User ends for a credential change, the security notice
+    /// is enqueued, and the transaction records the address as its identifier, holds the User for enrolment and records
+    /// <see cref="SignInSteps.PasskeyOffered"/>, the required Passkey creation; no Session starts. A Passkey created there
+    /// completes as an enrolment's does, and also removes the User's other WebAuthn credentials, retires their codes and issues
+    /// a new set, writing <see cref="AuthenticationEvents.RecoveryLoginSucceeded"/> with no second notice.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the step. Nothing is kept.</exception>
     /// <exception cref="KeyCustodyException">The code's HMAC couldn't be computed. Nothing is kept.</exception>

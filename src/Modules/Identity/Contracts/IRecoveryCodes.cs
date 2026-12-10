@@ -137,6 +137,15 @@ public interface IRecoveryCodes
     Task<Secret<string[]>> IssueAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Retires every Recovery Code of the User <paramref name="userId"/> (Story 6.8b): after a recovery from Login, the codes
+    /// left of the old set are deleted, used or not, confirmed or not, before a new set is issued, so none of them works again.
+    /// No event: the new set's confirmation writes <see cref="IdentityEvents.RecoveryCodesIssued"/>. How many it deleted.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    [StateChanging]
+    Task<int> RetireAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Confirms the User's unconfirmed codes, setting their <c>confirmed_at</c>, and, when any were, deletes the User's used codes
     /// of earlier sets (Story 6.8a: the new set replaces them) and writes <see cref="IdentityEvents.RecoveryCodesIssued"/>, the
     /// User as Actor and target, with no detail. How many it confirmed.

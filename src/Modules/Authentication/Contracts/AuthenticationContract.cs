@@ -264,7 +264,6 @@ public static class AuthenticationContract
             audit ?? throw new ArgumentNullException(nameof(audit)),
             time ?? throw new ArgumentNullException(nameof(time)),
             SessionsContract.CreateSessions(audit, time),
-            IdentityContract.CreateIdentity(audit, time),
             IdentityContract.CreatePasskeys(audit),
             IdentityContract.CreateRecoveryCodes(audit, custody),
             enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)));

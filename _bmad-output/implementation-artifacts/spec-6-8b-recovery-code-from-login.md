@@ -146,6 +146,24 @@ deferred: []
 
 ## Spec Change Log
 
+From the review of the first implementation (patches on the same branch):
+
+1. **The lost device is evicted.** When the new Passkey completes a `recovery_login` transaction, the same command deletes every other WebAuthn credential of the User (Passkeys and security keys), except the one just created, through `IPasskeys.RemoveAllExceptAsync`. Each removal writes its own event: `identity.passkey.removed` or `identity.security_key.removed` (Factor class). `gk_hosted` gains `DELETE` on `webauthn_credential` (migration `20261226000000_RemovePasskeysOnRecovery`, 65 migrations).
+2. **Fresh Recovery Codes after recovery.** The same completion retires every code the User has left (`IRecoveryCodes.RetireAsync`) and issues a new set, whatever they still held, so the Recovery Codes reveal follows as it does after a first enrolment.
+3. **One notification.** The recovery's completion enqueues no second security notice: the code's use already sent one.
+4. **Its own success event.** A recovery's completion writes `authentication.recovery_login.succeeded` (Success, the User as Actor and target, sign-in class) in place of `authentication.signin.succeeded`, which says a password was used.
+5. **Other completion paths are guarded.** An authenticator app's confirmation, a security key's registration and the MFA challenge's completion refuse a transaction that `HasPassed(RecoveryLogin)`, with nothing written: TOTP as `invalid_transaction`, the security key as a failed registration, the challenge as the current step. So no `pwd` amr can reach a recovered transaction.
+6. **No dead end without WebAuthn.** Login shows "Use a recovery code" only where it shows "Sign in with a passkey". The server answers the current step to start and continue when no relying party resolves, with nothing written, looked up or used.
+7. **The lock no longer tells accounts apart.** One statement reads any live User with the address `FOR SHARE`, whatever their credentials, and decides in the same statement whether they are Passkey-only and unblocked (`IPasskeys.HoldPasskeyOnlyUserAsync`). This replaces the Passkey-only read followed by `HoldForSessionAsync(found ?? Guid.Empty)`. A Block or Delete under way makes every existing account wait alike; an address no live User has takes no lock. The no-match `UPDATE` stays for non-eligible addresses. Threat model T-6 is worded to match.
+8. **Missing fields are malformed.** A body with no `email` or no `code` is answered `recovery_code_invalid`, writes the failure event and is counted, like other malformed input. Only a missing or invalid `stepVersion` is an invalid request.
+
+Accepted as built:
+- (i) The "Back to login" label and the screen's body line stand as implemented.
+- (ii) The recovered Session's amr stays `pop`, `user`, `mfa`: the new Passkey carries presence and verification, as a Passkey sign-in does.
+
+Deferred:
+- (iii) Making the check-then-count of the limits atomic, and keeping the Tenant-wide limit from being a lockout lever, are deferred. Every limited Hosted Login route shares the pattern; Epic 10 (backoff and lockout) owns it.
+
 ## Review Triage Log
 
 ## Design Notes

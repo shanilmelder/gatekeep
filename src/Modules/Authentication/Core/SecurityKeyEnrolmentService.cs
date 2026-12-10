@@ -104,6 +104,13 @@ internal sealed class SecurityKeyEnrolmentService(
         var (tenantId, userId) = Require(context, transaction);
         ArgumentNullException.ThrowIfNull(relyingParty);
 
+        // Story 6.8b: a transaction a Recovery Code from Login holds completes only by its new Passkey, never as a password
+        // sign-in's enrolment would: refused, with nothing written.
+        if (transaction.HasPassed(SignInSteps.RecoveryLogin))
+        {
+            return new SecurityKeyEnrolmentResult(SecurityKeyEnrolmentStatus.Failed, transaction.StepVersion, transaction.ExpiresAt);
+        }
+
         // The Tenant may have disallowed security keys since the choice. Then nothing is verified or stored.
         if (await _enrolment.WithdrawDisallowedAsync(context, transaction, cancellationToken) is { } withdrawn)
         {

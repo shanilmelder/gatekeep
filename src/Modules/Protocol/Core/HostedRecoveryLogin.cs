@@ -45,6 +45,7 @@ internal static partial class LoginEndpoints
             || transaction.CompletedSteps.Count != 0
             || transaction.EnrollingUserId is not null
             || transaction.MfaUserId is not null
+            || login.RelyingParty() is null
             || !(await login.Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, login.Cancellation)).PasswordEnabled)
         {
             await login.AnswerCurrentAsync(context, transaction, binding);
@@ -114,13 +115,15 @@ internal static partial class LoginEndpoints
         }
 
         using var body = await ReadBodyAsync(http, login.Cancellation);
-        if (StepVersion(body) is not { } stepVersion || Text(body, "email") is not { } email || Text(body, "code") is not { } typed)
+        if (StepVersion(body) is not { } stepVersion)
         {
             await login.InvalidRequestAsync();
             return;
         }
 
-        var code = new Secret<string>(typed);
+        // A missing email or code is malformed input, refused as a wrong code is: recovery_code_invalid, its event, counted.
+        var email = Text(body, "email") ?? string.Empty;
+        var code = new Secret<string>(Text(body, "code") ?? string.Empty);
         await using var scope = await TenantScope.BeginAsync(login.Services.Database.Source, login.Tenant.TenantId, login.Cancellation);
         var context = scope.CreateCommandContext();
         if (await login.UsableAsync(scope, binding) is not { } transaction)
@@ -128,9 +131,11 @@ internal static partial class LoginEndpoints
             return;
         }
 
-        // A stale version, another step, or no enabled database Connection (Generic error, as Login): the current step, unchanged.
+        // A stale version, another step, no WebAuthn to create the new Passkey with, or no enabled database Connection (Generic
+        // error, as Login): the current step, unchanged, nothing looked up or used.
         if (stepVersion != transaction.StepVersion
             || !transaction.RecoveryLoginPending
+            || login.RelyingParty() is null
             || !(await login.Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, login.Cancellation)).PasswordEnabled)
         {
             await login.AnswerCurrentAsync(context, transaction, binding);

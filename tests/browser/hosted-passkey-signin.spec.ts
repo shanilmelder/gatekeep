@@ -169,7 +169,7 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(request.postDataJSON()).toEqual({ stepVersion: 1 });
       expect(request.headers()['x-gatekeep-csrf']).toBe(CSRF);
       await expect(heading(page)).toHaveText(text.title);
-      // Story 6.8b: "Use a recovery code" follows, always.
+      // Story 6.8b: "Use a recovery code" follows, wherever the passkey button shows.
       await expect(card(page).getByRole('button')).toHaveText([text.continue, text.passkey, 'Use a recovery code']);
       await expect(card(page).getByRole('separator')).toHaveAccessibleName(text.or);
       await expect(card(page).getByTestId('login-or')).toHaveText(text.or);

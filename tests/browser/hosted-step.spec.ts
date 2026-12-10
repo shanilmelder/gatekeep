@@ -206,7 +206,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(email(page)).toHaveAttribute('type', 'email');
       await expect(email(page)).toHaveAttribute('autocomplete', 'username webauthn');
       await expect(email(page)).toHaveValue('');
-      // Story 6.8b: "Use a recovery code", always, last.
+      // Story 6.8b: "Use a recovery code", last, wherever the passkey button shows.
       await expect(card(page).getByRole('button')).toHaveText([login.continue, login.passkey, login.recoveryCode]);
       await expect(card(page).getByRole('separator')).toHaveAccessibleName('OR');
       await expect(page.locator('a')).toHaveCount(0);

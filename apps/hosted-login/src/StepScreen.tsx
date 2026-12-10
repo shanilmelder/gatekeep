@@ -136,7 +136,7 @@ export interface StepControls {
   onContinue: () => void;
   /** Login's "Sign up". */
   onSignUp: () => void;
-  /** Story 6.8b: Login's "Use a recovery code". */
+  /** Story 6.8b: Login's "Use a recovery code", shown only where `onPasskeySignIn` is, since a recovery ends in a new Passkey. */
   onRecoveryLoginStart: () => void;
   /** Story 6.8b: "Use a recovery code"'s "Continue" at Login, the email being `email` and the code field `code`. */
   onRecoveryLoginContinue: () => void;
@@ -253,7 +253,7 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           pending={controls.pending && !controls.passkeyPending}
           signupEnabled={step.data.signupEnabled}
           onSignUp={controls.onSignUp}
-          onRecoveryCode={controls.onRecoveryLoginStart}
+          onRecoveryCode={controls.onPasskeySignIn ? controls.onRecoveryLoginStart : undefined}
           onPasskey={controls.onPasskeySignIn}
           passkeyPending={controls.passkeyPending}
           passkeyError={step.data.error === 'passkey_failed' ? messages.passkeyOfferFailed : undefined}

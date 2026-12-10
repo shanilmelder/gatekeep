@@ -74,7 +74,9 @@ public static class Fr48TriggerRegistry
         ["Passkey added"] = Fr48Trigger.Covered("PasskeyCreateTests.A_created_Passkey_ends_every_other_Session_of_the_User_keeps_the_acting_one_and_continues"),
         ["Passkey removed"] = Fr48Trigger.Pending("16-5"),
         ["Recovery Codes regenerated"] = Fr48Trigger.Pending("16-6"),
-        // Story 6.8a: a Recovery Code used at the MFA challenge; Story 6.8b's Login entry ends Sessions the same way.
+        // Story 6.8a: a Recovery Code used at the MFA challenge. Story 6.8b's Login entry ends Sessions the same way; its test,
+        // RecoveryLoginTests.Valid_a_Passkey_only_Users_code_ends_every_Session_notifies_and_asks_for_a_new_Passkey_with_no_Session,
+        // carries this trigger as well.
         ["Recovery Code used"] = Fr48Trigger.Covered("MfaRecoveryCodeTests.A_used_Recovery_Code_ends_every_other_Session_of_the_User_keeps_the_new_one_and_notifies"),
         ["email change"] = Fr48Trigger.Pending("16-8"),
         ["User blocked"] = Fr48Trigger.Covered("UserBlockApiTests.Blocking_ends_every_Session_and_Token_Family_of_the_User_and_names_the_Admin"),

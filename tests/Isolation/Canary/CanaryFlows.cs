@@ -3077,7 +3077,9 @@ internal static class CanaryFlows
             using var created = await Identity.EnrolmentFlow.CreateAsync(
                 browser, options, authenticator.Attest(options.RootElement.GetProperty("data").GetProperty("options"), browser.Http.Origin));
             responses.AppendLine(created.RootElement.GetRawText());
-            Assert.Equal("redirect", created.RootElement.GetProperty("step").GetString());
+
+            // The recovery retires the codes left and issues a new set, which the reveal shows next.
+            Assert.Equal("recovery_codes", created.RootElement.GetProperty("step").GetString());
             run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
             Assert.DoesNotContain(codes[0], host.Jobs.Jobs.Select(j => j.Credential ?? string.Empty), StringComparer.OrdinalIgnoreCase);
         }

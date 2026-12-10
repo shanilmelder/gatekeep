@@ -114,21 +114,36 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         ORDER BY c.created_at, c.id
         """;
 
-    // Story 6.8b: a Passkey-only User by address, as password sign-in finds an account: live, not blocked, no active password,
-    // and at least one Passkey. One statement for every address, known or not.
-    private const string SelectPasskeyOnly =
+    // Story 6.8b: the live User with an address, whatever their credentials, held FOR SHARE until the transaction ends as a
+    // sign-in holds its User, so a Block's or a Delete's update waits for it, or it waits for theirs and reads the result. The
+    // same statement says whether that User may use a Recovery Code from Login: not blocked, no active password, and at least
+    // one Passkey. Any live account waits alike; only an address no live User has takes no lock. FOR SHARE needs gk_hosted's
+    // UPDATE on some column of "user", which it holds (email_verified_at and the terms columns).
+    private const string HoldPasskeyOnly =
         """
-        SELECT u.id FROM "user" u
-        WHERE u.tenant_id = @tenant_id AND lower(u.email) = lower(@email) AND u.deleted_at IS NULL AND u.blocked_at IS NULL
+        SELECT u.id,
+          u.blocked_at IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active')
           AND EXISTS (
             SELECT 1 FROM webauthn_credential w WHERE w.tenant_id = u.tenant_id AND w.user_id = u.id AND w.kind = @passkey_kind)
+        FROM "user" u
+        WHERE u.tenant_id = @tenant_id AND lower(u.email) = lower(@email) AND u.deleted_at IS NULL
+        ORDER BY u.id
+        FOR SHARE OF u
+        """;
+
+    // Story 6.8b: every WebAuthn credential of the User but the one kept, so a lost device no longer signs in.
+    private const string DeleteOthers =
+        """
+        DELETE FROM webauthn_credential
+        WHERE tenant_id = @tenant_id AND user_id = @user_id AND credential_id <> @kept
+        RETURNING kind
         """;
 
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
 
-    public async Task<Guid?> FindPasskeyOnlyUserAsync(CommandContext context, string email, CancellationToken cancellationToken)
+    public async Task<Guid?> HoldPasskeyOnlyUserAsync(CommandContext context, string email, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         var tenantId = TenantOf(context);
@@ -136,11 +151,56 @@ internal sealed class Passkeys(IAuditAppender audit) : IPasskeys
         // An address no account can have still runs the statement, so it costs what any other does.
         var address = string.IsNullOrWhiteSpace(email) || email.Length > SecurityLimits.MaxEmailLength ? string.Empty : email;
         await using var command = context.CreateCommand();
-        command.CommandText = SelectPasskeyOnly;
+        command.CommandText = HoldPasskeyOnly;
         Add(command, "tenant_id", tenantId);
         Add(command, "email", address);
         Add(command, "passkey_kind", PasskeyKind);
-        return await command.ExecuteScalarAsync(cancellationToken) is Guid userId ? userId : null;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        Guid? eligible = null;
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            // Every matching row is read, so each is locked; the first eligible one is the User.
+            if (eligible is null && reader.GetBoolean(1))
+            {
+                eligible = reader.GetGuid(0);
+            }
+        }
+
+        return eligible;
+    }
+
+    public async Task<int> RemoveAllExceptAsync(CommandContext context, Guid userId, byte[] keptCredentialId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(keptCredentialId);
+        var tenantId = TenantOf(context);
+
+        var removed = new List<string>();
+        await using (var command = context.CreateCommand())
+        {
+            command.CommandText = DeleteOthers;
+            Add(command, "tenant_id", tenantId);
+            Add(command, "user_id", userId);
+            Add(command, "kept", keptCredentialId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                removed.Add(reader.GetString(0));
+            }
+        }
+
+        // One event per credential, by its kind, with no detail: never the credential ID, public key or any other byte.
+        foreach (var kind in removed)
+        {
+            var definition = kind == SecurityKeyKind ? IdentityEvents.SecurityKeyRemoved : IdentityEvents.PasskeyRemoved;
+            await _audit.AppendAsync(
+                context,
+                new AuditEvent(definition.Code, Actor.User(userId), AuditTargetKind.User, userId),
+                detail: null,
+                cancellationToken);
+        }
+
+        return removed.Count;
     }
 
     public async Task<HeldMethods> MethodsAsync(

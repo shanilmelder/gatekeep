@@ -54,7 +54,21 @@ internal sealed class RecoveryCodes(IAuditAppender audit, IKeyCustody? custody) 
     private const string DeleteUsed =
         "DELETE FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id AND used_at IS NOT NULL";
 
+    // Story 6.8b: a recovery from Login retires every code the User has left before a new set is issued.
+    private const string DeleteAll =
+        "DELETE FROM recovery_code WHERE tenant_id = @tenant_id AND user_id = @user_id";
+
     private readonly IAuditAppender _audit = audit ?? throw new ArgumentNullException(nameof(audit));
+
+    public async Task<int> RetireAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
+    {
+        var tenantId = TenantOf(context);
+        await using var command = context.CreateCommand();
+        command.CommandText = DeleteAll;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "user_id", userId);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
 
     public async Task<bool> HoldsUnusedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken)
     {

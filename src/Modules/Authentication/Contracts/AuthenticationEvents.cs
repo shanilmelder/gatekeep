@@ -141,4 +141,15 @@ public static class AuthenticationEvents
         "A Recovery Code entered at Login was refused. Anonymous, with no target, whatever the account; no email or code.",
         AuditOutcome.Failure,
         TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a Passkey-only User who used a Recovery Code from Login (Story 6.8b, FR-27) creates their new Passkey and a
+    /// Session starts, in the same command, in place of <see cref="SignInSucceeded"/>: no password was proved. The User is both
+    /// Actor and target. It holds no detail: never the code or any credential byte.
+    /// </summary>
+    public static readonly AuditEventDefinition RecoveryLoginSucceeded = new(
+        new AuditTypeCode("authentication.recovery_login.succeeded"),
+        "A User signed in with a Recovery Code from Login and a new Passkey, and a Session started. The User is Actor and target.",
+        AuditOutcome.Success,
+        TenantLogClass.SignIn);
 }

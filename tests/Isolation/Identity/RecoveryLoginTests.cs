@@ -16,8 +16,10 @@ namespace Gatekeep.Tests.Isolation.Identity;
 /// Story 6.8b (FR-27, FR-48, NFR-20): Login's "Use a recovery code". A Passkey-only User who lost the device enters their email
 /// and one of their saved Recovery Codes: the code is used once, every Session and Token Family of the User ends, the security
 /// notice is enqueued and the transaction holds the User at the required Passkey creation, with no Session, all in one command;
-/// the Passkey then starts the Session (amr <c>pop user mfa</c>). A wrong or used code, an account with a password, an unknown
-/// address, a blocked User and input that isn't an address and a code are answered byte for byte alike with
+/// the Passkey then starts the Session (amr <c>pop user mfa</c>, <c>authentication.recovery_login.succeeded</c>), removes every
+/// other WebAuthn credential of the User, retires the codes left and issues a new set, with no second notice. A wrong or used
+/// code, an account with a password, one with only a security key, an unknown address, a blocked or deleted User and input that
+/// isn't an address and a code are answered byte for byte alike with
 /// <c>recovery_code_invalid</c>, use no code, write only <c>authentication.recovery_login.failed</c> (anonymous, no target) and
 /// are counted under <c>signin.recovery_login.*</c>. Through the real Hosted Login surface, PostgreSQL as <c>gk_hosted</c>,
 /// OpenBao and the Fido2 adapter. No assertion prints a code.
@@ -30,6 +32,8 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
     private const string Email = "passkey.only@example.com";
     private const string PasswordEmail = "has.password@example.com";
     private const string UnknownEmail = "nobody.here@example.com";
+    private const string KeyOnlyEmail = "key.only@example.com";
+    private const string DeletedEmail = "deleted.user@example.com";
 
     [Fact]
     public async Task Link_Use_a_recovery_code_at_Login_moves_to_its_step_and_Back_returns_to_Login()
@@ -91,13 +95,16 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
     }
 
     [Fact]
-    [Trait("FR-48", "Recovery Code used from Login")]
+    [Trait("FR-48", "Recovery Code used")]
     public async Task Valid_a_Passkey_only_Users_code_ends_every_Session_notifies_and_asks_for_a_new_Passkey_with_no_Session()
     {
         var (flow, user) = await SetUpAsync();
+        var (other, _) = await flow.AddPasswordUserAsync(PasswordEmail);
         await using var host = await flow.StartHostAsync();
         var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
         await RecoveryLoginFlow.AddSessionsAsync(flow, user, 2);
+        var family = await RecoveryLoginFlow.AddSessionWithFamilyAsync(flow, user);
+        await RecoveryLoginFlow.AddSessionsAsync(flow, other, 1);
         var browser = await flow.BeginAsync(host, HostA);
         using var step = await RecoveryLoginFlow.StartAsync(browser);
         var jobs = host.Jobs.Jobs.Count;
@@ -124,9 +131,13 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
             + $"AND actor_id = '{user}' AND target_kind = 'user' AND target_id = '{user}' "
             + "AND NOT EXISTS (SELECT 1 FROM audit_detail d WHERE d.tenant_id = e.tenant_id AND d.event_id = e.id)"));
 
-        // Both earlier Sessions ended for a credential change, at once; no Session is live.
+        // Every earlier Session ended for a credential change, at once, its Token Family and refresh token revoked; no Session of
+        // the User is live, and another User's Session is untouched.
         Assert.Equal(0L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND ended_at IS NULL"));
-        Assert.Equal(2L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND end_reason = 'credential_change'"));
+        Assert.Equal(3L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND end_reason = 'credential_change'"));
+        Assert.Equal(1L, await flow.RowsAsync("authorization", $"id = '{family.Family}' AND status = 'revoked'"));
+        Assert.Equal(1L, await flow.RowsAsync("token", $"id = '{family.Token}' AND status = 'revoked'"));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{other}' AND ended_at IS NULL"));
         Assert.Equal(1L, await flow.CountAsync(
             $"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}' AND type_code = 'sessions.access.revoked' AND actor_kind = 'user' AND actor_id = '{user}'"));
         Assert.Equal(0L, await flow.EventsAsync("authentication.signin.succeeded"));
@@ -176,17 +187,29 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         using var created = await EnrolmentFlow.CreateAsync(
             browser, options, authenticator.Attest(SignUpFlow.Data(options).GetProperty("options"), browser.Http.Origin));
 
-        // An unused code is left, so no new set: the redirect, the Session's cookie set with it.
-        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(created));
+        // The code left of the old set is retired and a new set issued, whose reveal follows; the Session's cookie is set now.
+        Assert.Equal(StepNames.RecoveryCodes, SignUpFlow.Name(created));
         Assert.Contains(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
         Assert.Equal(1L, await flow.RowsAsync(
             "user_session", $"user_id = '{user}' AND ended_at IS NULL AND amr = ARRAY['pop','user','mfa']::text[]"));
-        Assert.Equal(2L, await flow.RowsAsync("webauthn_credential", $"user_id = '{user}' AND kind = 'passkey'"));
-        Assert.Equal(2L, await flow.RowsAsync("recovery_code", $"user_id = '{user}'"));
-        Assert.Equal(1L, await flow.EventsAsync("authentication.signin.succeeded"));
+        Assert.Equal(8L, await flow.RowsAsync("recovery_code", $"user_id = '{user}'"));
+        Assert.Equal(8L, await flow.RowsAsync("recovery_code", $"user_id = '{user}' AND confirmed_at IS NULL AND used_at IS NULL"));
 
-        // The resume completes the authorization request with a code.
-        using var resumed = await browser.FollowAsync(SignUpFlow.Data(created).GetProperty("location").GetString()!);
+        // The new Passkey replaced the lost one, which was removed with its event.
+        Assert.Equal(1L, await flow.RowsAsync("webauthn_credential", $"user_id = '{user}'"));
+        Assert.Equal(1L, await flow.EventsAsync(RecoveryLoginFlow.PasskeyRemovedEvent));
+
+        // Not a password sign-in: the recovery's own event, the User as Actor and target.
+        Assert.Equal(0L, await flow.EventsAsync("authentication.signin.succeeded"));
+        Assert.Equal(1L, await flow.CountAsync(
+            $"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}' AND type_code = '{RecoveryLoginFlow.SucceededEvent}' "
+            + $"AND actor_kind = 'user' AND actor_id = '{user}' AND target_kind = 'user' AND target_id = '{user}'"));
+
+        // The new set confirmed, the redirect resumes the authorization request with a code.
+        using var confirmed = await browser.PostAsync(
+            ProtocolContract.RecoveryCodesConfirmPath, new { stepVersion = SignUpBrowser.Version(created), saved = true }, SignUpBrowser.Csrf(created));
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(confirmed));
+        using var resumed = await browser.FollowAsync(SignUpFlow.Data(confirmed).GetProperty("location").GetString()!);
         Assert.Equal(HttpStatusCode.Found, resumed.StatusCode);
         Assert.StartsWith(CodeFlowSetup.Callback, resumed.Headers.Location!.OriginalString, StringComparison.Ordinal);
         Assert.Contains("code=", resumed.Headers.Location!.Query, StringComparison.Ordinal);
@@ -333,11 +356,18 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         var (withPassword, _) = await flow.AddPasswordUserAsync(PasswordEmail);
         await EnrolmentFlow.AddPasskeyRowAsync(flow, withPassword);
 
+        // A password-less User holding only a security key, and a deleted Passkey-only User: neither may use a code here.
+        var keyOnly = await RecoveryLoginFlow.AddPasskeyOnlyUserAsync(flow, KeyOnlyEmail, kind: "security_key");
+        var deleted = await RecoveryLoginFlow.AddPasskeyOnlyUserAsync(flow, DeletedEmail);
+
         // A held clock, so the step's life is the same in every answer.
         await using var host = await ProtocolHost.StartAsync(
             flow.Database.Hosted, flow.Flow.Bao, time: new MidStepTime(), configure: services => services.AddSingleton(RecoveryLoginFlow.Generous));
         var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user, count: 3);
         var passwordCodes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, withPassword);
+        var keyOnlyCodes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, keyOnly);
+        var deletedCodes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, deleted);
+        await flow.Database.ExecuteAsync($"UPDATE \"user\" SET deleted_at = now() WHERE tenant_id = '{flow.TenantA}' AND id = '{deleted}'");
 
         // One of the Passkey-only User's codes, used in another browser.
         var other = await flow.BeginAsync(host, HostA);
@@ -356,6 +386,8 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
             (Email, codes[0]),
             (PasswordEmail, passwordCodes[0]),
             (UnknownEmail, codes[1]),
+            (KeyOnlyEmail, keyOnlyCodes[0]),
+            (DeletedEmail, deletedCodes[0]),
         })
         {
             var hmacs = host.Custody.Calls(KeyOperation.Hmac);
@@ -369,9 +401,13 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         // Status, headers and body, byte for byte.
         Assert.Single(answers.Distinct(StringComparer.Ordinal));
         Assert.Contains(RecoveryLoginErrors.Invalid, answers[0], StringComparison.Ordinal);
-        Assert.Equal(4L, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
+        Assert.Equal(6L, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
         Assert.Equal(1L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
-        Assert.Equal(0L, await flow.RowsAsync("recovery_code", $"user_id = '{withPassword}' AND used_at IS NOT NULL"));
+        Assert.Equal(0L, await flow.RowsAsync("recovery_code", $"user_id IN ('{withPassword}', '{keyOnly}', '{deleted}') AND used_at IS NOT NULL"));
+
+        // Every refusal counted alike, under the source's limit and the Tenant's.
+        Assert.Equal(6L, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.SourcePolicy));
+        Assert.Equal(6L, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.TenantPolicy));
     }
 
     [Fact]
@@ -404,12 +440,21 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
             Assert.Equal(expected, await RecoveryLoginFlow.DescribeAsync(response));
         }
 
+        // A body with no email, or no code, is malformed alike.
+        var version = SignUpBrowser.Version(step);
+        foreach (var body in new object[] { new { stepVersion = version, code = codes[0] }, new { stepVersion = version, email = Email } })
+        {
+            using var response = await browser.Http.PostAsync(ProtocolContract.RecoveryLoginPath, body, SignUpBrowser.Csrf(step));
+            Assert.Equal(expected, await RecoveryLoginFlow.DescribeAsync(response));
+        }
+
         // Nothing looked up or used, each refusal logged and counted as any other is.
+        var refusals = 1L + malformed.Length + 2;
         Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
         Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
-        Assert.Equal(1L + malformed.Length, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
-        Assert.Equal(1L + malformed.Length, await flow.CountAsync(
-            $"SELECT coalesce(sum(attempts), 0)::bigint FROM tenant_attempt WHERE tenant_id = '{flow.TenantA}' AND policy = 'signin.recovery_login.source'"));
+        Assert.Equal(refusals, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
+        Assert.Equal(refusals, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.SourcePolicy));
+        Assert.Equal(refusals, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.TenantPolicy));
         Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
     }
 
@@ -488,6 +533,10 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         Assert.Equal(jobs, await flow.EmailJobsAsync());
         Assert.Equal(0L, await flow.EventsAsync(RecoveryLoginFlow.UsedEvent));
         Assert.Equal(2L, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
+
+        // Counted as the wrong code was.
+        Assert.Equal(2L, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.SourcePolicy));
+        Assert.Equal(2L, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.TenantPolicy));
     }
 
     [Fact]
@@ -550,11 +599,20 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         var tenantB = flow.Flow.B.TenantId;
         var clientB = await flow.Database.CreateWebClientAsync(tenantB, [CodeFlowSetup.Callback]);
         await flow.Database.ExecuteAsync(TestTenants.EnableConnectionsSql(tenantB));
+
+        // Tenant B has its own Passkey-only User with the same address, their own codes and a live Session.
+        var userB = await RecoveryLoginFlow.AddPasskeyOnlyUserAsync(flow, Email, tenantId: tenantB);
+        var sessionB = Guid.CreateVersion7();
+        await flow.Database.ExecuteAsync(
+            "INSERT INTO user_session (tenant_id, id, user_id, id_hash, amr, auth_time, idle_expires_at, absolute_expires_at, created_at) "
+            + $"VALUES ('{tenantB}', '{sessionB}', '{userB}', sha256(convert_to('{sessionB}', 'UTF8')), ARRAY['pop','user','mfa'], now(), "
+            + "now() + interval '3 days', now() + interval '7 days', now())");
         await using var host = await flow.StartHostAsync();
         var codesA = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, tenantB, userB);
         var eventsA = await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'");
 
-        // A's address and A's code at B: no such account in B, refused as any other.
+        // A's address and A's code at B: B's User of that address holds no such code, refused as any other.
         var atB = await flow.BeginAsync(host, HostB, clientId: clientB.ClientId);
         using var step = await RecoveryLoginFlow.StartAsync(atB);
         using var refused = await RecoveryLoginFlow.UseAsync(atB, step, Email, codesA[0]);
@@ -562,6 +620,9 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         Assert.Equal(RecoveryLoginErrors.Invalid, SignUpFlow.Data(refused).GetProperty("error").GetString());
         Assert.Equal(1L, await flow.CountAsync(
             $"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenantB}' AND type_code = '{RecoveryLoginFlow.FailedEvent}'"));
+        Assert.Equal(0L, await flow.CountAsync($"SELECT count(*) FROM recovery_code WHERE tenant_id = '{tenantB}' AND used_at IS NOT NULL"));
+        Assert.Equal(1L, await flow.CountAsync($"SELECT count(*) FROM user_session WHERE tenant_id = '{tenantB}' AND id = '{sessionB}' AND ended_at IS NULL"));
+        Assert.Equal(0L, await flow.CountAsync($"SELECT count(*) FROM signin_transaction WHERE tenant_id = '{tenantB}' AND enrolling_user_id IS NOT NULL"));
 
         // A's transaction, carried to B's host: refused at the lookup.
         var atA = await flow.BeginAsync(host, HostA);
@@ -580,7 +641,211 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         Assert.Equal(0L, await flow.CountAsync("SELECT count(*) FROM recovery_code WHERE used_at IS NOT NULL"));
         Assert.True(eventsAfterStart > eventsA);
         Assert.Equal(eventsAfterStart, await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'"));
-        Assert.Equal(0L, await flow.CountAsync("SELECT count(*) FROM user_session"));
+        Assert.Equal(0L, await flow.CountAsync($"SELECT count(*) FROM user_session WHERE tenant_id = '{flow.TenantA}'"));
+        Assert.Equal(1L, await flow.CountAsync($"SELECT count(*) FROM user_session WHERE tenant_id = '{tenantB}' AND ended_at IS NULL"));
+    }
+
+    [Fact]
+    public async Task Then_enrol_removes_the_lost_credentials_reissues_the_codes_notifies_once_and_leaves_one_Session()
+    {
+        var flow = await SignUpFlow.CreateAsync(postgres, bao, HostA, HostB);
+        var user = Guid.CreateVersion7();
+        await flow.Database.ExecuteAsync(
+            $"INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{flow.TenantA}', '{user}', '{Email}', now())");
+
+        // The lost device's Passkey, and a security key, both the User's.
+        using var lost = await MfaWebAuthnFlow.AddAsync(flow, user, "passkey");
+        using var key = await MfaWebAuthnFlow.AddAsync(flow, user, "security_key");
+        await using var host = await flow.StartHostAsync();
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var browser = await flow.BeginAsync(host, HostA);
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        using var offer = await RecoveryLoginFlow.UseAsync(browser, step, Email, codes[0]);
+        Assert.Equal(StepNames.Passkey, SignUpFlow.Name(offer));
+
+        // A Session started for the User after the code's use, before the new Passkey: it ends too.
+        await RecoveryLoginFlow.AddSessionsAsync(flow, user, 1);
+
+        using var options = await EnrolmentFlow.OptionsAsync(browser, offer);
+        using var authenticator = new SoftwareAuthenticator();
+        using var created = await EnrolmentFlow.CreateAsync(
+            browser, options, authenticator.Attest(SignUpFlow.Data(options).GetProperty("options"), browser.Http.Origin));
+        Assert.Equal(StepNames.RecoveryCodes, SignUpFlow.Name(created));
+
+        // Exactly one live Session, the new one, amr pop user mfa; the one started meanwhile ended for a credential change.
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND ended_at IS NULL"));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND ended_at IS NULL AND amr = ARRAY['pop','user','mfa']::text[]"));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND end_reason = 'credential_change'"));
+
+        // The new Passkey alone is left: the lost Passkey and the security key are gone, each with its event, no detail.
+        Assert.Equal(1L, await flow.RowsAsync("webauthn_credential", $"user_id = '{user}'"));
+        Assert.Equal(1L, await flow.RowsAsync(
+            "webauthn_credential", $"user_id = '{user}' AND kind = 'passkey' AND credential_id = decode('{Convert.ToHexStringLower(authenticator.CredentialId)}', 'hex')"));
+        foreach (var removed in new[] { RecoveryLoginFlow.PasskeyRemovedEvent, RecoveryLoginFlow.SecurityKeyRemovedEvent })
+        {
+            Assert.Equal(1L, await flow.CountAsync(
+                $"SELECT count(*) FROM audit_event e WHERE tenant_id = '{flow.TenantA}' AND type_code = '{removed}' AND actor_kind = 'user' "
+                + $"AND actor_id = '{user}' AND target_kind = 'user' AND target_id = '{user}' "
+                + "AND NOT EXISTS (SELECT 1 FROM audit_detail d WHERE d.tenant_id = e.tenant_id AND d.event_id = e.id)"));
+        }
+
+        // The old codes are retired and a new set issued, pending its reveal.
+        Assert.Equal(8L, await flow.RowsAsync("recovery_code", $"user_id = '{user}'"));
+        Assert.Equal(8L, await flow.RowsAsync("recovery_code", $"user_id = '{user}' AND confirmed_at IS NULL AND used_at IS NULL"));
+
+        // One security notice in all: the code's; the new Passkey sends no second one.
+        Assert.Single(host.Jobs.Jobs, j => j.UserId == user && j.TemplateId == NotificationsContract.SecurityNotificationTemplate);
+        Assert.Equal(0L, await flow.EventsAsync("authentication.signin.succeeded"));
+        Assert.Equal(1L, await flow.EventsAsync(RecoveryLoginFlow.SucceededEvent));
+
+        // The lost Passkey no longer signs in at Login; the new one does.
+        var other = await flow.BeginAsync(host, HostA, source: "198.51.100.110");
+        using (var stale = await RecoveryLoginFlow.PasskeyOptionsAsync(other))
+        using (var refused = await RecoveryLoginFlow.PasskeySignInAsync(other, stale, lost.Assert(SignUpFlow.Data(stale).GetProperty("passkeyOptions"), other.Http.Origin)))
+        {
+            Assert.Equal(StepNames.Login, SignUpFlow.Name(refused));
+            Assert.Equal("passkey_failed", SignUpFlow.Data(refused).GetProperty("error").GetString());
+        }
+
+        var fresh = await flow.BeginAsync(host, HostA, source: "198.51.100.111");
+        using var signInOptions = await RecoveryLoginFlow.PasskeyOptionsAsync(fresh);
+        using var signedIn = await RecoveryLoginFlow.PasskeySignInAsync(
+            fresh, signInOptions, authenticator.Assert(SignUpFlow.Data(signInOptions).GetProperty("passkeyOptions"), fresh.Http.Origin));
+        Assert.Equal(StepNames.Redirect, SignUpFlow.Name(signedIn));
+    }
+
+    [Fact]
+    public async Task Abandon_in_the_same_browser_a_new_authorization_request_starts_no_Session_without_the_Passkey()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var browser = await flow.BeginAsync(host, HostA);
+        using (var step = await RecoveryLoginFlow.StartAsync(browser))
+        using (var offer = await RecoveryLoginFlow.UseAsync(browser, step, Email, codes[0]))
+        {
+            Assert.Equal(StepNames.Passkey, SignUpFlow.Name(offer));
+        }
+
+        // The same browser, a new authorization request: to Login, with no Session, no cookie and no code.
+        using (var again = await browser.Http.GetAsync(CodeFlow.AuthorizeUrl(flow.Flow.ClientA.ClientId, CodeFlowSetup.Callback, Pkce.New())))
+        {
+            Assert.True(HostedBrowser.IsLoginRedirect(again), $"The authorization request answered {(int)again.StatusCode}.");
+        }
+
+        using var page = await browser.PageAsync();
+        Assert.Contains(SignUpFlow.Name(page), new[] { StepNames.Login, StepNames.Passkey });
+        Assert.Equal(0L, await flow.RowsAsync("user_session"));
+        Assert.DoesNotContain(browser.Http.SetCookies, c => c.StartsWith(ProtocolContract.SessionCookie + "=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Origin_and_CSRF_a_request_without_either_is_refused_on_every_route_with_nothing_read_written_or_counted()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var browser = await flow.BeginAsync(host, HostA);
+        var cookie = browser.Http.Cookies[ProtocolContract.TransactionCookie];
+        var hmacs = host.Custody.Calls(KeyOperation.Hmac);
+
+        async Task AssertRefusedAsync(string path, object body, string csrf)
+        {
+            var before = await EnrolmentFlow.TransactionAsync(flow);
+            foreach (var (sentCsrf, origin) in new (string?, string?)[]
+            {
+                (null, null),
+                ("not-the-token", null),
+                (csrf, HostedBrowser.NoOrigin),
+                (csrf, "https://evil.example"),
+            })
+            {
+                using var refused = await browser.Http.PostAsync(path, body, sentCsrf, origin);
+                Assert.NotEqual(HttpStatusCode.OK, refused.StatusCode);
+                Assert.True(refused.StatusCode < HttpStatusCode.InternalServerError, $"{path} answered {(int)refused.StatusCode}.");
+                browser.Http.Cookies[ProtocolContract.TransactionCookie] = cookie;
+            }
+
+            Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+        }
+
+        var login = await browser.Http.LoginStepAsync();
+        await AssertRefusedAsync(ProtocolContract.RecoveryLoginStartPath, new { stepVersion = login.StepVersion }, login.Csrf);
+
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        var version = SignUpBrowser.Version(step);
+        await AssertRefusedAsync(ProtocolContract.RecoveryLoginPath, new { stepVersion = version, email = Email, code = codes[0] }, SignUpBrowser.Csrf(step));
+        await AssertRefusedAsync(ProtocolContract.RecoveryLoginBackPath, new { stepVersion = version }, SignUpBrowser.Csrf(step));
+
+        Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
+        Assert.Equal(0L, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
+        Assert.Equal(0L, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.SourcePolicy));
+        Assert.Equal(0L, await RecoveryLoginFlow.AttemptsAsync(flow, RecoveryLoginFlow.TenantPolicy));
+        Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
+
+        // The refusals left the transaction as it was: the code still works.
+        using var offer = await RecoveryLoginFlow.UseAsync(browser, step, Email, codes[0]);
+        Assert.Equal(StepNames.Passkey, SignUpFlow.Name(offer));
+    }
+
+    [Fact]
+    public async Task Step_version_stale_or_ahead_on_every_route_answers_the_current_step_unchanged_and_computes_no_HMAC()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var browser = await flow.BeginAsync(host, HostA);
+        var hmacs = host.Custody.Calls(KeyOperation.Hmac);
+
+        var login = await browser.Http.LoginStepAsync();
+        var atLogin = await EnrolmentFlow.TransactionAsync(flow);
+        foreach (var version in new[] { login.StepVersion - 1, login.StepVersion + 1 })
+        {
+            using var answered = await browser.PostAsync(ProtocolContract.RecoveryLoginStartPath, new { stepVersion = version }, login.Csrf);
+            Assert.Equal(StepNames.Login, SignUpFlow.Name(answered));
+            Assert.Equal(atLogin, await EnrolmentFlow.TransactionAsync(flow));
+        }
+
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        var current = SignUpBrowser.Version(step);
+        var atStep = await EnrolmentFlow.TransactionAsync(flow);
+        foreach (var version in new[] { current - 1, current + 1 })
+        {
+            using var continued = await browser.PostAsync(
+                ProtocolContract.RecoveryLoginPath, new { stepVersion = version, email = Email, code = codes[0] }, SignUpBrowser.Csrf(step));
+            Assert.Equal(StepNames.RecoveryLogin, SignUpFlow.Name(continued));
+            Assert.Equal(JsonValueKind.Null, SignUpFlow.Data(continued).GetProperty("error").ValueKind);
+
+            using var back = await browser.PostAsync(ProtocolContract.RecoveryLoginBackPath, new { stepVersion = version }, SignUpBrowser.Csrf(step));
+            Assert.Equal(StepNames.RecoveryLogin, SignUpFlow.Name(back));
+            Assert.Equal(atStep, await EnrolmentFlow.TransactionAsync(flow));
+        }
+
+        Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
+        Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
+        Assert.Equal(0L, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
+    }
+
+    [Fact]
+    public async Task Connection_disabled_at_the_step_answers_Generic_error_computes_no_HMAC_and_uses_no_code()
+    {
+        var (flow, user) = await SetUpAsync();
+        await using var host = await flow.StartHostAsync();
+        var codes = await MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+        var browser = await flow.BeginAsync(host, HostA);
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        await flow.Database.ExecuteAsync($"UPDATE application_connection SET enabled = false WHERE tenant_id = '{flow.TenantA}'");
+        var hmacs = host.Custody.Calls(KeyOperation.Hmac);
+
+        using var response = await RecoveryLoginFlow.PostAsync(browser, step, Email, codes[0]);
+        using var answered = await HostedBrowser.StepAsync(response);
+
+        Assert.Equal(StepNames.GenericError, SignUpFlow.Name(answered));
+        Assert.Equal("temporarily_unavailable", SignUpFlow.Data(answered).GetProperty("code").GetString());
+        Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
+        Assert.Equal(0L, await flow.RowsAsync("recovery_code", "used_at IS NOT NULL"));
+        Assert.Equal(0L, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
+        Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "enrolling_user_id IS NOT NULL"));
     }
 
     /// <summary>Tenant A, its database Connection on, and a Passkey-only User: no password, one Passkey.</summary>
@@ -596,7 +861,10 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
 internal static class RecoveryLoginFlow
 {
     public const string FailedEvent = "authentication.recovery_login.failed";
+    public const string SucceededEvent = "authentication.recovery_login.succeeded";
     public const string UsedEvent = "identity.recovery_code.used";
+    public const string PasskeyRemovedEvent = "identity.passkey.removed";
+    public const string SecurityKeyRemovedEvent = "identity.security_key.removed";
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -610,15 +878,28 @@ internal static class RecoveryLoginFlow
         new("signin.recovery_login.tenant", 10_000, TimeSpan.FromMinutes(15)),
         new("signin.recovery_login.source", 10_000, TimeSpan.FromMinutes(15)));
 
-    /// <summary>A verified User of Tenant A with <paramref name="email"/>, no password and one Passkey.</summary>
-    public static async Task<Guid> AddPasskeyOnlyUserAsync(SignUpFlow flow, string email)
+    public const string SourcePolicy = "signin.recovery_login.source";
+    public const string TenantPolicy = "signin.recovery_login.tenant";
+
+    /// <summary>
+    /// A verified User of Tenant A (or <paramref name="tenantId"/>) with <paramref name="email"/>, no password and one WebAuthn
+    /// credential of <paramref name="kind"/>: a Passkey by default.
+    /// </summary>
+    public static async Task<Guid> AddPasskeyOnlyUserAsync(SignUpFlow flow, string email, string kind = "passkey", Guid? tenantId = null)
     {
         var user = Guid.CreateVersion7();
+        var tenant = tenantId ?? flow.TenantA;
         await flow.Database.ExecuteAsync(
-            $"INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{flow.TenantA}', '{user}', '{email}', now())");
-        await EnrolmentFlow.AddPasskeyRowAsync(flow, user);
+            $"INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{tenant}', '{user}', '{email}', now()); "
+            + "INSERT INTO webauthn_credential (tenant_id, id, user_id, kind, credential_id, public_key, sign_count, aaguid, backup_eligible, backed_up) "
+            + $"VALUES ('{tenant}', gen_random_uuid(), '{user}', '{kind}', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), decode('01', 'hex'), 0, "
+            + "gen_random_uuid(), false, false)");
         return user;
     }
+
+    /// <summary>How many refusals Tenant A counted under <paramref name="policy"/>, across every source and window.</summary>
+    public static Task<long> AttemptsAsync(SignUpFlow flow, string policy) =>
+        flow.CountAsync($"SELECT coalesce(sum(attempts), 0)::bigint FROM tenant_attempt WHERE tenant_id = '{flow.TenantA}' AND policy = '{policy}'");
 
     /// <summary><paramref name="count"/> live Sessions of <paramref name="user"/>, as earlier Passkey sign-ins leave them.</summary>
     public static async Task AddSessionsAsync(SignUpFlow flow, Guid user, int count)
@@ -633,6 +914,28 @@ internal static class RecoveryLoginFlow
         }
     }
 
+    /// <summary>
+    /// A live Session of <paramref name="user"/> with one Token Family of Tenant A's Application holding a valid refresh token:
+    /// the Session's, the family's (<c>authorization</c>) and the token's IDs.
+    /// </summary>
+    public static async Task<(Guid Session, Guid Family, Guid Token)> AddSessionWithFamilyAsync(SignUpFlow flow, Guid user)
+    {
+        var (session, family, token) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await flow.Database.ExecuteAsync(
+            $"""
+            INSERT INTO user_session (tenant_id, id, user_id, id_hash, amr, auth_time, idle_expires_at, absolute_expires_at, created_at)
+            VALUES ('{flow.TenantA}', '{session}', '{user}', sha256(convert_to('{session}', 'UTF8')), ARRAY['pop','user','mfa'], now(),
+                    now() + interval '3 days', now() + interval '7 days', now());
+            INSERT INTO "authorization" (tenant_id, id, application_id, user_session_id, status, type, concurrency_token)
+            SELECT '{flow.TenantA}', '{family}', a.id, '{session}', 'valid', 'ad-hoc', gen_random_uuid()
+            FROM application a WHERE a.tenant_id = '{flow.TenantA}' ORDER BY a.id LIMIT 1;
+            INSERT INTO token (tenant_id, id, application_id, authorization_id, type, status, concurrency_token)
+            SELECT '{flow.TenantA}', '{token}', z.application_id, '{family}', 'refresh_token', 'valid', gen_random_uuid()
+            FROM "authorization" z WHERE z.tenant_id = '{flow.TenantA}' AND z.id = '{family}';
+            """);
+        return (session, family, token);
+    }
+
     /// <summary>"Use a recovery code" from the page's Login step.</summary>
     public static async Task<JsonDocument> StartAsync(SignUpBrowser browser)
     {
@@ -640,6 +943,23 @@ internal static class RecoveryLoginFlow
         var step = await browser.PostAsync(ProtocolContract.RecoveryLoginStartPath, new { stepVersion = login.StepVersion }, login.Csrf);
         Assert.Equal(StepNames.RecoveryLogin, SignUpFlow.Name(step));
         return step;
+    }
+
+    /// <summary>A browser's Login with Passkey sign-in's request options, as "Sign in with a passkey" asks for them.</summary>
+    public static async Task<JsonDocument> PasskeyOptionsAsync(SignUpBrowser browser)
+    {
+        var login = await browser.Http.LoginStepAsync();
+        var options = await browser.PostAsync(ProtocolContract.PasskeySignInOptionsPath, new { stepVersion = login.StepVersion }, login.Csrf);
+        Assert.Equal(StepNames.Login, SignUpFlow.Name(options));
+        return options;
+    }
+
+    /// <summary>Passkey sign-in at Login with <paramref name="credential"/>, answered 200.</summary>
+    public static Task<JsonDocument> PasskeySignInAsync(SignUpBrowser browser, JsonDocument step, string credential)
+    {
+        using var parsed = JsonDocument.Parse(credential);
+        return browser.PostAsync(
+            ProtocolContract.PasskeySignInPath, new { stepVersion = SignUpBrowser.Version(step), credential = parsed.RootElement.Clone() }, SignUpBrowser.Csrf(step));
     }
 
     /// <summary>"Back to login" at "Use a recovery code".</summary>

@@ -27,7 +27,8 @@
 // the field. Story 6.8b: Login's "Use a recovery code", for a Passkey-only account: the link on Login, opening the
 // email-and-code screen with the email typed kept, its copy and `code-input-recovery` field, an empty code sending nothing, a
 // wrong code showing "That code isn't valid." on the code field with the email kept, the right one going on to the required
-// Passkey creation, and "Back to login".
+// Passkey creation, and "Back to login"; the link after "Sign up" while sign-up is open and after a refused email, and none
+// in a browser without WebAuthn.
 
 import { generateKeyPairSync } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
@@ -1131,6 +1132,31 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(field).toHaveAttribute('aria-invalid', 'true');
       await expect(page).toHaveTitle(`Error: ${text.recoveryLoginTitle} – ${TENANT}`);
       await expectAxe(page);
+    });
+
+    test('"Use a recovery code" follows "Sign up" while sign-up is open, and stays after a refused email', async ({ page }) => {
+      await open(page, 'login_signup');
+      await expect(card(page).getByRole('button')).toHaveText([text.continue, 'Sign in with a passkey', 'Sign up', text.loginRecoveryCode]);
+      await expectAxe(page);
+
+      await open(page, 'login');
+      await emailField(page).fill('nope');
+      const identified = apiPost(page, '/login/api/identifier');
+      await card(page).getByRole('button', { name: text.continue, exact: true }).click();
+      await identified;
+      await expect(emailField(page)).toHaveAttribute('aria-invalid', 'true');
+      await expect(card(page).getByRole('button', { name: text.loginRecoveryCode })).toBeVisible();
+      await expect(card(page).getByRole('button')).toHaveText([text.continue, 'Sign in with a passkey', text.loginRecoveryCode]);
+    });
+
+    test('A browser without WebAuthn shows no "Use a recovery code", since a recovery ends in a new Passkey', async ({ page }) => {
+      await page.addInitScript(() => {
+        delete (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential;
+      });
+      await open(page, 'login');
+      await expect(heading(page)).toHaveText(text.loginTitle);
+      await expect(card(page).getByRole('button')).toHaveText([text.continue]);
+      await expect(card(page).getByRole('button', { name: text.loginRecoveryCode })).toHaveCount(0);
     });
 
     test('"Back to login" at "Use a recovery code" returns to Login', async ({ page }) => {
