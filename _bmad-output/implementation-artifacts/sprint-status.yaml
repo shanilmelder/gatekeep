@@ -132,7 +132,7 @@ development_status:
   6-6-enrol-a-security-key: done
   6-7-pass-an-mfa-challenge: done
   6-8-recover-with-a-recovery-code: done
-  6-9-recover-a-passkey-only-account-by-email: backlog
+  6-9-recover-a-passkey-only-account-by-email: in-progress
   6-10-reset-a-user-s-factors-and-passkeys: backlog
   6-11-recover-a-passkey-only-user-with-an-enrolment-link: backlog
   6-12-prove-the-fr-25-matrix: backlog
