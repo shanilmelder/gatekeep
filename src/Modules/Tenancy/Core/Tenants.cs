@@ -142,10 +142,11 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
         """;
 
     // Story 6.4: the MFA policy and allowed Factors, with their Tenant's status. A Tenant with no settings row yet reads
-    // Never with both Factors allowed.
+    // Never with both Factors allowed. Story 6.9a: and email recovery not allowed until a Tenant Owner allows it.
     private const string ReadMfa =
         """
-        SELECT t.status, coalesce(s.mfa_policy, 'never'), coalesce(s.mfa_totp_allowed, true), coalesce(s.mfa_security_key_allowed, true)
+        SELECT t.status, coalesce(s.mfa_policy, 'never'), coalesce(s.mfa_totp_allowed, true), coalesce(s.mfa_security_key_allowed, true),
+               coalesce(s.email_recovery_allowed, false)
         FROM tenant t
         LEFT JOIN tenant_settings s ON s.tenant_id = t.id
         WHERE t.id = @id
@@ -154,12 +155,13 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
     // Only the MFA settings: a Tenant with no settings row yet gets one, the other settings at their defaults.
     private const string SaveMfa =
         """
-        INSERT INTO tenant_settings (tenant_id, mfa_policy, mfa_totp_allowed, mfa_security_key_allowed)
-        VALUES (@tenant_id, @mfa_policy, @mfa_totp_allowed, @mfa_security_key_allowed)
+        INSERT INTO tenant_settings (tenant_id, mfa_policy, mfa_totp_allowed, mfa_security_key_allowed, email_recovery_allowed)
+        VALUES (@tenant_id, @mfa_policy, @mfa_totp_allowed, @mfa_security_key_allowed, @email_recovery_allowed)
         ON CONFLICT (tenant_id) DO UPDATE
         SET mfa_policy = EXCLUDED.mfa_policy,
             mfa_totp_allowed = EXCLUDED.mfa_totp_allowed,
             mfa_security_key_allowed = EXCLUDED.mfa_security_key_allowed,
+            email_recovery_allowed = EXCLUDED.email_recovery_allowed,
             updated_at = now()
         """;
 
@@ -587,6 +589,7 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
             Add(command, "mfa_policy", MfaPolicyValues.Stored(settings.Policy));
             Add(command, "mfa_totp_allowed", settings.TotpAllowed);
             Add(command, "mfa_security_key_allowed", settings.SecurityKeyAllowed);
+            Add(command, "email_recovery_allowed", settings.EmailRecoveryAllowed);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -614,7 +617,7 @@ internal sealed class Tenants(IAuditAppender appender) : ITenants
             throw new InvalidOperationException("A stored MFA policy isn't one of its spellings.");
         }
 
-        return (TenantValues.ParseStatus(reader.GetString(0)), new TenantMfaSettings(policy, reader.GetBoolean(2), reader.GetBoolean(3)));
+        return (TenantValues.ParseStatus(reader.GetString(0)), new TenantMfaSettings(policy, reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4)));
     }
 
     private static async Task<(TenantStatus Status, bool PromptOff)?> PasskeyPromptAsync(

@@ -112,9 +112,9 @@ public static class RouteRegistry
         // Story 6.1: the Passkeys page's switch.
         new("GET", "/api/v1/tenants/{tenantId}/settings/passkeys", CaseKind.TenantPath),
         new("PUT", "/api/v1/tenants/{tenantId}/settings/passkeys", CaseKind.TenantPath, Body: """{"promptOff":true}"""),
-        // Story 6.4: the Multi-factor auth page's policy and Factors.
+        // Story 6.4: the Multi-factor auth page's policy and Factors; Story 6.9a: and its email recovery switch.
         new("GET", "/api/v1/tenants/{tenantId}/settings/mfa", CaseKind.TenantPath),
-        new("PUT", "/api/v1/tenants/{tenantId}/settings/mfa", CaseKind.TenantPath, Body: """{"policy":"always","factors":{"totp":true,"securityKey":true}}"""),
+        new("PUT", "/api/v1/tenants/{tenantId}/settings/mfa", CaseKind.TenantPath, Body: """{"policy":"never","factors":{"totp":true,"securityKey":true},"emailRecovery":true}"""),
         new("GET", "/api/v1/tenants/{tenantId}/applications", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users", CaseKind.TenantPath),
         new("GET", "/api/v1/tenants/{tenantId}/users/{userId}", CaseKind.TenantPath, RouteValues: new Dictionary<string, string> { ["userId"] = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa" }),

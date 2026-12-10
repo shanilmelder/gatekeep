@@ -74,16 +74,30 @@ public enum MfaPolicy
 
 /// <summary>
 /// A Tenant's MFA settings (Story 6.4): the policy, and whether each Factor may be used, an authenticator app (TOTP) and a
-/// roaming WebAuthn security key. Both off is valid: a user-verified Passkey satisfies Always on its own.
+/// roaming WebAuthn security key. Both off is valid: a user-verified Passkey satisfies Always on its own. From Story 6.9a,
+/// whether the Tenant allows delayed email recovery for Passkey-only Users, as stored: it counts only under Never
+/// (<see cref="EmailRecoveryEffective"/>).
 /// </summary>
-public sealed record TenantMfaSettings(MfaPolicy Policy, bool TotpAllowed, bool SecurityKeyAllowed)
+public sealed record TenantMfaSettings(MfaPolicy Policy, bool TotpAllowed, bool SecurityKeyAllowed, bool EmailRecoveryAllowed)
 {
-    /// <summary>Whether going from <paramref name="stored"/> to <paramref name="requested"/> lowers the policy: Always to Never only.</summary>
+    /// <summary>
+    /// Whether a Passkey-only User may recover by email (Story 6.9, FR-27): only under Never, and only when allowed. Under
+    /// Always it is never offered, whatever is stored. Every reader decides on this, never on
+    /// <see cref="EmailRecoveryAllowed"/>.
+    /// </summary>
+    public bool EmailRecoveryEffective => Policy == MfaPolicy.Never && EmailRecoveryAllowed;
+
+    /// <summary>
+    /// Whether going from <paramref name="stored"/> to <paramref name="requested"/> lowers the bar: the policy going from
+    /// Always to Never, or email recovery becoming effective when it wasn't (Story 6.9a), which covers allowing it under
+    /// Never and moving Always to Never with it allowed. Turning it off never lowers.
+    /// </summary>
     public static bool Lowers(TenantMfaSettings stored, TenantMfaSettings requested)
     {
         ArgumentNullException.ThrowIfNull(stored);
         ArgumentNullException.ThrowIfNull(requested);
-        return stored.Policy == MfaPolicy.Always && requested.Policy == MfaPolicy.Never;
+        return (stored.Policy == MfaPolicy.Always && requested.Policy == MfaPolicy.Never)
+            || (!stored.EmailRecoveryEffective && requested.EmailRecoveryEffective);
     }
 }
 
