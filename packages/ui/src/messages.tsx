@@ -1156,6 +1156,15 @@ export interface Messages {
   mfaLowerTitle: string;
   mfaLowerBody: string;
   mfaLowerConfirm: string;
+  /**
+   * Story 6.9a: the email recovery switch, shown under Never only, with its helper text, and the modal that allowing it
+   * opens first: its title, body and confirm. Placeholder in the body: {name}.
+   */
+  mfaEmailRecovery: string;
+  mfaEmailRecoveryDescription: string;
+  mfaEmailRecoveryTitle: string;
+  mfaEmailRecoveryBody: string;
+  mfaEmailRecoveryConfirm: string;
   /** Story 4.12: the Database page's Applications tab: its label, the list's name, and its empty state. */
   databaseTabApplications: string;
   databaseApplicationsLabel: string;
@@ -2223,6 +2232,11 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   mfaLowerTitle: 'Stop requiring MFA?',
   mfaLowerBody: '{name} will no longer require a second factor at sign-in. This change is recorded in the Log.',
   mfaLowerConfirm: 'Stop requiring MFA',
+  mfaEmailRecovery: 'Email recovery for Passkey-only Users',
+  mfaEmailRecoveryDescription: 'Users with only a Passkey can recover by email after a 24-hour delay.',
+  mfaEmailRecoveryTitle: 'Allow email recovery?',
+  mfaEmailRecoveryBody: 'Users of {name} with only a Passkey will be able to recover by email after a 24-hour delay. This change is recorded in the Log.',
+  mfaEmailRecoveryConfirm: 'Allow email recovery',
   databaseTabApplications: 'Applications',
   databaseApplicationsLabel: 'Applications using this Connection',
   databaseApplicationsEmpty: 'Not used by any application',

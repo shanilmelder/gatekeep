@@ -59,15 +59,33 @@ public sealed class SetTenantMfaFactorsRequest
     public required bool SecurityKey { get; init; }
 }
 
-/// <summary>An MFA settings save (Story 6.4): the policy and the allowed Factors, every member required, and nothing else.</summary>
+/// <summary>
+/// An MFA settings save (Story 6.4): the policy and the allowed Factors, both required, and from Story 6.9a whether email
+/// recovery is allowed, which may be left out; nothing else.
+/// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class SetTenantMfaSettingsRequest
 {
+    private readonly bool? _emailRecovery;
+
     /// <summary><c>never</c> or <c>always</c>. Required.</summary>
     public required string Policy { get; init; }
 
     /// <summary>The allowed Factors. Required.</summary>
     public required SetTenantMfaFactorsRequest Factors { get; init; }
+
+    /// <summary>
+    /// Whether Passkey-only Users may recover by email after a 24-hour delay: counts only under <c>never</c>, and is kept
+    /// as stored under <c>always</c>. Optional: left out, the stored value is kept. Never null.
+    /// </summary>
+    public bool EmailRecovery
+    {
+        get => _emailRecovery ?? false;
+        init => _emailRecovery = value;
+    }
+
+    /// <summary>The email recovery switch as the body gave it, or null when the body left it out.</summary>
+    internal bool? EmailRecoveryGiven => _emailRecovery;
 }
 
 /// <summary>A Tenant's allowed Factors (Story 6.4).</summary>
@@ -88,6 +106,12 @@ public sealed class TenantMfaSettingsResponse
 
     /// <summary>The allowed Factors.</summary>
     public required TenantMfaFactorsResponse Factors { get; init; }
+
+    /// <summary>
+    /// Whether Passkey-only Users may recover by email after a 24-hour delay, as stored (Story 6.9a): false by default. It
+    /// counts only while the policy is <c>never</c>.
+    /// </summary>
+    public required bool EmailRecovery { get; init; }
 }
 
 /// <summary>
@@ -228,7 +252,7 @@ internal static class TenantSettingsApi
         await AnswerPasskeysAsync(context, result);
     }
 
-    /// <summary>The largest MFA settings body: a policy and two booleans, with room to spare. Anything bigger is 400 <c>tenant_settings_invalid</c>.</summary>
+    /// <summary>The largest MFA settings body: a policy and three booleans, with room to spare. Anything bigger is 400 <c>tenant_settings_invalid</c>.</summary>
     public const int MaxMfaBody = 1024;
 
     /// <summary>The MFA policy's spellings (Story 6.4), as the OpenAPI document enumerates them.</summary>
@@ -259,8 +283,9 @@ internal static class TenantSettingsApi
     }
 
     /// <summary>
-    /// Sets the path Tenant's MFA policy and allowed Factors (Story 6.4), with one event only when they change. Lowering
-    /// Always to Never, decided on the locked value, needs a fresh assertion; any other outcome uses up an unused one.
+    /// Sets the path Tenant's MFA policy, allowed Factors (Story 6.4) and email recovery switch (Story 6.9a), with one event
+    /// only when they change. A lowering, decided on the locked values, needs a fresh assertion; any other outcome uses up an
+    /// unused one.
     /// </summary>
     public static async Task SetMfaAsync(HttpContext context, AdminApiServices services)
     {
@@ -269,7 +294,8 @@ internal static class TenantSettingsApi
         var cancellationToken = context.RequestAborted;
 
         // Malformed is refused before anything is locked or any grant is used. A missing member fails to deserialize; a
-        // JSON null policy or factors deserializes as null, so it is refused here.
+        // JSON null policy or factors deserializes as null, so it is refused here. A JSON null emailRecovery fails to
+        // deserialize; a missing one is kept as stored.
         var body = await AdminApi.ReadJsonAsync<SetTenantMfaSettingsRequest>(context.Request, MaxMfaBody, cancellationToken);
         if (body is not { Policy: { } policy, Factors: { } factors })
         {
@@ -286,7 +312,7 @@ internal static class TenantSettingsApi
                 principal,
                 path.Grant,
                 path.TenantId,
-                new TenantMfaSaveInput(policy, factors.Totp, factors.SecurityKey),
+                new TenantMfaSaveInput(policy, factors.Totp, factors.SecurityKey, body.EmailRecoveryGiven),
                 gate => FreshAssertionGate.RequireAsync(context, services, gate),
                 cancellationToken);
 
@@ -325,6 +351,7 @@ internal static class TenantSettingsApi
                     {
                         Policy = settings.Policy,
                         Factors = new TenantMfaFactorsResponse { Totp = settings.TotpAllowed, SecurityKey = settings.SecurityKeyAllowed },
+                        EmailRecovery = settings.EmailRecovery,
                     },
                     cancellationToken: CancellationToken.None);
                 return;

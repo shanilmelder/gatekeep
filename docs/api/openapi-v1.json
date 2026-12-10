@@ -3579,7 +3579,7 @@
           "Tenants"
         ],
         "summary": "The path Tenant's MFA policy, never or always, and which Factors Users may use.",
-        "description": "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. policy is never until a Tenant Owner sets always; factors.totp (an authenticator app) and factors.securityKey (a roaming WebAuthn security key) are true until a Tenant Owner disallows one. It writes nothing. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.",
+        "description": "Any Tenant Role in the path Tenant. Read only, in the Tenant's own scope. policy is never until a Tenant Owner sets always; factors.totp (an authenticator app) and factors.securityKey (a roaming WebAuthn security key) are true until a Tenant Owner disallows one; emailRecovery, whether Passkey-only Users may recover by email after a 24-hour delay, is false until a Tenant Owner allows it, and is the stored value, which counts only under never. It writes nothing. A malformed, unknown or role-less Tenant is 403 access_denied, audited as every Tenant capability refusal is.",
         "operationId": "GetTenantMfaSettings",
         "parameters": [
           {
@@ -3640,8 +3640,8 @@
         "tags": [
           "Tenants"
         ],
-        "summary": "Set the path Tenant's MFA policy and allowed Factors.",
-        "description": "Tenant Owner only, in an active Tenant; never a machine principal. policy (never or always), factors.totp and factors.securityKey are all required, and nothing else is accepted. Lowering the policy from always to never, decided on the value the Tenant's locked row holds, needs a fresh assertion for tenant.mfa_policy.manage in this Tenant, begun on POST /api/v1/tenants/{tenantId}/assertions, which is then used up whatever follows; raising it, changing only the Factors and an unchanged save need none, and use up an unused grant this Session holds for it. A change writes tenancy.tenant.mfa_policy_lowered for always to never, whatever the Factors do, or tenancy.tenant.mfa_policy_updated for any other change, on the Tenant's own Log, targeting the Tenant and recording no value; an unchanged save writes nothing and is 200. No other setting changes. The answer is the settings as GET gives them. A body that isn't JSON, is over 1024 bytes, misses a member, has an unknown one or one of the wrong type, or names another policy, is 400 tenant_settings_invalid. A Tenant that isn't active is 409 tenant_not_active. A malformed, unknown or role-less Tenant, an Editor, a Viewer and a machine principal is 403 access_denied, audited as every Tenant capability refusal is.",
+        "summary": "Set the path Tenant's MFA policy, allowed Factors and email recovery.",
+        "description": "Tenant Owner only, in an active Tenant; never a machine principal. policy (never or always), factors.totp and factors.securityKey are all required; emailRecovery may be left out, which keeps the stored value; nothing else is accepted. emailRecovery is stored under always too, but counts only under never. A lowering, decided on the values the Tenant's locked row holds, is the policy going from always to never, or email recovery coming to count when it didn't (allowing it under never, or moving to never with it allowed); it needs a fresh assertion for tenant.mfa_policy.manage in this Tenant, begun on POST /api/v1/tenants/{tenantId}/assertions, which is then used up whatever follows; raising the policy, changing only the Factors, turning email recovery off and an unchanged save need none, and use up an unused grant this Session holds for it. A change writes tenancy.tenant.mfa_policy_lowered for a lowering, whatever the Factors do, or tenancy.tenant.mfa_policy_updated for any other change, on the Tenant's own Log, targeting the Tenant and recording no value; an unchanged save writes nothing and is 200. No other setting changes. The answer is the settings as GET gives them. A body that isn't JSON, is over 1024 bytes, misses a member, has an unknown one or one of the wrong type, or names another policy, is 400 tenant_settings_invalid. A Tenant that isn't active is 409 tenant_not_active. A malformed, unknown or role-less Tenant, an Editor, a Viewer and a machine principal is 403 access_denied, audited as every Tenant capability refusal is.",
         "operationId": "SetTenantMfaSettings",
         "parameters": [
           {
@@ -10138,6 +10138,9 @@
               }
             },
             "additionalProperties": false
+          },
+          "emailRecovery": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -10607,7 +10610,8 @@
       "TenantMfaSettingsResponse": {
         "required": [
           "policy",
-          "factors"
+          "factors",
+          "emailRecovery"
         ],
         "type": "object",
         "properties": {
@@ -10620,6 +10624,9 @@
           },
           "factors": {
             "$ref": "#/components/schemas/TenantMfaFactorsResponse"
+          },
+          "emailRecovery": {
+            "type": "boolean"
           }
         }
       },

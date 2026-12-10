@@ -366,8 +366,6 @@ internal sealed class TenantSettingsManagement(IAuditAppender appender) : ITenan
             return new TenantMfaSettingsResult(ConnectionStatus.Invalid, null, Changed: false);
         }
 
-        var requested = new TenantMfaSettings(policy, input.TotpAllowed, input.SecurityKeyAllowed);
-
         // 3. The Tenant row's lock, held to the end of the caller's transaction: the predicate below is decided on the
         // policy this write replaces, never on one read earlier.
         if (await _tenants.LockSettingsAsync(tenantContext, tenantId, cancellationToken) is not { } state)
@@ -385,13 +383,18 @@ internal sealed class TenantSettingsManagement(IAuditAppender appender) : ITenan
             return new TenantMfaSettingsResult(ConnectionStatus.Forbidden, null, Changed: false);
         }
 
+        // Story 6.9a: email recovery left out keeps the locked value, so a client that doesn't know it changes nothing.
+        var requested = new TenantMfaSettings(
+            policy, input.TotpAllowed, input.SecurityKeyAllowed, input.EmailRecovery ?? stored.EmailRecoveryAllowed);
+
         // 4. Nothing to change: no write, no event, and no grant used here.
         if (stored == requested)
         {
             return new TenantMfaSettingsResult(ConnectionStatus.Done, Managed(stored), Changed: false);
         }
 
-        // 5. WhenLoweringPolicy (FR-25, FR-46): only Always to Never needs a fresh assertion. The gate uses up the grant
+        // 5. WhenLoweringPolicy (FR-25, FR-27, FR-46): only a lowering, Always to Never or email recovery becoming
+        // effective, needs a fresh assertion. The gate uses up the grant
         // in its own committed transaction, so a failure after this still uses it.
         var lowers = TenantMfaSettings.Lowers(stored, requested);
         if (lowers && !await requireFreshAssertion(cancellationToken))
@@ -408,7 +411,7 @@ internal sealed class TenantSettingsManagement(IAuditAppender appender) : ITenan
     }
 
     private static ManagedMfaSettings Managed(TenantMfaSettings settings) =>
-        new(MfaPolicyValues.Stored(settings.Policy), settings.TotpAllowed, settings.SecurityKeyAllowed);
+        new(MfaPolicyValues.Stored(settings.Policy), settings.TotpAllowed, settings.SecurityKeyAllowed, settings.EmailRecoveryAllowed);
 
     private static IEnumerable<ConnectionFieldError> OrderedByField(List<ConnectionFieldError> errors) =>
         errors.OrderBy(e => Array.IndexOf([.. TenantSettingsFields.All], e.Field));

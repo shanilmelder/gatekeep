@@ -4,6 +4,7 @@ using Gatekeep.Adapters.Postgres.Schema;
 using Gatekeep.Kernel.Persistence;
 using Gatekeep.Modules.Audit.Contracts;
 using Gatekeep.Modules.Management.Contracts;
+using Gatekeep.Modules.Tenancy.Contracts;
 using Gatekeep.Tests.Isolation.Admins;
 using Npgsql;
 using Xunit;
@@ -16,7 +17,8 @@ namespace Gatekeep.Tests.Isolation.Tenancy;
 /// <c>PUT /api/v1/tenants/{tenantId}/settings/mfa</c>, a Tenant's MFA policy and allowed Factors. Any Tenant Role reads;
 /// only the Tenant Owner saves, each change one command with one Tenant-targeted event, and an unchanged save nothing.
 /// Lowering Always to Never needs a fresh assertion bound to that Session, action and Tenant; nothing else does, and any
-/// other save uses up an unused grant.
+/// other save uses up an unused grant. Story 6.9a: the optional email recovery switch, kept as stored when left out,
+/// counting only under Never; allowing it under Never, or moving to Never with it allowed, is a lowering too.
 /// </summary>
 public sealed class MfaPolicyApiTests(PostgresFixture postgres)
 {
@@ -24,8 +26,10 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
     private const string Lowered = "tenancy.tenant.mfa_policy_lowered";
     private const string Action = "tenant.mfa_policy.manage";
 
-    private const string Never = """{"policy":"never","factors":{"totp":true,"securityKey":true}}""";
-    private const string Always = """{"policy":"always","factors":{"totp":true,"securityKey":true}}""";
+    private const string Never = """{"policy":"never","factors":{"totp":true,"securityKey":true},"emailRecovery":false}""";
+    private const string Always = """{"policy":"always","factors":{"totp":true,"securityKey":true},"emailRecovery":false}""";
+    private const string NeverWithRecovery = """{"policy":"never","factors":{"totp":true,"securityKey":true},"emailRecovery":true}""";
+    private const string AlwaysWithRecovery = """{"policy":"always","factors":{"totp":true,"securityKey":true},"emailRecovery":true}""";
 
     /// <summary>A well-formed body over the 1024-byte limit: padded with spaces before its closing brace.</summary>
     public static TheoryData<string> OverLongBody =>
@@ -87,9 +91,9 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
     }
 
     [Theory]
-    [InlineData("never", """{"policy":"never","factors":{"totp":false,"securityKey":true}}""")]
-    [InlineData("never", """{"policy":"never","factors":{"totp":true,"securityKey":false}}""")]
-    [InlineData("always", """{"policy":"always","factors":{"totp":false,"securityKey":false}}""")]
+    [InlineData("never", """{"policy":"never","factors":{"totp":false,"securityKey":true},"emailRecovery":false}""")]
+    [InlineData("never", """{"policy":"never","factors":{"totp":true,"securityKey":false},"emailRecovery":false}""")]
+    [InlineData("always", """{"policy":"always","factors":{"totp":false,"securityKey":false},"emailRecovery":false}""")]
     public async Task A_Factor_only_change_writes_one_updated_event_and_needs_no_grant(string policy, string body)
     {
         await using var host = await AdminHost.StartAsync(postgres);
@@ -159,7 +163,7 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], tenant);
 
         // Lowered, whatever the Factors do with it.
-        const string LoweredBody = """{"policy":"never","factors":{"totp":false,"securityKey":true}}""";
+        const string LoweredBody = """{"policy":"never","factors":{"totp":false,"securityKey":true},"emailRecovery":false}""";
         using (var response = await PutAsync(host, cookie, csrf, tenant, LoweredBody))
         {
             Assert.Equal(LoweredBody, (await OkAsync(response)).GetRawText());
@@ -268,7 +272,10 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
     [InlineData("""{"policy":"always","factors":{"totp":"yes","securityKey":true}}""")]
     [InlineData("""{"policy":1,"factors":{"totp":true,"securityKey":true}}""")]
     [InlineData("""{"policy":"always","factors":true}""")]
-    [InlineData("""{"policy":"always","factors":{"totp":true,"securityKey":true},"emailRecovery":true}""")]
+    [InlineData("""{"policy":"always","factors":{"totp":true,"securityKey":true},"emailRecovery":"yes"}""")]
+    [InlineData("""{"policy":"never","factors":{"totp":true,"securityKey":true},"emailRecovery":null}""")]
+    [InlineData("""{"policy":"never","factors":{"totp":true,"securityKey":true},"emailRecovery":1}""")]
+    [InlineData("""{"policy":"never","factors":{"totp":true,"securityKey":true},"emailRecovery":true,"recovery":true}""")]
     [InlineData("""{"policy":"always","factors":{"totp":true,"securityKey":true,"sms":true}}""")]
     [InlineData("""{"policy":"always","factors":null}""")]
     [InlineData("{}")]
@@ -332,7 +339,7 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, a, b);
         var before = await host.ScalarAsync<string>($"SELECT row_to_json(s)::text FROM tenant_settings s WHERE tenant_id = '{b}'");
 
-        using (var response = await PutAsync(host, cookie, csrf, a, """{"policy":"always","factors":{"totp":false,"securityKey":true}}"""))
+        using (var response = await PutAsync(host, cookie, csrf, a, """{"policy":"always","factors":{"totp":false,"securityKey":true},"emailRecovery":true}"""))
         {
             await OkAsync(response);
         }
@@ -370,7 +377,7 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
                 principal,
                 null,
                 a,
-                new TenantMfaSaveInput("always", true, true),
+                new TenantMfaSaveInput("always", true, true, true),
                 _ =>
                 {
                     gateCalls++;
@@ -382,12 +389,201 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
 
         var read = await settings.GetMfaAsync(context, TestOnlyMachinePrincipal.For(a), null, a, Cancellation);
         Assert.Equal(ConnectionStatus.Done, read.Status);
-        Assert.Equal(new ManagedMfaSettings("never", true, true), read.Settings);
+        Assert.Equal(new ManagedMfaSettings("never", true, true, false), read.Settings);
         await scope.CommitAsync(Cancellation);
 
         Assert.Equal(0, gateCalls);
         Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(postgres.SuperuserConnection(database), $"SELECT count(*) FROM tenant_settings WHERE tenant_id = '{a}'"));
         Assert.Equal(0L, await PostgresFixture.ScalarAsync<long>(postgres.SuperuserConnection(database), "SELECT count(*) FROM audit_event"));
+    }
+
+    [Fact]
+    public async Task Email_recovery_round_trips_and_is_false_by_default()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "never", emailRecovery: true);
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+
+        using (var read = await host.SendAsync(HttpMethod.Get, MfaPath(tenant), cookie))
+        {
+            Assert.Equal(NeverWithRecovery, (await OkAsync(read)).GetRawText());
+        }
+
+        // Turned off: no lowering, so no grant.
+        using (var response = await PutAsync(host, cookie, csrf, tenant, Never))
+        {
+            Assert.Equal(Never, (await OkAsync(response)).GetRawText());
+        }
+
+        using (var read = await host.SendAsync(HttpMethod.Get, MfaPath(tenant), cookie))
+        {
+            Assert.Equal(Never, (await OkAsync(read)).GetRawText());
+        }
+
+        Assert.False(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(1L, await TenantEventsAsync(host, tenant, Updated));
+        Assert.Equal(0L, await TenantEventsAsync(host, tenant, Lowered));
+
+        // A new Tenant's column default.
+        var fresh = await InsertAsync(host, "dev");
+        await PostgresFixture.ExecuteAsync(host.Superuser, $"INSERT INTO tenant_settings (tenant_id) VALUES ('{fresh}')");
+        Assert.False(await StoredRecoveryAsync(host, fresh));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Theory]
+    [InlineData("""{"policy":"never","factors":{"totp":false,"securityKey":true}}""", """{"policy":"never","factors":{"totp":false,"securityKey":true},"emailRecovery":true}""")]
+    [InlineData("""{"policy":"never","factors":{"totp":true,"securityKey":true}}""", NeverWithRecovery)]
+    public async Task Email_recovery_left_out_keeps_the_stored_value(string body, string answer)
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "never", emailRecovery: true);
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+
+        using (var response = await PutAsync(host, cookie, csrf, tenant, body))
+        {
+            Assert.Equal(answer, (await OkAsync(response)).GetRawText());
+        }
+
+        Assert.True(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(0L, await TenantEventsAsync(host, tenant, Lowered));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Fact]
+    public async Task Allowing_email_recovery_under_Never_without_a_grant_is_403_and_changes_nothing()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "never");
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+
+        using var response = await PutAsync(host, cookie, csrf, tenant, NeverWithRecovery);
+
+        await FreshAssertionTests.AssertProblemAsync(response, HttpStatusCode.Forbidden, "fresh_assertion_required");
+        Assert.False(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenant}'"));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Fact]
+    public async Task Allowing_email_recovery_under_Never_after_a_Tenant_confirmation_writes_one_lowered_event()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        var (cookie, csrf, owner, authenticators) = await OwnerOfAsync(host, tenant);
+        await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], tenant);
+
+        using (var response = await PutAsync(host, cookie, csrf, tenant, NeverWithRecovery))
+        {
+            Assert.Equal(NeverWithRecovery, (await OkAsync(response)).GetRawText());
+        }
+
+        Assert.True(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(
+            $"1 admin {owner} tenant {tenant}",
+            await host.ScalarAsync<string>(
+                $"SELECT count(*) || ' ' || min(actor_kind) || ' ' || min(actor_id::text) || ' ' || min(target_kind) || ' ' || min(target_id::text) FROM audit_event WHERE tenant_id = '{tenant}' AND type_code = '{Lowered}'"));
+        Assert.Equal(0L, await TenantEventsAsync(host, tenant, Updated));
+        Assert.Equal(0L, await host.ScalarAsync<long>(
+            $"SELECT count(*) FROM audit_detail d JOIN audit_event e ON e.id = d.event_id WHERE e.tenant_id = '{tenant}' AND e.type_code = '{Lowered}'"));
+        Assert.Equal(0L, await GrantsAsync(host));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Fact]
+    public async Task Under_Always_email_recovery_is_stored_but_never_effective_and_moving_to_Never_with_it_is_a_lowering()
+    {
+        Assert.False(new TenantMfaSettings(MfaPolicy.Always, true, true, EmailRecoveryAllowed: true).EmailRecoveryEffective);
+        Assert.True(new TenantMfaSettings(MfaPolicy.Never, true, true, EmailRecoveryAllowed: true).EmailRecoveryEffective);
+
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "always");
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+
+        // Saved under Always: no grant needed, and no lowering.
+        using (var response = await PutAsync(host, cookie, csrf, tenant, AlwaysWithRecovery))
+        {
+            Assert.Equal(AlwaysWithRecovery, (await OkAsync(response)).GetRawText());
+        }
+
+        Assert.True(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(1L, await TenantEventsAsync(host, tenant, Updated));
+        Assert.Equal(0L, await TenantEventsAsync(host, tenant, Lowered));
+
+        // Always to Never with it stored, the field left out: a lowering, refused without a grant.
+        const string NeverLeftOut = """{"policy":"never","factors":{"totp":true,"securityKey":true}}""";
+        using (var refused = await PutAsync(host, cookie, csrf, tenant, NeverLeftOut))
+        {
+            await FreshAssertionTests.AssertProblemAsync(refused, HttpStatusCode.Forbidden, "fresh_assertion_required");
+        }
+
+        Assert.Equal("always", await StoredPolicyAsync(host, tenant));
+
+        await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], tenant);
+        using (var lowered = await PutAsync(host, cookie, csrf, tenant, NeverLeftOut))
+        {
+            Assert.Equal(NeverWithRecovery, (await OkAsync(lowered)).GetRawText());
+        }
+
+        Assert.Equal(1L, await TenantEventsAsync(host, tenant, Lowered));
+        Assert.Equal(0L, await GrantsAsync(host));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Theory]
+    [InlineData("editor")]
+    [InlineData("viewer")]
+    public async Task An_Editor_or_Viewer_cant_allow_email_recovery(string role)
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "never");
+        var (cookie, csrf, _) = await RoleSessionAsync(host, tenant, role);
+
+        using var response = await PutAsync(host, cookie, csrf, tenant, NeverWithRecovery);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("access_denied", await CodeAsync(response));
+        Assert.False(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenant}'"));
+    }
+
+    [Fact]
+    public async Task Another_Tenants_Owner_can_neither_read_nor_allow_email_recovery_here()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var a = await InsertAsync(host, "dev");
+        var b = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, a, "never", emailRecovery: true);
+        await SetStoredAsync(host, b, "never");
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, b);
+        await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], b);
+
+        using (var read = await host.SendAsync(HttpMethod.Get, MfaPath(a), cookie))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
+            Assert.DoesNotContain("emailRecovery", await read.Content.ReadAsStringAsync(Cancellation), StringComparison.Ordinal);
+        }
+
+        using (var response = await PutAsync(host, cookie, csrf, a, Never))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        // B's own Owner sees B's value, never A's.
+        using (var own = await host.SendAsync(HttpMethod.Get, MfaPath(b), cookie))
+        {
+            Assert.Equal(Never, (await OkAsync(own)).GetRawText());
+        }
+
+        Assert.True(await StoredRecoveryAsync(host, a));
+        Assert.False(await StoredRecoveryAsync(host, b));
+        Assert.Equal(0L, await host.ScalarAsync<long>("SELECT count(*) FROM audit_event WHERE type_code LIKE 'tenancy.tenant.mfa_policy_%'"));
+        Assert.All(authenticators, x => x.Dispose());
     }
 
     /// <summary>Confirms <c>tenant.mfa_policy.manage</c> in the Tenant: the Tenant begin, the sheet and the Deployment complete, which must pass.</summary>
@@ -403,11 +599,15 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
     }
 
-    /// <summary>Stores <paramref name="policy"/> with both Factors allowed, as the superuser.</summary>
-    private static Task SetStoredAsync(AdminHost host, Guid tenant, string policy) =>
+    /// <summary>Stores <paramref name="policy"/> with both Factors allowed, and email recovery as given, as the superuser.</summary>
+    private static Task SetStoredAsync(AdminHost host, Guid tenant, string policy, bool emailRecovery = false) =>
         PostgresFixture.ExecuteAsync(
             host.Superuser,
-            $"INSERT INTO tenant_settings (tenant_id, mfa_policy) VALUES ('{tenant}', '{policy}') ON CONFLICT (tenant_id) DO UPDATE SET mfa_policy = EXCLUDED.mfa_policy");
+            $"INSERT INTO tenant_settings (tenant_id, mfa_policy, email_recovery_allowed) VALUES ('{tenant}', '{policy}', {(emailRecovery ? "true" : "false")}) "
+            + "ON CONFLICT (tenant_id) DO UPDATE SET mfa_policy = EXCLUDED.mfa_policy, email_recovery_allowed = EXCLUDED.email_recovery_allowed");
+
+    private static Task<bool> StoredRecoveryAsync(AdminHost host, Guid tenant) =>
+        host.ScalarAsync<bool>($"SELECT email_recovery_allowed FROM tenant_settings WHERE tenant_id = '{tenant}'");
 
     private static Task<string> StoredPolicyAsync(AdminHost host, Guid tenant) =>
         host.ScalarAsync<string>($"SELECT mfa_policy FROM tenant_settings WHERE tenant_id = '{tenant}'");
