@@ -45,6 +45,14 @@ export function lowersPolicy(stored: MfaSettings, next: MfaSettings): boolean {
   return (stored.policy === 'always' && next.policy === 'never') || (!emailRecoveryEffective(stored) && emailRecoveryEffective(next));
 }
 
+/**
+ * What saving `draft` over `stored` sends: under Always the email recovery switch is hidden, so its stored value is sent
+ * whatever the hidden switch was left at (Story 6.9a).
+ */
+export function outgoingSettings(stored: MfaSettings, draft: MfaSettings): MfaSettings {
+  return draft.policy === 'always' ? { ...draft, emailRecovery: stored.emailRecovery } : draft;
+}
+
 /** Whether two settings differ. */
 export function mfaChanged(a: MfaSettings, b: MfaSettings): boolean {
   return a.policy !== b.policy || a.totp !== b.totp || a.securityKey !== b.securityKey || a.emailRecovery !== b.emailRecovery;

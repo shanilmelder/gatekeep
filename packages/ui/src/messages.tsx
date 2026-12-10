@@ -1156,6 +1156,8 @@ export interface Messages {
   mfaLowerTitle: string;
   mfaLowerBody: string;
   mfaLowerConfirm: string;
+  /** Story 6.9a: added to mfaLowerBody when email recovery is on in what the lowering saves. */
+  mfaLowerBodyEmailRecovery: string;
   /**
    * Story 6.9a: the email recovery switch, shown under Never only, with its helper text, and the modal that allowing it
    * opens first: its title, body and confirm. Placeholder in the body: {name}.
@@ -2232,6 +2234,7 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   mfaLowerTitle: 'Stop requiring MFA?',
   mfaLowerBody: '{name} will no longer require a second factor at sign-in. This change is recorded in the Log.',
   mfaLowerConfirm: 'Stop requiring MFA',
+  mfaLowerBodyEmailRecovery: 'Email recovery for Passkey-only Users will also be on.',
   mfaEmailRecovery: 'Email recovery for Passkey-only Users',
   mfaEmailRecoveryDescription: 'Users with only a Passkey can recover by email after a 24-hour delay.',
   mfaEmailRecoveryTitle: 'Allow email recovery?',

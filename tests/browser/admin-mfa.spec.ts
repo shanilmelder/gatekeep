@@ -381,7 +381,7 @@ test.describe('email recovery', () => {
     await expect(emailRecovery(page)).toHaveCount(0);
   });
 
-  test('allowing it under Never opens the modal, confirms inside it, then saves it once with "Changes saved"', async ({ page, baseURL }) => {
+  test('allowing it under Never opens the modal and confirms inside it: refused for want of a grant, then saved with "Changes saved"', async ({ page, baseURL }) => {
     await authenticator(page, new URL(baseURL!).hostname);
     const api = await answerApi(page, baseURL!);
 
@@ -452,7 +452,8 @@ test.describe('email recovery', () => {
     expect(api.count(`POST ${BEGIN}`)).toBe(0);
   });
 
-  test('Always to Never with it stored on is a lowering: the Stop requiring MFA modal', async ({ page, baseURL }) => {
+  test('Always to Never with it stored on is a lowering: the Stop requiring MFA modal says it, confirms, and saves it on', async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
     const api = await answerApi(page, baseURL!, { settings: ALWAYS_ON });
 
     await page.goto(PAGE);
@@ -460,6 +461,80 @@ test.describe('email recovery', () => {
     await save(page).click();
 
     await expect(lowerDialog(page)).toBeVisible();
+    await expect(lowerDialog(page)).toContainText('Email recovery for Passkey-only Users will also be on.');
+    expect(puts(api)).toHaveLength(0);
+    await confirmLower(page).click();
+
+    await expect(toast(page)).toHaveText('Changes saved');
+    await expect(lowerDialog(page)).toHaveCount(0);
+    await expect(policy(page, 'Never')).toHaveAttribute('aria-checked', 'true');
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+    // Sent twice: refused for want of a grant, then with it.
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: true },
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: true },
+    ]);
+    expect(api.state.settings).toEqual(NEVER_ON);
+  });
+
+  test('stored off, Always to Never says nothing of email recovery', async ({ page, baseURL }) => {
+    await answerApi(page, baseURL!, { settings: { ...ALWAYS_ON, emailRecovery: false } });
+
+    await page.goto(PAGE);
+    await policy(page, 'Never').click();
+    await save(page).click();
+
+    await expect(lowerDialog(page)).toBeVisible();
+    await expect(lowerDialog(page)).not.toContainText('Email recovery');
+  });
+
+  test('switched on under Never and then hidden by choosing Always: the save sends the stored value, with no modal', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await emailRecovery(page).click();
+    await policy(page, 'Always').click();
+    await save(page).click();
+
+    await expect(toast(page)).toHaveText('Changes saved');
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([
+      { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false },
+    ]);
+    expect(api.count(`POST ${BEGIN}`)).toBe(0);
+    expect(api.state.settings.emailRecovery).toBe(false);
+  });
+
+  test('Always made elsewhere before allowing it: the settings are read again and shown, nothing is sent', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await expect(policy(page, 'Never')).toHaveAttribute('aria-checked', 'true');
+    await emailRecovery(page).click();
+    // Another Owner raised it to Always since this page read it.
+    api.state.settings = { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false };
+    await save(page).click();
+
+    await expect(policy(page, 'Always')).toHaveAttribute('aria-checked', 'true');
+    await expect(emailRecovery(page)).toHaveCount(0);
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    await expect(lowerDialog(page)).toHaveCount(0);
+    expect(api.count(`GET ${MFA}`)).toBe(2);
+    expect(puts(api)).toHaveLength(0);
+    expect(api.state.settings.policy).toBe('always');
+  });
+
+  test('allowed elsewhere under Never since the read: the save opens no modal and sends nothing more', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await emailRecovery(page).click();
+    api.state.settings = NEVER_ON;
+    await save(page).click();
+
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    expect(api.count(`GET ${MFA}`)).toBe(2);
     expect(puts(api)).toHaveLength(0);
   });
 

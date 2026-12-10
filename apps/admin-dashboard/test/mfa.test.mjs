@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { emailRecoveryEffective, lowersPolicy, mfaChanged, mfaPath, mfaSettingsOf } from '../src/shell/mfa.ts';
+import { emailRecoveryEffective, lowersPolicy, mfaChanged, mfaPath, mfaSettingsOf, outgoingSettings } from '../src/shell/mfa.ts';
 
 const settings = (policy, totp = true, securityKey = true, emailRecovery = false) => ({ policy, totp, securityKey, emailRecovery });
 
@@ -61,6 +61,14 @@ describe('mfa', () => {
     assert.equal(lowersPolicy(settings('never', true, true, true), settings('always', true, true, true)), false);
     // Already on, a Factor change.
     assert.equal(lowersPolicy(settings('never', true, true, true), settings('never', false, true, true)), false);
+  });
+
+  it('sends the stored email recovery value under Always, whatever the hidden switch was left at', () => {
+    assert.deepEqual(outgoingSettings(settings('never'), settings('always', true, true, true)), settings('always'));
+    assert.deepEqual(outgoingSettings(settings('never', true, true, true), settings('always')), settings('always', true, true, true));
+    assert.deepEqual(outgoingSettings(settings('never'), settings('never', true, true, true)), settings('never', true, true, true));
+    // A hidden-switch difference alone is no change.
+    assert.equal(mfaChanged(outgoingSettings(settings('always'), settings('always', true, true, true)), settings('always')), false);
   });
 
   it('notices a change of the policy, of either Factor or of email recovery', () => {

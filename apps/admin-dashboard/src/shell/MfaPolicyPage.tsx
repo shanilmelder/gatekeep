@@ -19,7 +19,7 @@ import { fillNodes } from './DeleteTenantModal';
 import type { ShellRequest } from './CredentialsPage';
 import { ForbiddenPage } from './ForbiddenPage';
 import { needsFreshAssertion, type FreshAssertion } from './freshAssertion';
-import { lowersPolicy, mfaChanged, mfaSettingsOf, type MfaPolicy, type MfaSettings } from './mfa';
+import { lowersPolicy, mfaChanged, mfaSettingsOf, outgoingSettings, type MfaPolicy, type MfaSettings } from './mfa';
 import styles from './MfaPolicyPage.module.css';
 import { confirmationText } from './TenantSettingsPage';
 import { useUnsavedChanges } from './unsavedChanges';
@@ -80,7 +80,9 @@ export function MfaPolicyPage({ request, fresh, tenantId, tenant }: MfaPolicyPag
   const canManage = has('tenant.mfa_policy.manage');
   const viewOnly = ![...tenantCapabilities].some((capability) => capability.startsWith('tenant.') && capability.endsWith('.manage'));
   const stored = load.kind === 'ready' ? load.settings : null;
-  const dirty = canManage && stored !== null && mfaChanged(draft, stored);
+  // Under Always the email recovery switch is hidden: its stored value is what is sent, so the hidden switch never counts.
+  const outgoing = stored !== null ? outgoingSettings(stored, draft) : draft;
+  const dirty = canManage && stored !== null && mfaChanged(outgoing, stored);
   useUnsavedChanges(dirty && !saving);
 
   /** The settings as the server holds them now, or why they couldn't be read. */
@@ -218,14 +220,45 @@ export function MfaPolicyPage({ request, fresh, tenantId, tenant }: MfaPolicyPag
     [request, fresh, tenantId, messages, toast, refresh],
   );
 
-  function save() {
+  /**
+   * Saves the draft. A change that lowers the bar against the page's settings first reads them again, still in flight so a
+   * second press sends nothing: the modal, and whether one is needed at all, follow what the server holds now. Should the
+   * policy have changed elsewhere, the page shows the settings as they are instead of saving, for the Admin to choose
+   * again; a failed reread is a failed save.
+   */
+  async function save() {
     if (!canManage || stored === null || inFlight.current) return;
-    if (lowersPolicy(stored, draft)) {
+    if (!lowersPolicy(stored, outgoing)) {
+      void send(outgoing, false);
+      return;
+    }
+    inFlight.current = true;
+    setSaving(true);
+    setRefusal(null);
+    const now = await read();
+    inFlight.current = false;
+    setSaving(false);
+    if (now.kind === 'forbidden') {
+      setLoad(now);
+      return;
+    }
+    if (now.kind === 'failed') {
+      setRefusal({ kind: 'saveFailed', failure: now.failure });
+      return;
+    }
+    if (now.kind !== 'ready') return;
+    setLoad(now);
+    if (now.settings.policy !== stored.policy) {
+      setDraft(now.settings);
+      return;
+    }
+    const next = outgoingSettings(now.settings, draft);
+    if (lowersPolicy(now.settings, next)) {
       setSlot({ kind: 'none' });
       setConfirming(true);
       return;
     }
-    void send(draft, false);
+    if (mfaChanged(next, now.settings)) void send(next, false);
   }
 
   function closeModal() {
@@ -238,6 +271,7 @@ export function MfaPolicyPage({ request, fresh, tenantId, tenant }: MfaPolicyPag
 
   const editable = canManage && !saving;
   // The lowering modal names what lowers: Always to Never, or else allowing email recovery under Never (Story 6.9a).
+  // Both from the settings as read again before the modal opened, so the modal names what the server would lower.
   const stopsRequiring = stored?.policy === 'always' && draft.policy === 'never';
   const policyOptions: { value: MfaPolicy; label: string }[] = [
     { value: 'never', label: messages.mfaPolicyNever },
@@ -348,7 +382,7 @@ export function MfaPolicyPage({ request, fresh, tenantId, tenant }: MfaPolicyPag
       title={messages.mfaTitle}
       actions={
         canManage && load.kind === 'ready' ? (
-          <Button type="button" variant="primary" pending={saving && !confirming} onClick={save} data-testid="mfa-save">
+          <Button type="button" variant="primary" pending={saving && !confirming} onClick={() => void save()} data-testid="mfa-save">
             {messages.mfaSave}
           </Button>
         ) : undefined
@@ -364,7 +398,7 @@ export function MfaPolicyPage({ request, fresh, tenantId, tenant }: MfaPolicyPag
       <ConfirmModal
         open={confirming}
         onCancel={closeModal}
-        onConfirm={() => void send(draft, true)}
+        onConfirm={() => void send(outgoing, true)}
         tone="destructive"
         title={stopsRequiring ? messages.mfaLowerTitle : messages.mfaEmailRecoveryTitle}
         confirmLabel={stopsRequiring ? messages.mfaLowerConfirm : messages.mfaEmailRecoveryConfirm}
@@ -384,6 +418,7 @@ export function MfaPolicyPage({ request, fresh, tenantId, tenant }: MfaPolicyPag
           {fillNodes(stopsRequiring ? messages.mfaLowerBody : messages.mfaEmailRecoveryBody, {
             name: <bdi>{tenant?.name ?? tenantId}</bdi>,
           })}
+          {stopsRequiring && outgoing.emailRecovery && <> {messages.mfaLowerBodyEmailRecovery}</>}
         </p>
       </ConfirmModal>
     </SectionPage>

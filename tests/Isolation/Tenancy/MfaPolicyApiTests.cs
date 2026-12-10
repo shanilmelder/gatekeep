@@ -31,6 +31,10 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
     private const string NeverWithRecovery = """{"policy":"never","factors":{"totp":true,"securityKey":true},"emailRecovery":true}""";
     private const string AlwaysWithRecovery = """{"policy":"always","factors":{"totp":true,"securityKey":true},"emailRecovery":true}""";
 
+    // As a client from before Story 6.9a sends them: no emailRecovery member.
+    private const string NeverLeftOut = """{"policy":"never","factors":{"totp":true,"securityKey":true}}""";
+    private const string AlwaysLeftOut = """{"policy":"always","factors":{"totp":true,"securityKey":true}}""";
+
     /// <summary>A well-formed body over the 1024-byte limit: padded with spaces before its closing brace.</summary>
     public static TheoryData<string> OverLongBody =>
         ["""{"policy":"always","factors":{"totp":true,"securityKey":true}""" + new string(' ', 1024) + "}"];
@@ -114,9 +118,11 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
     }
 
     [Theory]
-    [InlineData("never", Never)]
-    [InlineData("always", Always)]
-    public async Task An_unchanged_save_is_200_with_no_write_or_event_and_discards_an_unused_grant(string policy, string body)
+    [InlineData("never", Never, Never)]
+    [InlineData("always", Always, Always)]
+    [InlineData("never", NeverLeftOut, Never)]
+    [InlineData("always", AlwaysLeftOut, Always)]
+    public async Task An_unchanged_save_is_200_with_no_write_or_event_and_discards_an_unused_grant(string policy, string body, string answer)
     {
         await using var host = await AdminHost.StartAsync(postgres);
         var tenant = await InsertAsync(host, "dev");
@@ -127,7 +133,7 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
 
         using (var response = await PutAsync(host, cookie, csrf, tenant, body))
         {
-            Assert.Equal(body, (await OkAsync(response)).GetRawText());
+            Assert.Equal(answer, (await OkAsync(response)).GetRawText());
         }
 
         Assert.Equal(xmin, await host.ScalarAsync<string>($"SELECT xmin::text FROM tenant_settings WHERE tenant_id = '{tenant}'"));
@@ -136,15 +142,17 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         Assert.All(authenticators, a => a.Dispose());
     }
 
-    [Fact]
-    public async Task Lowering_without_a_grant_is_403_fresh_assertion_required_and_changes_nothing()
+    [Theory]
+    [InlineData(Never)]
+    [InlineData(NeverLeftOut)]
+    public async Task Lowering_without_a_grant_is_403_fresh_assertion_required_and_changes_nothing(string body)
     {
         await using var host = await AdminHost.StartAsync(postgres);
         var tenant = await InsertAsync(host, "dev");
         await SetStoredAsync(host, tenant, "always");
         var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
 
-        using var response = await PutAsync(host, cookie, csrf, tenant, Never);
+        using var response = await PutAsync(host, cookie, csrf, tenant, body);
 
         await FreshAssertionTests.AssertProblemAsync(response, HttpStatusCode.Forbidden, "fresh_assertion_required");
         Assert.Equal("always", await StoredPolicyAsync(host, tenant));
@@ -153,8 +161,10 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         Assert.All(authenticators, a => a.Dispose());
     }
 
-    [Fact]
-    public async Task Lowering_after_a_Tenant_confirmation_writes_one_lowered_event_and_uses_the_grant_once()
+    [Theory]
+    [InlineData("""{"policy":"never","factors":{"totp":false,"securityKey":true},"emailRecovery":false}""")]
+    [InlineData("""{"policy":"never","factors":{"totp":false,"securityKey":true}}""")]
+    public async Task Lowering_after_a_Tenant_confirmation_writes_one_lowered_event_and_uses_the_grant_once(string body)
     {
         await using var host = await AdminHost.StartAsync(postgres);
         var tenant = await InsertAsync(host, "dev");
@@ -163,10 +173,9 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], tenant);
 
         // Lowered, whatever the Factors do with it.
-        const string LoweredBody = """{"policy":"never","factors":{"totp":false,"securityKey":true},"emailRecovery":false}""";
-        using (var response = await PutAsync(host, cookie, csrf, tenant, LoweredBody))
+        using (var response = await PutAsync(host, cookie, csrf, tenant, body))
         {
-            Assert.Equal(LoweredBody, (await OkAsync(response)).GetRawText());
+            Assert.Equal("""{"policy":"never","factors":{"totp":false,"securityKey":true},"emailRecovery":false}""", (await OkAsync(response)).GetRawText());
         }
 
         Assert.Equal("never", await StoredPolicyAsync(host, tenant));
@@ -515,7 +524,6 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         Assert.Equal(0L, await TenantEventsAsync(host, tenant, Lowered));
 
         // Always to Never with it stored, the field left out: a lowering, refused without a grant.
-        const string NeverLeftOut = """{"policy":"never","factors":{"totp":true,"securityKey":true}}""";
         using (var refused = await PutAsync(host, cookie, csrf, tenant, NeverLeftOut))
         {
             await FreshAssertionTests.AssertProblemAsync(refused, HttpStatusCode.Forbidden, "fresh_assertion_required");
@@ -558,18 +566,20 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         await using var host = await AdminHost.StartAsync(postgres);
         var a = await InsertAsync(host, "dev");
         var b = await InsertAsync(host, "dev");
-        await SetStoredAsync(host, a, "never", emailRecovery: true);
-        await SetStoredAsync(host, b, "never");
+        await SetStoredAsync(host, a, "never");
+        await SetStoredAsync(host, b, "never", emailRecovery: true);
         var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, b);
         await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], b);
+        var before = await host.ScalarAsync<string>($"SELECT row_to_json(s)::text FROM tenant_settings s WHERE tenant_id = '{a}'");
 
         using (var read = await host.SendAsync(HttpMethod.Get, MfaPath(a), cookie))
         {
             Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
-            Assert.DoesNotContain("emailRecovery", await read.Content.ReadAsStringAsync(Cancellation), StringComparison.Ordinal);
+            Assert.Equal("access_denied", await CodeAsync(read));
         }
 
-        using (var response = await PutAsync(host, cookie, csrf, a, Never))
+        // With B's fresh grant in hand, allowing it at A is still refused.
+        using (var response = await PutAsync(host, cookie, csrf, a, NeverWithRecovery))
         {
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         }
@@ -577,11 +587,101 @@ public sealed class MfaPolicyApiTests(PostgresFixture postgres)
         // B's own Owner sees B's value, never A's.
         using (var own = await host.SendAsync(HttpMethod.Get, MfaPath(b), cookie))
         {
-            Assert.Equal(Never, (await OkAsync(own)).GetRawText());
+            Assert.Equal(NeverWithRecovery, (await OkAsync(own)).GetRawText());
         }
 
-        Assert.True(await StoredRecoveryAsync(host, a));
+        Assert.Equal(before, await host.ScalarAsync<string>($"SELECT row_to_json(s)::text FROM tenant_settings s WHERE tenant_id = '{a}'"));
+        Assert.False(await StoredRecoveryAsync(host, a));
+        Assert.Equal(1L, await GrantsAsync(host));
+        Assert.Equal(0L, await host.ScalarAsync<long>("SELECT count(*) FROM audit_event WHERE type_code LIKE 'tenancy.tenant.mfa_policy_%'"));
+        Assert.All(authenticators, x => x.Dispose());
+    }
+
+    [Fact]
+    public async Task Raising_to_Always_with_email_recovery_on_writes_one_updated_event_and_uses_up_an_unused_grant()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "never", emailRecovery: true);
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+        await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], tenant);
+
+        using (var response = await PutAsync(host, cookie, csrf, tenant, AlwaysWithRecovery))
+        {
+            Assert.Equal(AlwaysWithRecovery, (await OkAsync(response)).GetRawText());
+        }
+
+        Assert.Equal("always", await StoredPolicyAsync(host, tenant));
+        Assert.True(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(1L, await TenantEventsAsync(host, tenant, Updated));
+        Assert.Equal(0L, await TenantEventsAsync(host, tenant, Lowered));
+        Assert.Equal(0L, await GrantsAsync(host));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Fact]
+    public async Task Turning_email_recovery_off_uses_up_an_unused_grant()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "never", emailRecovery: true);
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+        await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], tenant);
+
+        using (var response = await PutAsync(host, cookie, csrf, tenant, Never))
+        {
+            Assert.Equal(Never, (await OkAsync(response)).GetRawText());
+        }
+
+        Assert.False(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(1L, await TenantEventsAsync(host, tenant, Updated));
+        Assert.Equal(0L, await TenantEventsAsync(host, tenant, Lowered));
+        Assert.Equal(0L, await GrantsAsync(host));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Fact]
+    public async Task A_used_grant_never_allows_email_recovery()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var tenant = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, tenant, "never");
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, tenant);
+        await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], tenant);
+
+        // An unchanged save uses the grant up.
+        using (var unchanged = await PutAsync(host, cookie, csrf, tenant, Never))
+        {
+            await OkAsync(unchanged);
+        }
+
+        Assert.Equal(0L, await GrantsAsync(host));
+
+        using var response = await PutAsync(host, cookie, csrf, tenant, NeverWithRecovery);
+
+        await FreshAssertionTests.AssertProblemAsync(response, HttpStatusCode.Forbidden, "fresh_assertion_required");
+        Assert.False(await StoredRecoveryAsync(host, tenant));
+        Assert.Equal(0L, await host.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{tenant}'"));
+        Assert.All(authenticators, a => a.Dispose());
+    }
+
+    [Fact]
+    public async Task A_grant_for_another_Tenant_never_allows_email_recovery_here()
+    {
+        await using var host = await AdminHost.StartAsync(postgres);
+        var a = await InsertAsync(host, "dev");
+        var b = await InsertAsync(host, "dev");
+        await SetStoredAsync(host, a, "never");
+        await SetStoredAsync(host, b, "never");
+        var (cookie, csrf, _, authenticators) = await OwnerOfAsync(host, a, b);
+        await ConfirmMfaAsync(host, cookie, csrf, authenticators[0], b);
+
+        using var response = await PutAsync(host, cookie, csrf, a, NeverWithRecovery);
+
+        await FreshAssertionTests.AssertProblemAsync(response, HttpStatusCode.Forbidden, "fresh_assertion_required");
+        Assert.False(await StoredRecoveryAsync(host, a));
         Assert.False(await StoredRecoveryAsync(host, b));
+        Assert.Equal(1L, await GrantsAsync(host));
         Assert.Equal(0L, await host.ScalarAsync<long>("SELECT count(*) FROM audit_event WHERE type_code LIKE 'tenancy.tenant.mfa_policy_%'"));
         Assert.All(authenticators, x => x.Dispose());
     }

@@ -104,6 +104,12 @@ Story 6.9 is split:
 
 ## Spec Change Log
 
+- **Modal copy (allowing it under Never):** title "Allow email recovery?", body "Users of {name} with only a Passkey will be able to recover by email after a 24-hour delay. This change is recorded in the Log.", confirm "Allow email recovery". In `messages.tsx` (`mfaEmailRecoveryTitle`, `mfaEmailRecoveryBody`, `mfaEmailRecoveryConfirm`).
+- **"Stop requiring MFA?" body:** when the Always → Never save has email recovery on, the body adds "Email recovery for Passkey-only Users will also be on." (`mfaLowerBodyEmailRecovery`).
+- **`Lowers`:** kept as the static two-argument form `TenantMfaSettings.Lowers(stored, requested)`, not the `Lowers(previous)` instance method this spec named; the rule is the one stated above.
+- **Security Alert:** not raised by this story's code. It comes from the `tenancy.tenant.mfa_policy_lowered` event, which Story 11.1 turns into the alert.
+- **Dashboard (review):** under Always the hidden switch's value is never sent: the save carries the stored value, and a hidden-switch difference doesn't make the page dirty. Before a lowering modal opens, the settings are read again and the modal (and whether one is needed) follows that read; if the policy changed elsewhere, the page shows the fresh settings instead of saving.
+
 ## Review Triage Log
 
 ## Design Notes
