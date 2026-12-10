@@ -580,3 +580,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-8a-recovery-code-at-the-challenge.md`
   summary: On recovery, also end the Token Families issued under the kept Session's earlier sign-in, and audit a Blocked User's correct code.
   evidence: Story 6.8a review (EC6, EC7, VG7). EnrolmentCompletion spares the kept Session's families the same way.
+- source_spec: `_bmad-output/implementation-artifacts/spec-6-8b-recovery-code-from-login.md`
+  summary: Make the sign-in limits reserve a slot atomically before the lookup (and count requests that throw), and stop a Tenant-wide refusal budget from being a lever to lock every User out of recovery.
+  evidence: Story 6.8b review (BH2, BH3, BH6, EC5, EC6). The check-then-count pattern is shared by the MFA and recovery endpoints. 30 sources can fill signin.recovery_login.tenant (300 / 15 min). Epic 10 backoff.

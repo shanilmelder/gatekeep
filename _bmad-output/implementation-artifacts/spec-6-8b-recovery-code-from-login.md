@@ -3,9 +3,9 @@ title: 'Story 6.8b: Use a Recovery Code from Login (Passkey-only accounts)'
 type: 'feature'
 created: '2026-12-08'
 baseline_revision: '88ee7d96275ef595f56422464c1131d5469f86c0'
-status: 'in-progress'
-review_loop_iteration: 0
-followup_review_recommended: false
+status: 'done'
+review_loop_iteration: 1
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-8a-recovery-code-at-the-challenge.md'
@@ -166,6 +166,41 @@ Deferred:
 
 ## Review Triage Log
 
+Four reviewers (Blind Hunter, Edge Case Hunter, Verification Gap, Intent Alignment); three were re-run after an authentication error. 37 findings, deduplicated to 31. No reviewer found a way to escape the required Passkey into a Session, or any answer that tells accounts apart.
+
+- **Patched (22):**
+  - **Evict the lost device:** when a recovery completes, every other Passkey and security key is removed (`identity.passkey.removed`, `identity.security_key.removed`; migration 20261226000000 grants the DELETE) (BH1, EC1, IA1).
+  - **Recovery Codes:** the remaining codes are retired and a fresh set is issued (BH7, EC7).
+  - **One security notice** (EC8).
+  - **`authentication.recovery_login.succeeded`** replaces "signed in with their password" (IA2).
+  - **Other completion paths** refuse a recovered transaction (BH5, EC9).
+  - **No link or route without WebAuthn,** so a code can't be spent into a dead end (EC2, EC10).
+  - **One lookup statement** that locks any live account `FOR SHARE` (BH4, EC4, IA5).
+  - **Missing fields** count as malformed (IA4).
+  - **FR-48 Trait** on the Login success test (IA3).
+  - **Tests:**
+    - Origin and CSRF on all routes (VG1);
+    - abandon in the same browser (VG2);
+    - security-key-only and deleted Users in the neutrality set (VG3);
+    - Tenant and source counting (VG4);
+    - Token Families and another User's Session (VG5);
+    - Connection disabled (VG7);
+    - stale and ahead versions (VG8);
+    - link states (VG9);
+    - the same email in Tenant B (VG10);
+    - a full then-enrol test (VG12).
+- **Deferred (4):**
+  - Check-then-count limit atomicity, and exceptions skipping the count (BH2, BH6, EC5). This is the same pattern as 6.5a/6.8a.
+  - The Tenant-wide limit as a lever to lock everyone out of recovery (BH3, EC6). Epic 10 backoff.
+  - Counting statements to prove "same work" (VG11), and the in-command hold check, which is untested (VG6).
+  - No server-side test for the missing-relying-party refusal: the test host always has one.
+- **Rejected (5):**
+  - amr `pop,user,mfa` on a recovered Session (EC3). The new Passkey proves presence and verification, as Passkey sign-in does.
+  - Microsecond `EXISTS` differences (BH9). Theoretical.
+  - Two Users differing only by case (BH8). There is a unique index on `(tenant_id, lower(email))`.
+  - The "Back to login" label and the body line (IA6). Accepted as copy.
+  - An abandoned recovery leaves no Sessions (EC10). Intended.
+
 ## Design Notes
 
 - **Revoking at code use** (not only at Passkey completion): someone holding a stolen device loses their Sessions at once, even if the User abandons enrolment.
@@ -178,3 +213,51 @@ Deferred:
 - None locally: CI is the only test run.
 - Build in Docker: `dotnet build Gatekeep.slnx` (test projects included), then `pnpm -r build`.
 - Regenerate the audit catalogue.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Every Login page that can create a Passkey shows "Use a recovery code". It leads to `recovery_login`: an email field, a code field, "Continue" and "Back to login".
+- **Limits:** `signin.recovery_login.source` allows 10 and `.tenant` 300 per 15 minutes. Over a limit is a 429 before any lookup, and every refusal counts.
+- **The lookup:** a single statement finds any live account by address `FOR SHARE` and decides passkey-only (no active password, at least one Passkey) and blocked.
+- **Passkey-only User with a valid code:**
+  - The code is used.
+  - `RevokeAccess` ends every Session and Token Family.
+  - The security notice is sent.
+  - The transaction holds the User at the required Passkey creation, with no Session.
+- **Completing that creation:**
+  - It gives a Session with amr `pop,user,mfa`, writes `authentication.recovery_login.succeeded`, and ends any other Session.
+  - Every other Passkey and security key is removed, so the lost device is evicted.
+  - The remaining codes are retired and a fresh set is revealed.
+- **Every other case** gets the same "That code isn't valid." with the same work, and consumes nothing: a wrong or used code, an account with a password, an unknown or deleted address, a security-key-only User, or a blocked User.
+- **With 6.8a,** every acceptance criterion of Story 6.8 holds.
+- **Migration** 20261226000000, which grants `gk_hosted` DELETE on `webauthn_credential` (count 65).
+
+**Files changed:**
+- **Identity:**
+  - the passkey-only lookup with its lock;
+  - `RemoveAllExceptAsync`;
+  - `RetireAsync`;
+  - the removal events.
+- **Authentication:**
+  - `IRecoveryLogin`/`RecoveryLoginService`;
+  - the recovery completion in `PasskeyOfferService`/`EnrolmentCompletion`;
+  - guards on the other completion paths;
+  - the events.
+- **Protocol:** `HostedRecoveryLogin` (start, continue, back), `RecoveryLoginLimits`, rendering.
+- **Frontend:** the Login link, `RecoveryLoginScreen`, wiring, copy.
+- **Tests:**
+  - `RecoveryLoginTests`;
+  - the canary `protocol.recovery_login`;
+  - browser cases in `hosted-enrolment.spec.ts`, and the Login button lists in `hosted-step.spec.ts` and `hosted-passkey-signin.spec.ts`;
+  - the pins: routes, cross-Tenant, `screens-props-only`, step-server stubs, rate-limit types, MigrateCommandTests 65, TableRegistry.
+- **Docs:** `docs/threat-model.md` (T-6, T-11, Recovery Code row), `docs/audit-events.md`.
+
+**CI:**
+- Run 48108480693 (implementation): green.
+- Run 48554165471 (review fixes): green on every job.
+
+**Follow-up review recommended:** this is an unauthenticated account-recovery surface. Deferred items:
+- limits are checked before they are counted, so the check isn't atomic;
+- the Tenant-wide limit can be used as a lever to lock everyone out of recovery.
