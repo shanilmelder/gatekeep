@@ -2,7 +2,8 @@
 title: 'Story 6.9a: Let a Tenant allow email recovery for Passkey-only Users'
 type: 'feature'
 created: '2026-12-10'
-status: 'ready-for-dev'
+baseline_revision: 'da3383bb36da04299f391c9527703e7f62ec1daf'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
