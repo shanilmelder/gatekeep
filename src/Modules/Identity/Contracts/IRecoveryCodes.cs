@@ -110,12 +110,15 @@ public interface IRecoveryCodes
     Task<bool> HoldsUnusedAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Uses one of the User <paramref name="userId"/>'s Recovery Codes at the MFA challenge (Story 6.8a): <paramref name="code"/>
+    /// Uses one of the User <paramref name="userId"/>'s Recovery Codes at the MFA challenge (Story 6.8a), or (Story 6.8b) at Login
+    /// for a Passkey-only User: <paramref name="code"/>
     /// is normalized (<see cref="UserRecoveryCode.Normalize"/>), its HMAC computed under the Tenant's <c>hmac</c> key as the issue
     /// stores it, and the one confirmed, unused code of this User with that HMAC marked used, with
     /// <see cref="IdentityEvents.RecoveryCodeUsed"/>, the User as Actor and target, with no detail. Whether a code was used:
     /// false for input that isn't a code (no HMAC is computed), a wrong code, one already used, unconfirmed, another User's or
-    /// another Tenant's, alike, each writing nothing. The code is never logged, audited or returned.
+    /// another Tenant's, alike, each writing nothing. The code is never logged, audited or returned. Story 6.8b: a
+    /// <paramref name="userId"/> no User has, such as <see cref="Guid.Empty"/>, computes the same HMAC and runs the same update,
+    /// which matches nothing, so a refusal for any account does the work a wrong code does and uses no code.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     /// <exception cref="KeyCustodyException">Key custody failed or didn't answer. The caller rolls back.</exception>
@@ -132,6 +135,15 @@ public interface IRecoveryCodes
     /// <exception cref="KeyCustodyException">Key custody failed or didn't answer. The caller rolls back.</exception>
     [StateChanging]
     Task<Secret<string[]>> IssueAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Retires every Recovery Code of the User <paramref name="userId"/> (Story 6.8b): after a recovery from Login, the codes
+    /// left of the old set are deleted, used or not, confirmed or not, before a new set is issued, so none of them works again.
+    /// No event: the new set's confirmation writes <see cref="IdentityEvents.RecoveryCodesIssued"/>. How many it deleted.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    [StateChanging]
+    Task<int> RetireAsync(CommandContext context, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Confirms the User's unconfirmed codes, setting their <c>confirmed_at</c>, and, when any were, deletes the User's used codes

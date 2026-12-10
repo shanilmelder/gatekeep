@@ -158,10 +158,26 @@ internal sealed class PasskeyOfferService(
             return refused;
         }
 
+        // Story 6.8b: after a Recovery Code from Login, the new Passkey replaces every other credential of the User, Passkeys and
+        // security keys alike, so the lost device no longer signs in; each removal writes its event.
+        var recovered = transaction.HasPassed(SignInSteps.RecoveryLogin);
+        if (recovered)
+        {
+            await _passkeys.RemoveAllExceptAsync(context, account.UserId, credential.CredentialId, cancellationToken);
+        }
+
         // Story 6.5a: the enrolled Passkey starts the Session the enrolment held back; then the other access ends, the notice is
         // queued and (Story 6.2) a first enrolment's Recovery Codes are issued, all through the shared completion.
+        // Story 6.8b: after a Recovery Code from Login no password was proved; the Session records the new Passkey alone, the
+        // code's notice stands for this one, and a new set of codes replaces what was left.
         var completed = await _completion.CompleteAsync(
-            context, tenantId, account.UserId, enrolmentConnection, transaction.AuthenticatedSessionId, cancellationToken);
+            context,
+            tenantId,
+            account.UserId,
+            enrolmentConnection,
+            transaction.AuthenticatedSessionId,
+            recovered,
+            cancellationToken);
 
         var moved = await ResolveAsync(context, tenantId, transaction.Id, completed.RecoveryCodes, completed.Session?.SessionId, cancellationToken);
         return new PasskeyOfferResult(

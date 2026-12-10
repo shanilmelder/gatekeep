@@ -140,13 +140,13 @@ public static class IdentityEvents
 
     /// <summary>
     /// Written when a User's Recovery Code is used at the MFA challenge (Story 6.8a, FR-27), as it is marked used, before the
-    /// Session starts; the command's later writes (the Session, <c>sessions.access.revoked</c> for each other Session, the
-    /// security notification) are their own records. The User is both Actor and target. It holds no detail: never the code,
+    /// Session starts, or (Story 6.8b) at Login by a Passkey-only User, before the required Passkey enrolment; the command's later
+    /// writes (the Session, <c>sessions.access.revoked</c> for each other Session, the security notification) are their own records. The User is both Actor and target. It holds no detail: never the code,
     /// its HMAC or which code of the set it was.
     /// </summary>
     public static readonly AuditEventDefinition RecoveryCodeUsed = new(
         new AuditTypeCode("identity.recovery_code.used"),
-        "A User's Recovery Code was used at the MFA challenge in place of their second factor, and can't be used again. The User is Actor and target; no code.",
+        "A User's Recovery Code was used, at the MFA challenge or at Login for a Passkey-only account, and can't be used again. The User is Actor and target; no code.",
         AuditOutcome.Success,
         TenantLogClass.RecoveryCode);
 
@@ -171,6 +171,28 @@ public static class IdentityEvents
     public static readonly AuditEventDefinition SecurityKeyAdded = new(
         new AuditTypeCode("identity.security_key.added"),
         "A User enrolled a security key; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data.",
+        AuditOutcome.Success,
+        TenantLogClass.Factor);
+
+    /// <summary>
+    /// Written for each Passkey of a User deleted when they recover their account with a Recovery Code from Login (Story 6.8b,
+    /// FR-27, FR-48), in the same command that stores the new Passkey: the lost device no longer signs in. The User is both
+    /// Actor and target. It holds no detail: never the credential ID, public key or any other credential byte.
+    /// </summary>
+    public static readonly AuditEventDefinition PasskeyRemoved = new(
+        new AuditTypeCode("identity.passkey.removed"),
+        "A User's Passkey was removed when they recovered their account with a Recovery Code and created a new one. The User is Actor and target; no credential data.",
+        AuditOutcome.Success,
+        TenantLogClass.Factor);
+
+    /// <summary>
+    /// Written for each security key of a User deleted when they recover their account with a Recovery Code from Login (Story
+    /// 6.8b, FR-27, FR-48), in the same command that stores the new Passkey. The User is both Actor and target. It holds no
+    /// detail: never the credential ID, public key or any other credential byte.
+    /// </summary>
+    public static readonly AuditEventDefinition SecurityKeyRemoved = new(
+        new AuditTypeCode("identity.security_key.removed"),
+        "A User's security key was removed when they recovered their account with a Recovery Code and created a new Passkey. The User is Actor and target; no credential data.",
         AuditOutcome.Success,
         TenantLogClass.Factor);
 }

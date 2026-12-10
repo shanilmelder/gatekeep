@@ -76,6 +76,29 @@ public interface IPasskeys
         CommandContext context, Guid userId, bool totpAllowed, bool securityKeyAllowed, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The User with <paramref name="email"/>, compared case-insensitively as password sign-in finds an account, when that User
+    /// is Passkey-only (Story 6.8b, FR-27): live, not blocked, with no active password credential, and holding at least one
+    /// Passkey (<c>kind</c> <c>passkey</c>); null otherwise: an unknown address, another Tenant's, a deleted or blocked User,
+    /// one with a password, or one with no Passkey, alike. One statement whatever the answer. It reads every live User with
+    /// that address <c>FOR SHARE</c>, whatever their credentials, holding the row until the caller's transaction ends as
+    /// <see cref="IIdentity.HoldForSessionAsync"/> does, so a Block or a Delete under way makes any existing account wait alike
+    /// and is then read as it ended. It writes nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
+    Task<Guid?> HoldPasskeyOnlyUserAsync(CommandContext context, string email, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes every WebAuthn credential of the User <paramref name="userId"/> in the context's Tenant, Passkeys and security
+    /// keys alike, except the one whose credential ID is <paramref name="keptCredentialId"/> (Story 6.8b, FR-48: a Recovery Code
+    /// from Login ends in a new Passkey, and the lost device stops working). Each removal writes its event, the User as Actor and
+    /// target, with no detail: <see cref="IdentityEvents.PasskeyRemoved"/> for a Passkey, <see cref="IdentityEvents.SecurityKeyRemoved"/>
+    /// for a security key. How many it removed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant. Nothing is written.</exception>
+    [StateChanging]
+    Task<int> RemoveAllExceptAsync(CommandContext context, Guid userId, byte[] keptCredentialId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The live User <paramref name="userId"/>'s credentials of <paramref name="kind"/> in the context's Tenant, with the
     /// transports each reported, oldest first (Story 6.7b): the only ones a second factor's assertion lists. Empty for an
     /// unknown, another Tenant's or a deleted User. It writes nothing.

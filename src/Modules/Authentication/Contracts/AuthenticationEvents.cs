@@ -129,4 +129,27 @@ public static class AuthenticationEvents
         "A User's second factor at the MFA challenge failed: a wrong or reused code, or a refused key or passkey. The User is Actor and target.",
         AuditOutcome.Failure,
         TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a Recovery Code from Login's "Use a recovery code" is refused (Story 6.8b, FR-27): a wrong or used code, an
+    /// address that isn't a Passkey-only account's (unknown, with a password, with no Passkey, blocked or deleted), or input
+    /// that isn't an address and a code, alike. Anonymous with no target, so it tells no account apart; it holds no email or
+    /// code, and is kept through its own committed scope.
+    /// </summary>
+    public static readonly AuditEventDefinition RecoveryLoginFailed = new(
+        new AuditTypeCode("authentication.recovery_login.failed"),
+        "A Recovery Code entered at Login was refused. Anonymous, with no target, whatever the account; no email or code.",
+        AuditOutcome.Failure,
+        TenantLogClass.SignIn);
+
+    /// <summary>
+    /// Written when a Passkey-only User who used a Recovery Code from Login (Story 6.8b, FR-27) creates their new Passkey and a
+    /// Session starts, in the same command, in place of <see cref="SignInSucceeded"/>: no password was proved. The User is both
+    /// Actor and target. It holds no detail: never the code or any credential byte.
+    /// </summary>
+    public static readonly AuditEventDefinition RecoveryLoginSucceeded = new(
+        new AuditTypeCode("authentication.recovery_login.succeeded"),
+        "A User signed in with a Recovery Code from Login and a new Passkey, and a Session started. The User is Actor and target.",
+        AuditOutcome.Success,
+        TenantLogClass.SignIn);
 }

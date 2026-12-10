@@ -522,6 +522,20 @@ public static class SecurityLimits
     public const int RecoveryCodeSourceFailures = 30;
 
     /// <summary>
+    /// Refused Recovery Codes from Login one Tenant's Hosted Login counts in <see cref="SignInWindow"/> before it answers 429: 300,
+    /// from every source together (Story 6.8b, FR-28). Every refusal counts, whatever its cause, so the count tells no account
+    /// apart.
+    /// </summary>
+    public const int RecoveryLoginTenantFailures = 300;
+
+    /// <summary>
+    /// Refused Recovery Codes from Login one source may send one Tenant's Hosted Login in <see cref="SignInWindow"/> before it
+    /// answers 429: 10 (Story 6.8b, FR-28), tighter than at the MFA challenge, as the email-and-code form needs no first factor;
+    /// never counted by account.
+    /// </summary>
+    public const int RecoveryLoginSourceFailures = 10;
+
+    /// <summary>
     /// How long an email verification link works: 24 hours (Story 4.7), as the PRD's credential enrolment link (§5.2,
     /// A-18). It works once, and only its SHA-256 is stored.
     /// </summary>

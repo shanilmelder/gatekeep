@@ -74,6 +74,14 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.Password, stepVersion, expiresInSeconds, new PasswordData(tenant, email, error), csrfToken);
 
     /// <summary>
+    /// Login's "Use a recovery code" (Story 6.8b): the email to fill in, if any, and the error
+    /// <see cref="RecoveryLoginErrors.Invalid"/> after a refused code, alike for every address and cause. It never holds a code,
+    /// nor says whether the address has an account.
+    /// </summary>
+    public static StepResponse RecoveryLogin(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? email, string? error = null) =>
+        new(StepNames.RecoveryLogin, stepVersion, expiresInSeconds, new RecoveryLoginData(tenant, email, error), csrfToken);
+
+    /// <summary>
     /// Email verification required (Story 4.7): the address the link went to, whether this answers "Resend email", and the
     /// error <see cref="VerifyEmailErrors.NotVerifiedYet"/> for "I've verified, continue" before the link was used.
     /// </summary>
@@ -398,6 +406,9 @@ public static class StepNames
 
     /// <summary>"Use a recovery code", a Recovery Code in place of the second factor at the MFA challenge (Story 6.8a).</summary>
     public const string MfaRecoveryCode = "mfa_recovery_code";
+
+    /// <summary>"Use a recovery code" at Login (Story 6.8b): an email and a Recovery Code, for a Passkey-only account.</summary>
+    public const string RecoveryLogin = "recovery_login";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -418,6 +429,16 @@ public static class SignupErrors
 
     /// <summary>"Accept the terms to continue." (Story 4.8): the Tenant set terms and the sign-up didn't accept them.</summary>
     public const string TermsRequired = "terms_required";
+}
+
+/// <summary>The code Login's "Use a recovery code" error is sent as (Story 6.8b).</summary>
+public static class RecoveryLoginErrors
+{
+    /// <summary>
+    /// "That code isn't valid.": a wrong or used code, an address that isn't a Passkey-only account's, or input that isn't an
+    /// address and a code, alike.
+    /// </summary>
+    public const string Invalid = MfaRecoveryCodeErrors.Invalid;
 }
 
 /// <summary>The code the Password step's error is sent as (Story 4.9).</summary>
@@ -604,6 +625,12 @@ public sealed record SignupData(string Tenant, string? Email, SignupPolicyData P
 
 /// <summary>The Password step's props (Story 4.9): the email recorded at Login and an error's code, or null.</summary>
 public sealed record PasswordData(string Tenant, string? Email, string? Error);
+
+/// <summary>
+/// Login's "Use a recovery code" props (Story 6.8b): the email to fill in, if kept, and an error's code, or null. Never a code,
+/// nor anything about the account.
+/// </summary>
+public sealed record RecoveryLoginData(string Tenant, string? Email, string? Error);
 
 /// <summary>Email verification required's props (Story 4.7): the address, whether the email was just sent again, and an error's code.</summary>
 public sealed record VerifyEmailData(string Tenant, string? Email, bool Resent, string? Error);

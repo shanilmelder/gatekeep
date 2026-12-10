@@ -169,7 +169,8 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(request.postDataJSON()).toEqual({ stepVersion: 1 });
       expect(request.headers()['x-gatekeep-csrf']).toBe(CSRF);
       await expect(heading(page)).toHaveText(text.title);
-      await expect(card(page).getByRole('button')).toHaveText([text.continue, text.passkey]);
+      // Story 6.8b: "Use a recovery code" follows, wherever the passkey button shows.
+      await expect(card(page).getByRole('button')).toHaveText([text.continue, text.passkey, 'Use a recovery code']);
       await expect(card(page).getByRole('separator')).toHaveAccessibleName(text.or);
       await expect(card(page).getByTestId('login-or')).toHaveText(text.or);
       await expect(email(page)).toHaveAttribute('autocomplete', 'username webauthn');

@@ -76,6 +76,16 @@ export interface PasswordData {
   error: string | null;
 }
 
+/**
+ * Story 6.8b: Login's "Use a recovery code"'s props: the email to fill in, if kept, and an error's code, or null. Never a code,
+ * nor anything about the account.
+ */
+export interface RecoveryLoginData {
+  tenant: string;
+  email: string | null;
+  error: string | null;
+}
+
 /** Email verification required's props (Story 4.7). */
 export interface VerifyEmailData {
   tenant: string;
@@ -320,6 +330,7 @@ export type Step = StepMeta &
     | { step: 'mfa_passkey'; data: MfaWebAuthnData }
     | { step: 'mfa_choice'; data: MfaChoiceData }
     | { step: 'mfa_recovery_code'; data: MfaRecoveryCodeData }
+    | { step: 'recovery_login'; data: RecoveryLoginData }
   );
 
 type StepName = Step['step'];
@@ -403,6 +414,9 @@ export const PASSWORD_RULES: readonly string[] = Object.freeze(['length', 'too_l
 
 /** The Password step's error codes (Story 4.9): one, the same for every account. */
 export const PASSWORD_ERRORS: readonly string[] = Object.freeze(['incorrect']);
+
+/** Story 6.8b: Login's "Use a recovery code"'s error code: any refusal, alike for every address and cause. */
+export const RECOVERY_LOGIN_ERRORS: readonly string[] = Object.freeze(['recovery_code_invalid']);
 
 /** Forgot password's error codes (Story 4.11). */
 export const FORGOT_PASSWORD_ERRORS: readonly string[] = Object.freeze(['email_invalid']);
@@ -629,6 +643,13 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     const tenant = text(data.tenant);
     const email = optionalText(data.email);
     const error = knownCode(data.error, PASSWORD_ERRORS);
+    return tenant === undefined || email === undefined || error === undefined || !live(meta) ? undefined : { tenant, email, error };
+  },
+  // Story 6.8b: Login's "Use a recovery code", on the live transaction. It holds no code; any it carried would be ignored.
+  recovery_login: (data, meta) => {
+    const tenant = text(data.tenant);
+    const email = optionalText(data.email);
+    const error = knownCode(data.error, RECOVERY_LOGIN_ERRORS);
     return tenant === undefined || email === undefined || error === undefined || !live(meta) ? undefined : { tenant, email, error };
   },
   verify_email: (data, meta) => {

@@ -22,6 +22,11 @@ export interface LoginScreenProps {
   /** Whether sign-up is open, so "Don't have an account? Sign up" shows. */
   signupEnabled?: boolean;
   /**
+   * Story 6.8b: "Use a recovery code", near "Sign up": the caller opens the email-and-code screen. Shown whenever given, alike for
+   * every identifier (EXPERIENCE.md: always).
+   */
+  onRecoveryCode?: () => void;
+  /**
    * Story 6.3: "Sign in with a passkey", a secondary action below an "OR" divider: the caller opens the browser's passkey
    * sheet. Shown only when given.
    */
@@ -43,10 +48,11 @@ export interface LoginScreenProps {
  * Login's identifier step (Story 4.2, EXPERIENCE.md, Hosted Login): the Tenant's monogram, "Welcome back",
  * "Log in to {tenant} to continue", the "Email address" field and Continue, then from Story 6.3 an "OR" divider and the
  * secondary "Sign in with a passkey", then from Story 4.7 "Don't have an account? Sign up" while sign-up is open. Its content
- * depends only on the Connections enabled, never on the identifier; there is no social, SSO or recovery-code control yet
- * (FR-33: no deferred controls). A refused Passkey sign-in shows its message in a Banner above the field. The email field is
- * type email, `autocomplete="username webauthn"` so password managers find it and passkeys appear in its autofill, and
- * carries `data-gk-initial-focus`, so first load focuses it unless a field is invalid.
+ * depends only on the Connections enabled, never on the identifier; there is no social or SSO control yet (FR-33: no deferred
+ * controls). From Story 6.8b, "Use a recovery code" follows, on its own line. A refused Passkey sign-in shows its message in
+ * a Banner above the field. The email field is type email, `autocomplete="username webauthn"` so password managers find it
+ * and passkeys appear in its autofill, and carries `data-gk-initial-focus`, so first load focuses it unless a field is
+ * invalid.
  */
 export function LoginScreen({
   tenant,
@@ -57,6 +63,7 @@ export function LoginScreen({
   pending = false,
   onSignUp,
   signupEnabled = false,
+  onRecoveryCode,
   onPasskey,
   passkeyPending = false,
   passkeyError,
@@ -88,12 +95,22 @@ export function LoginScreen({
         </>
       }
       link={
-        signupEnabled && onSignUp ? (
+        (signupEnabled && onSignUp) || onRecoveryCode ? (
           <>
-            {messages.signupPrompt}{' '}
-            <LinkButton onClick={onSignUp} data-testid="login-signup">
-              {messages.signupLink}
-            </LinkButton>
+            {signupEnabled && onSignUp ? (
+              <>
+                {messages.signupPrompt}{' '}
+                <LinkButton onClick={onSignUp} data-testid="login-signup">
+                  {messages.signupLink}
+                </LinkButton>
+              </>
+            ) : undefined}
+            {signupEnabled && onSignUp && onRecoveryCode ? <br /> : undefined}
+            {onRecoveryCode ? (
+              <LinkButton onClick={onRecoveryCode} aria-disabled={pending || undefined} data-testid="login-recovery-code">
+                {messages.loginRecoveryCode}
+              </LinkButton>
+            ) : undefined}
           </>
         ) : undefined
       }

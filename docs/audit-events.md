@@ -30,6 +30,8 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `authentication.mfa.failed` | Authentication | Failure | A User's second factor at the MFA challenge failed: a wrong or reused code, or a refused key or passkey. The User is Actor and target. | Sign-ins and failures |
 | `authentication.passkey_signin.failed` | Authentication | Failure | A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User. | Sign-ins and failures |
 | `authentication.passkey_signin.succeeded` | Authentication | Success | A User signed in with a Passkey at Hosted Login, and a Session started. The User is Actor and target. | Sign-ins and failures |
+| `authentication.recovery_login.failed` | Authentication | Failure | A Recovery Code entered at Login was refused. Anonymous, with no target, whatever the account; no email or code. | Sign-ins and failures |
+| `authentication.recovery_login.succeeded` | Authentication | Success | A User signed in with a Recovery Code from Login and a new Passkey, and a Session started. The User is Actor and target. | Sign-ins and failures |
 | `authentication.signin.failed` | Authentication | Failure | A password sign-in at Hosted Login failed. Anonymous; the target is the User when the account exists. | Sign-ins and failures |
 | `authentication.signin.succeeded` | Authentication | Success | A User signed in with their password at Hosted Login, and a Session started. The User is Actor and target. | Sign-ins and failures |
 | `authentication.signin_transaction.completed` | Authentication | Success | An authenticated sign-in transaction completed its authorization request, and can't be used again. The caller is anonymous. | None |
@@ -65,10 +67,12 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `directory.user.role_assigned` | Directory | Success | A Role was assigned to a User: their next token for an API with RBAC on carries its Permissions. Names the User only. | None |
 | `directory.user.role_removed` | Directory | Success | A Role was removed from a User, or deleted while the User held it: their next token or refresh no longer carries its Permissions. Names the User only. | None |
 | `identity.passkey.created` | Identity | Success | A User created a Passkey after email verification; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data. | Factor events |
+| `identity.passkey.removed` | Identity | Success | A User's Passkey was removed when they recovered their account with a Recovery Code and created a new one. The User is Actor and target; no credential data. | Factor events |
 | `identity.password.reset` | Identity | Success | A User reset their password with a reset link; every Session and Token Family of theirs ended. The User is Actor and target. | Password resets |
-| `identity.recovery_code.used` | Identity | Success | A User's Recovery Code was used at the MFA challenge in place of their second factor, and can't be used again. The User is Actor and target; no code. | Recovery Code events |
+| `identity.recovery_code.used` | Identity | Success | A User's Recovery Code was used, at the MFA challenge or at Login for a Passkey-only account, and can't be used again. The User is Actor and target; no code. | Recovery Code events |
 | `identity.recovery_codes.issued` | Identity | Success | A User confirmed they saved the Recovery Codes an enrolment issued; only from then do the codes count, and any used codes of an earlier set are gone. The User is Actor and target; no code. | Recovery Code events |
 | `identity.security_key.added` | Identity | Success | A User enrolled a security key; their other Sessions ended and a security notice was sent. The User is Actor and target; no credential data. | Factor events |
+| `identity.security_key.removed` | Identity | Success | A User's security key was removed when they recovered their account with a Recovery Code and created a new Passkey. The User is Actor and target; no credential data. | Factor events |
 | `identity.totp_factor.added` | Identity | Success | A User enrolled an authenticator app; their other Sessions ended and a security notice was sent. The User is Actor and target; no seed or code. | Factor events |
 | `identity.user.blocked` | Identity | Success | An Admin blocked a User, who can't sign in until unblocked; every Session and Token Family of theirs ended. The Admin is Actor and the User the target. | None |
 | `identity.user.created` | Identity | Success | An Admin created a User, unverified and with no password. The Admin is Actor and the User the target; never the email. | None |
@@ -119,10 +123,10 @@ Each class a Tenant's Log must cover, and the codes that prove it. A pending cla
 
 | Class | Codes | Status |
 | --- | --- | --- |
-| Sign-ins and failures | `authentication.email_code.failed`, `authentication.email_code.sent`, `authentication.enrolment.required`, `authentication.mfa.failed`, `authentication.passkey_signin.failed`, `authentication.passkey_signin.succeeded`, `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
+| Sign-ins and failures | `authentication.email_code.failed`, `authentication.email_code.sent`, `authentication.enrolment.required`, `authentication.mfa.failed`, `authentication.passkey_signin.failed`, `authentication.passkey_signin.succeeded`, `authentication.recovery_login.failed`, `authentication.recovery_login.succeeded`, `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
 | Password resets | `identity.password.reset` | Proved |
 | Email changes | None yet | Pending: Story 16.8 |
-| Factor events | `identity.passkey.created`, `identity.security_key.added`, `identity.totp_factor.added` | Proved |
+| Factor events | `identity.passkey.created`, `identity.passkey.removed`, `identity.security_key.added`, `identity.security_key.removed`, `identity.totp_factor.added` | Proved |
 | Recovery Code events | `identity.recovery_code.used`, `identity.recovery_codes.issued` | Proved |
 | Session and token revocation | `sessions.access.revoked` | Proved |
 | Admin changes | None yet | Pending: Story 8.2 |

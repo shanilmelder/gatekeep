@@ -338,6 +338,8 @@ internal static class CanaryFlows
         new("protocol.mfa_security_key", [], MfaSecurityKeyChallengeAsync),
         // Story 6.8a: a Recovery Code at the MFA challenge: "Try another method", its row and "Use a recovery code".
         new("protocol.mfa_recovery_code", [], MfaRecoveryCodeChallengeAsync),
+        // Story 6.8b: a Recovery Code from Login for a Passkey-only User: "Use a recovery code", its Continue and the new Passkey.
+        new("protocol.recovery_login", [], RecoveryLoginAsync),
         // Story 4.11: a password reset, its link and the new password, through Hosted Login's own routes.
         new("protocol.password_reset", [], PasswordResetAsync),
         // Story 4.13: RP-Initiated Logout, its confirmation and "Log out", through the end-session endpoint and Hosted Login.
@@ -3012,6 +3014,84 @@ internal static class CanaryFlows
         Assert.Equal(failing ? 1L : 0L, await flow.EventsAsync(Identity.MfaFlow.FailedEvent));
         Assert.Equal(1L, await flow.EventsAsync("identity.recovery_code.used"));
         Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pwd','mfa']::text[]"));
+    }
+
+    /// <summary>
+    /// Story 6.8b: a Passkey-only User with two confirmed Recovery Codes, at Login's "Use a recovery code", through Hosted Login's
+    /// own routes: the email and a code, then the required Passkey's creation, which starts the Session. Both codes are planted as
+    /// the User saw them and normalized: no log line, audit row, job payload, response or table holds any, the database only
+    /// their HMACs. The address, which the User's own row holds, is checked apart: no log line holds it, nor any audit detail.
+    /// Failing, the other code typed wrong first is answered <c>recovery_code_invalid</c> and logged as
+    /// authentication.recovery_login.failed.
+    /// </summary>
+    private static async Task RecoveryLoginAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const string hostA = "canary-a.recovery-login.test";
+        const string hostB = "canary-b.recovery-login.test";
+        const string email = "canary.recovery-login@example.test";
+
+        var flow = await Identity.SignUpFlow.CreateAsync(context.Postgres, context.Bao, hostA, hostB);
+        run.Database = flow.Database.Name;
+        run.Plant("role-password", PostgresFixture.Password);
+        run.Plant("client-secret", flow.Flow.ClientA.Secret);
+        var user = await Identity.RecoveryLoginFlow.AddPasskeyOnlyUserAsync(flow, email);
+
+        var captured = new CapturedConsole();
+        var responses = new StringBuilder();
+        await using (var host = await Protocol.ProtocolHost.StartAsync(flow.Database.Hosted, context.Bao, logging: logging =>
+        {
+            logging.AddGatekeepLogging().SetMinimumLevel(LogLevel.Trace);
+            logging.Services.AddSingleton<Microsoft.Extensions.Logging.Console.ConsoleFormatter>(captured);
+            logging.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(options => options.FormatterName = captured.Name);
+        }))
+        {
+            var codes = await Identity.MfaRecoveryCodeFlow.AddCodesAsync(flow, host, flow.TenantA, user);
+            for (var i = 0; i < codes.Count; i++)
+            {
+                run.Plant($"recovery-code-{i}", codes[i]);
+                run.Plant($"recovery-code-{i}-normalized", codes[i].Replace("-", string.Empty, StringComparison.Ordinal));
+            }
+
+            // The exact strings posted, as typed: the right code in lower case without its hyphen, and (failing) the wrong one.
+            var typed = run.Plant("recovery-code-typed", codes[0].Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant()).Value;
+            var other = codes[1];
+            var wrong = run.Plant("recovery-code-wrong", other[..^1] + (other[^1] == '0' ? '1' : '0')).Value;
+            run.Plant("recovery-code-wrong-normalized", wrong.Replace("-", string.Empty, StringComparison.Ordinal));
+
+            var browser = await flow.BeginAsync(host, hostA);
+            using var step = await Identity.RecoveryLoginFlow.StartAsync(browser);
+            responses.AppendLine(step.RootElement.GetRawText());
+
+            if (failing)
+            {
+                using var refused = await Identity.RecoveryLoginFlow.UseAsync(browser, step, email, wrong);
+                responses.AppendLine(refused.RootElement.GetRawText());
+                Assert.Equal("recovery_code_invalid", refused.RootElement.GetProperty("data").GetProperty("error").GetString());
+            }
+
+            using var offer = await Identity.RecoveryLoginFlow.UseAsync(browser, step, email, typed);
+            responses.AppendLine(offer.RootElement.GetRawText());
+            Assert.Equal("passkey", offer.RootElement.GetProperty("step").GetString());
+            using var options = await Identity.EnrolmentFlow.OptionsAsync(browser, offer);
+            using var authenticator = new Admins.SoftwareAuthenticator();
+            using var created = await Identity.EnrolmentFlow.CreateAsync(
+                browser, options, authenticator.Attest(options.RootElement.GetProperty("data").GetProperty("options"), browser.Http.Origin));
+            responses.AppendLine(created.RootElement.GetRawText());
+
+            // The recovery retires the codes left and issues a new set, which the reveal shows next.
+            Assert.Equal("recovery_codes", created.RootElement.GetProperty("step").GetString());
+            run.Plant("session-cookie", browser.Http.Cookies[Gatekeep.Modules.Protocol.Contracts.ProtocolContract.SessionCookie]);
+            Assert.DoesNotContain(codes[0], host.Jobs.Jobs.Select(j => j.Credential ?? string.Empty), StringComparer.OrdinalIgnoreCase);
+        }
+
+        run.Capture("recovery login responses", responses.ToString());
+        run.Capture("Hosted log", captured.Text);
+        Assert.Contains("login/api/recovery-login", captured.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(email, captured.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0L, await flow.CountAsync($"SELECT count(*) FROM audit_detail d WHERE d::text ILIKE '%{email}%'"));
+        Assert.Equal(failing ? 1L : 0L, await flow.EventsAsync(Identity.RecoveryLoginFlow.FailedEvent));
+        Assert.Equal(1L, await flow.EventsAsync("identity.recovery_code.used"));
+        Assert.Equal(1L, await flow.RowsAsync("user_session", $"user_id = '{user}' AND amr = ARRAY['pop','user','mfa']::text[]"));
     }
 
     /// <summary>

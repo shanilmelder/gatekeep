@@ -81,7 +81,8 @@ describe('Props-only screens', () => {
   // enrolment email check's code and "Send a new code" and the Factor choice, and Story 6.5b an authenticator app's setup and
   // its "Verify & continue", and Story 6.6 a security key's options and registration, and Story
   // 6.7a the authenticator app challenge's "Verify", and Story 6.7b "Try another method" and the security key and Passkey
-  // challenges' options and assertions, and Story 6.8a "Use a recovery code"'s "Verify", each a fixed path.
+  // challenges' options and assertions, and Story 6.8a "Use a recovery code"'s "Verify", and Story 6.8b Login's "Use a recovery
+  // code", its "Continue" and its Back, each a fixed path.
   it('lets api.ts fetch only the Hosted Login API paths, once', async () => {
     const code = stripComments(await readFile(path.join(repository, 'apps/hosted-login/src/api.ts'), 'utf8'));
     assert.equal(code.match(/\bfetch\s*\(/g)?.length, 1);
@@ -112,6 +113,9 @@ describe('Props-only screens', () => {
       '/login/api/password/back',
       '/login/api/recovery-codes',
       '/login/api/recovery-codes/confirm',
+      '/login/api/recovery-login',
+      '/login/api/recovery-login/back',
+      '/login/api/recovery-login/start',
       '/login/api/reset',
       '/login/api/reset/back',
       '/login/api/reset/complete',

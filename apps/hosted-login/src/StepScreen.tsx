@@ -23,6 +23,7 @@ import {
   PasskeyOfferScreen,
   PasswordScreen,
   RecoveryCodesScreen,
+  RecoveryLoginScreen,
   ResetPasswordScreen,
   SignupScreen,
   VerifyEmailScreen,
@@ -106,6 +107,8 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.mfaChoiceTitle;
     case 'mfa_recovery_code':
       return messages.mfaRecoveryCodeTitle;
+    case 'recovery_login':
+      return messages.recoveryLoginTitle;
   }
 }
 
@@ -133,6 +136,12 @@ export interface StepControls {
   onContinue: () => void;
   /** Login's "Sign up". */
   onSignUp: () => void;
+  /** Story 6.8b: Login's "Use a recovery code", shown only where `onPasskeySignIn` is, since a recovery ends in a new Passkey. */
+  onRecoveryLoginStart: () => void;
+  /** Story 6.8b: "Use a recovery code"'s "Continue" at Login, the email being `email` and the code field `code`. */
+  onRecoveryLoginContinue: () => void;
+  /** Story 6.8b: "Back to login" at Login's "Use a recovery code". */
+  onRecoveryLoginBack: () => void;
   /** Signup's "Log in". */
   onLogIn: () => void;
   /** Signup's Create account. */
@@ -244,6 +253,7 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           pending={controls.pending && !controls.passkeyPending}
           signupEnabled={step.data.signupEnabled}
           onSignUp={controls.onSignUp}
+          onRecoveryCode={controls.onPasskeySignIn ? controls.onRecoveryLoginStart : undefined}
           onPasskey={controls.onPasskeySignIn}
           passkeyPending={controls.passkeyPending}
           passkeyError={step.data.error === 'passkey_failed' ? messages.passkeyOfferFailed : undefined}
@@ -321,6 +331,20 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
         <LinkSentScreen
           tenant={{ name: step.data.tenant }}
           onBack={step.data.back ? controls.onResetBack : undefined}
+          pending={controls.pending}
+        />
+      );
+    case 'recovery_login':
+      return (
+        <RecoveryLoginScreen
+          tenant={{ name: step.data.tenant }}
+          email={controls.email}
+          onEmailChange={controls.onEmailChange}
+          code={controls.code}
+          onCodeChange={controls.onCodeChange}
+          onContinue={controls.onRecoveryLoginContinue}
+          onBack={controls.onRecoveryLoginBack}
+          error={step.data.error === 'recovery_code_invalid' ? messages.mfaRecoveryCodeInvalid : undefined}
           pending={controls.pending}
         />
       );
@@ -554,7 +578,7 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
  * (Story 6.2) Continue with the codes not confirmed saved, (Story 6.5a) a wrong, expired or exhausted email code,
  * (Story 6.5b) a wrong authenticator app code, (Story 6.6) a security key already set up or that didn't work, or (Story 6.7a) a
  * wrong challenge code, or (Story 6.7b) a security key or passkey that didn't work at the challenge, or (Story 6.8a) a Recovery
- * Code that isn't valid.
+ * Code that isn't valid, at the challenge or (Story 6.8b) at Login.
  */
 export function isFailed(step: Step): boolean {
   return (
@@ -573,7 +597,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'mfa_totp' ||
       step.step === 'mfa_security_key' ||
       step.step === 'mfa_passkey' ||
-      step.step === 'mfa_recovery_code') &&
+      step.step === 'mfa_recovery_code' ||
+      step.step === 'recovery_login') &&
     step.data.error !== null
   );
 }

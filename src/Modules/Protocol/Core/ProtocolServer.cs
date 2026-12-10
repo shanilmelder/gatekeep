@@ -57,6 +57,7 @@ internal static class ProtocolServer
         services.TryAddSingleton(MfaSecurityKeyLimits.Default);
         services.TryAddSingleton(MfaPasskeyLimits.Default);
         services.TryAddSingleton(RecoveryCodeLimits.Default);
+        services.TryAddSingleton(RecoveryLoginLimits.Default);
 
         // Story 4.9: the one hashing gate this instance holds, shared by sign-up and sign-in.
         services.TryAddSingleton(provider => AuthenticationContract.CreatePasswordHashGate(
@@ -153,7 +154,15 @@ internal static class ProtocolServer
             provider.GetRequiredService<MfaSecurityKeyLimits>(),
             provider.GetRequiredService<MfaPasskeyLimits>(),
             // Story 6.8a: the limits refused Recovery Codes at the MFA challenge count under.
-            provider.GetRequiredService<RecoveryCodeLimits>()));
+            provider.GetRequiredService<RecoveryCodeLimits>(),
+            // Story 6.8b: Login's "Use a recovery code" for a Passkey-only account, the code found through the host's custody and
+            // its notice enqueued through the host's enqueuer, and the limits refused codes count under.
+            AuthenticationContract.CreateRecoveryLogin(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IJobEnqueuer>(),
+                provider.GetService<IKeyCustody>()),
+            provider.GetRequiredService<RecoveryLoginLimits>()));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

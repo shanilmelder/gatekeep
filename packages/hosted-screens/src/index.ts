@@ -45,3 +45,5 @@ export { MfaPasskeyScreen, type MfaPasskeyScreenProps } from './MfaPasskeyScreen
 export { MfaChoiceScreen, type MfaChoiceScreenProps, type MfaMethod } from './MfaChoiceScreen';
 // Story 6.8a: "Use a recovery code" at the MFA challenge.
 export { MfaRecoveryCodeScreen, type MfaRecoveryCodeScreenProps } from './MfaRecoveryCodeScreen';
+// Story 6.8b: "Use a recovery code" at Login, for a Passkey-only account.
+export { RecoveryLoginScreen, type RecoveryLoginScreenProps } from './RecoveryLoginScreen';

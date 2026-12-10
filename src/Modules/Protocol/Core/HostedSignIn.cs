@@ -176,7 +176,8 @@ internal static class SignInStepResponses
     /// (Story 6.5b: the Tenant's, else the Passkey alone), then (Story 6.5b) "Scan with your app" or (Story 6.6) "Use your security
     /// key"; (Story 6.1) the Passkey offer
     /// while it is pending, required for an enrolment;
-    /// (Story 6.2) "Save your recovery codes" while a first enrolment's codes are unconfirmed;
+    /// (Story 6.2) "Save your recovery codes" while a first enrolment's codes are unconfirmed; (Story 6.8b) Login's "Use a recovery
+    /// code" until a code is used;
     /// once authenticated, the redirect that resumes the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
     /// required; at Signup, Signup with <paramref name="policy"/>; after a reset request, the neutral confirmation with "Back
     /// to login", and at Forgot password, Forgot password (Story 4.11); past Login's email, the Password step while the database
@@ -305,6 +306,16 @@ internal static class SignInStepResponses
         if (transaction.HasPassed(SignInSteps.Reset))
         {
             return StepResponse.ForgotPassword(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), email ?? transaction.Identifier, error);
+        }
+
+        // Story 6.8b: Login's "Use a recovery code", until a Passkey-only User's code holds them for the required Passkey; Generic
+        // error, as Login, with no database Connection enabled. It carries no stored identifier, so an answer never replaces the
+        // address the User typed there; the page keeps the one Login had.
+        if (transaction.RecoveryLoginPending)
+        {
+            return policy.PasswordEnabled
+                ? StepResponse.RecoveryLogin(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), email, error)
+                : StepResponse.GenericError(tenant.Name, TemporarilyUnavailable, traceId);
         }
 
         if (transaction.HasPassed(SignInSteps.Identifier))
@@ -587,6 +598,11 @@ internal static partial class LoginEndpoints
 
         // Story 6.8a: a Recovery Code in place of the second factor, reached from the picker.
         endpoints.MapPost(ProtocolContract.MfaRecoveryCodePath, (RequestDelegate)MfaRecoveryCodeAsync);
+
+        // Story 6.8b: "Use a recovery code" at Login, for a Passkey-only account, and its Back.
+        endpoints.MapPost(ProtocolContract.RecoveryLoginStartPath, (RequestDelegate)RecoveryLoginStartAsync);
+        endpoints.MapPost(ProtocolContract.RecoveryLoginPath, (RequestDelegate)RecoveryLoginAsync);
+        endpoints.MapPost(ProtocolContract.RecoveryLoginBackPath, (RequestDelegate)RecoveryLoginBackAsync);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
