@@ -2,7 +2,8 @@
 title: 'Story 6.9b: Recover a Passkey-only account by email'
 type: 'feature'
 created: '2026-12-22'
-status: 'ready-for-dev'
+baseline_revision: '6953726bd52712708c6bd225d041cbe89251a951'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
