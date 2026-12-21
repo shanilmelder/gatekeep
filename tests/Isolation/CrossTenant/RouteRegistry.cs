@@ -263,6 +263,18 @@ public static class RouteRegistry
         new("POST", "/login/api/recovery-login", CaseKind.HostResolved),
         new("POST", "/login/api/recovery-login/back", CaseKind.HostResolved),
 
+        // Story 6.9b: its "No codes? Recover by email", straight to Forgot password, on the same transaction.
+        new("POST", "/login/api/recovery-login/reset", CaseKind.HostResolved),
+
+        // Story 6.9b: a Passkey-only User's recovery by email: its offer, cancel and enrol link pages and their buttons, each on a
+        // link whose Tenant prefix is checked before any lookup.
+        new("GET", "/login/recover", CaseKind.HostResolved),
+        new("POST", "/login/api/email-recovery/start", CaseKind.HostResolved),
+        new("GET", "/login/recover/cancel", CaseKind.HostResolved),
+        new("POST", "/login/api/email-recovery/cancel", CaseKind.HostResolved),
+        new("GET", "/login/recover/enrol", CaseKind.HostResolved),
+        new("POST", "/login/api/email-recovery/passkey/options", CaseKind.HostResolved),
+        new("POST", "/login/api/email-recovery/passkey", CaseKind.HostResolved),
         // Story 4.13: the logout confirmation's "Log out", on the resolved Tenant's Session only.
         new("POST", "/login/api/logout", CaseKind.HostResolved),
 

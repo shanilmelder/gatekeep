@@ -14,6 +14,11 @@ export interface RecoveryLoginScreenProps {
   onContinue: () => void;
   /** "Back to login": the caller goes back to Login. */
   onBack: () => void;
+  /**
+   * Story 6.9b: "No codes? Recover by email": the caller opens Forgot password with the email typed. Shown only when given, as
+   * where the Tenant allows email recovery.
+   */
+  onRecoverByEmail?: () => void;
   /** The code field's error, "That code isn't valid.", from the catalogue, alike for every refusal. */
   error?: string;
   /** "Continue" or "Back to login" is under way. */
@@ -29,8 +34,8 @@ export interface RecoveryLoginScreenProps {
  * whose only sign-in is a lost Passkey. "Enter your email and one of the recovery codes you saved.", the "Email address" field
  * (`autocomplete="email"`, filled with the email Login had typed), the `code-input-recovery` field (labelled "Recovery code",
  * helper "Format: XXXX-XXXX", in the code type, with no autocomplete, autocorrect or spellcheck), the primary "Continue" and
- * "Back to login". Any refusal shows "That code isn't valid." under the code field, whatever the address: the screen never
- * says whether an account exists.
+ * "Back to login", after (Story 6.9b) "No codes? Recover by email" where given. Any refusal shows "That code isn't valid."
+ * under the code field, whatever the address: the screen never says whether an account exists.
  */
 export function RecoveryLoginScreen({
   tenant,
@@ -40,6 +45,7 @@ export function RecoveryLoginScreen({
   onCodeChange,
   onContinue,
   onBack,
+  onRecoverByEmail,
   error,
   pending = false,
   headingLevel,
@@ -60,9 +66,19 @@ export function RecoveryLoginScreen({
         </Button>
       }
       link={
-        <LinkButton onClick={onBack} aria-disabled={pending || undefined} data-testid="recovery-login-back">
-          {messages.backToLogin}
-        </LinkButton>
+        <>
+          {onRecoverByEmail ? (
+            <>
+              <LinkButton onClick={onRecoverByEmail} aria-disabled={pending || undefined} data-testid="recovery-login-by-email">
+                {messages.recoveryLoginByEmail}
+              </LinkButton>
+              <br />
+            </>
+          ) : undefined}
+          <LinkButton onClick={onBack} aria-disabled={pending || undefined} data-testid="recovery-login-back">
+            {messages.backToLogin}
+          </LinkButton>
+        </>
       }
       className={className}
       data-testid={testId}

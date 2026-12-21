@@ -78,11 +78,31 @@ export interface PasswordData {
 
 /**
  * Story 6.8b: Login's "Use a recovery code"'s props: the email to fill in, if kept, and an error's code, or null. Never a code,
- * nor anything about the account.
+ * nor anything about the account. Story 6.9b: whether the Tenant allows email recovery, which shows "No codes? Recover by
+ * email"; a Tenant's setting, alike for every address.
  */
 export interface RecoveryLoginData {
   tenant: string;
   email: string | null;
+  error: string | null;
+  emailRecovery: boolean;
+}
+
+/**
+ * Story 6.9b: an email recovery page's or answer's props: the Tenant's name only. The offer, cancel and enrol link pages post
+ * with their link-bound CSRF token; the link itself is never in the step, the client reads it from the page's own address.
+ */
+export interface EmailRecoveryData {
+  tenant: string;
+}
+
+/**
+ * Story 6.9b: the enrol link's page's props: the creation options when the step answers "Create passkey"'s options request,
+ * or null when it only shows the card, and an error's code, or null: the client's own after a failed sheet.
+ */
+export interface EmailRecoveryEnrolData {
+  tenant: string;
+  options: PasskeyCreationOptions | null;
   error: string | null;
 }
 
@@ -331,6 +351,11 @@ export type Step = StepMeta &
     | { step: 'mfa_choice'; data: MfaChoiceData }
     | { step: 'mfa_recovery_code'; data: MfaRecoveryCodeData }
     | { step: 'recovery_login'; data: RecoveryLoginData }
+    | { step: 'email_recovery_offer'; data: EmailRecoveryData }
+    | { step: 'email_recovery_waiting'; data: EmailRecoveryData }
+    | { step: 'email_recovery_cancel'; data: EmailRecoveryData }
+    | { step: 'email_recovery_cancelled'; data: EmailRecoveryData }
+    | { step: 'email_recovery_enrol'; data: EmailRecoveryEnrolData }
   );
 
 type StepName = Step['step'];
@@ -598,6 +623,12 @@ const readMfaWebAuthn = (data: Record<string, unknown>, meta: StepMeta, errors: 
   return tenant === undefined || error === undefined || options === undefined || !live(meta) ? undefined : { tenant, error, otherMethods, options };
 };
 
+/** Story 6.9b: an email recovery page's props; a page with an action needs its link-bound CSRF token. */
+const readEmailRecovery = (data: Record<string, unknown>, meta: StepMeta, posts: boolean): EmailRecoveryData | undefined => {
+  const tenant = text(data.tenant);
+  return tenant === undefined || (posts && meta.csrfToken === null) ? undefined : { tenant };
+};
+
 /** Each step's props reader: undefined when the data, or the step's meta, doesn't fit the screen. */
 const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepMeta) => Extract<Step, { step: name }>['data'] | undefined } = {
   generic_error: (data) => {
@@ -650,7 +681,22 @@ const readers: { [name in StepName]: (data: Record<string, unknown>, meta: StepM
     const tenant = text(data.tenant);
     const email = optionalText(data.email);
     const error = knownCode(data.error, RECOVERY_LOGIN_ERRORS);
-    return tenant === undefined || email === undefined || error === undefined || !live(meta) ? undefined : { tenant, email, error };
+    // Story 6.9b: only the server's true shows "No codes? Recover by email".
+    const emailRecovery = data.emailRecovery === true;
+    return tenant === undefined || email === undefined || error === undefined || !live(meta) ? undefined : { tenant, email, error, emailRecovery };
+  },
+  // Story 6.9b: the offer and cancel link pages, each posting with its link-bound CSRF token; and their answers, with no action.
+  email_recovery_offer: (data, meta) => readEmailRecovery(data, meta, true),
+  email_recovery_waiting: (data, meta) => readEmailRecovery(data, meta, false),
+  email_recovery_cancel: (data, meta) => readEmailRecovery(data, meta, true),
+  email_recovery_cancelled: (data, meta) => readEmailRecovery(data, meta, false),
+  // Story 6.9b: the enrol link's page, with its options when it answers their request, posting with its link-bound CSRF token.
+  email_recovery_enrol: (data, meta) => {
+    const tenant = text(data.tenant);
+    const error = data.error === undefined ? null : knownCode(data.error, PASSKEY_ERRORS);
+    // A missing or null options is the card alone; options that don't fit are an unreadable step.
+    const options = data.options === undefined || data.options === null ? null : readPasskeyOptions(data.options);
+    return tenant === undefined || error === undefined || options === undefined || meta.csrfToken === null ? undefined : { tenant, options, error };
   },
   verify_email: (data, meta) => {
     const tenant = text(data.tenant);

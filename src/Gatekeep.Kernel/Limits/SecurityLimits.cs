@@ -571,6 +571,33 @@ public static class SecurityLimits
     public static readonly TimeSpan PasswordResetWindow = TimeSpan.FromMinutes(15);
 
     /// <summary>
+    /// How long a Passkey-only User waits between starting an email recovery and its enrol link: 24 hours (Story 6.9b, FR-27).
+    /// The start's notice carries a cancel link for that whole time.
+    /// </summary>
+    public static readonly TimeSpan EmailRecoveryDelay = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// How long an email recovery's enrol link works once sent: 24 hours (Story 6.9b, FR-27). It works once, and only its SHA-256
+    /// is stored.
+    /// </summary>
+    public static readonly TimeSpan EmailRecoveryEnrolLinkLifetime = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Email recovery requests (start, cancel, and the enrol page's options and Passkey together) one Tenant's Hosted Login takes
+    /// in <see cref="EmailRecoveryWindow"/>: 300, from every source together (Story 6.9b), as a Recovery Code from Login's.
+    /// </summary>
+    public const int EmailRecoveryTenantAttempts = 300;
+
+    /// <summary>
+    /// Email recovery requests one source may send one Tenant's Hosted Login in <see cref="EmailRecoveryWindow"/>: 10 (Story 6.9b),
+    /// as a Recovery Code from Login's; never counted by account.
+    /// </summary>
+    public const int EmailRecoverySourceAttempts = 10;
+
+    /// <summary>The fixed window email recovery requests are counted in: 15 minutes (Story 6.9b).</summary>
+    public static readonly TimeSpan EmailRecoveryWindow = TimeSpan.FromMinutes(15);
+
+    /// <summary>
     /// How long after its expiry an unused or used one-time token row is kept before the expired-state purge deletes it:
     /// 1 hour (Story 4.7), as a sign-in transaction's restart retention.
     /// </summary>

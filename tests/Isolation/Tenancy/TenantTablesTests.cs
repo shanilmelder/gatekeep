@@ -665,7 +665,8 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     /// authenticated Session. Story 5.7: a User's Roles are purged by their User. Story 5.9: and whether a deleted User's
     /// erasure was asked for, which erases its Log detail too. Story 6.1: a User's WebAuthn credentials are purged by their User.
     /// Story 6.2: and their Recovery Codes. Story 6.5a: and their email codes, which the expired-state purge also deletes by
-    /// expiry, and a sign-in transaction's enrolling User. Story 6.5b: and their authenticator app.
+    /// expiry, and a sign-in transaction's enrolling User. Story 6.5b: and their authenticator app. Story 6.9b: the email recovery ready job
+    /// also reads a WebAuthn credential's kind, to see whether a User still holds a Passkey.
     /// </summary>
     [Theory]
     [InlineData("user", "blocked_at,created_by_admin_at,deleted_at,email,email_verified_at,erase_requested_at,id,tenant_id")]
@@ -675,7 +676,7 @@ public sealed class TenantTablesTests(PostgresFixture postgres)
     [InlineData("password_history", "tenant_id,user_id")]
     [InlineData("signin_transaction", "application_id,authenticated_session_id,enrolling_user_id,expires_at,identifier,mfa_user_id,signup_user_id,tenant_id")]
     [InlineData("user_role", "tenant_id,user_id")]
-    [InlineData("webauthn_credential", "tenant_id,user_id")]
+    [InlineData("webauthn_credential", "kind,tenant_id,user_id")]
     [InlineData("recovery_code", "tenant_id,user_id")]
     [InlineData("email_code", "expires_at,tenant_id,user_id")]
     [InlineData("totp_factor", "tenant_id,user_id")]

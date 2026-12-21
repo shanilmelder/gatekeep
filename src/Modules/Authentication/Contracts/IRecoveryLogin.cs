@@ -47,6 +47,17 @@ public interface IRecoveryLogin
     Task<MovedSignIn> BackAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken);
 
     /// <summary>
+    /// "No codes? Recover by email" at "Use a recovery code" (Story 6.9b): Forgot password straight from the step, the step
+    /// replaced by <see cref="SignInSteps.Identifier"/> and <see cref="SignInSteps.Reset"/>, with <paramref name="email"/>,
+    /// normalized, as the transaction's identifier (none when it isn't a valid address), its step version incremented and its life
+    /// slid, with <c>authentication.signin_transaction.extended</c>. Nothing is looked up: whether the address has an account is
+    /// Forgot password's to keep to itself. The caller checks that the Tenant offers email recovery.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant, or the transaction isn't at the step. Nothing is written.</exception>
+    [StateChanging]
+    Task<MovedSignIn> ResetAsync(CommandContext context, SignInTransaction transaction, string? email, CancellationToken cancellationToken);
+
+    /// <summary>
     /// "Continue" at "Use a recovery code" (<see cref="SignInTransaction.RecoveryLoginPending"/>). Input that isn't a valid
     /// address (<see cref="AuthenticationContract.TryNormalizeEmail"/>) and a Recovery Code once normalized is
     /// <see cref="RecoveryLoginStatus.Invalid"/>, looking nothing up. Otherwise the same work for every address: one statement

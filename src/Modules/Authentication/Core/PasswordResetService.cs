@@ -10,6 +10,7 @@ using Gatekeep.Modules.Directory.Contracts;
 using Gatekeep.Modules.Identity.Contracts;
 using Gatekeep.Modules.Notifications.Contracts;
 using Gatekeep.Modules.Sessions.Contracts;
+using Gatekeep.Modules.Tenancy.Contracts;
 
 namespace Gatekeep.Modules.Authentication.Core;
 
@@ -17,7 +18,8 @@ namespace Gatekeep.Modules.Authentication.Core;
 /// Password reset (Story 4.11, FR-19, FR-48, NFR-6, NFR-20), each call one command in the caller's Tenant context. The
 /// transaction's steps move only by guarded statements. A request for an address with no active password mints and
 /// encrypts a link it then discards, so it does the work a known one does. A completed reset ends access through the one
-/// revocation path and never starts a Session.
+/// revocation path and never starts a Session. From Story 6.9b, a Passkey-only User whose Tenant allows email recovery gets an
+/// email recovery offer in place of a reset link, behind the same neutral confirmation.
 /// </summary>
 internal sealed class PasswordResetService(
     IAuditAppender audit,
@@ -26,7 +28,9 @@ internal sealed class PasswordResetService(
     IIdentity identity,
     IDirectory directory,
     IJobEnqueuer enqueuer,
-    IPasswordHashGate gate) : IPasswordReset
+    IPasswordHashGate gate,
+    IEmailRecoveries recoveries,
+    ITenants tenants) : IPasswordReset
 {
     private static readonly AuditTypeCode Extended = AuthenticationEvents.SignInTransactionExtended.Code;
 
@@ -76,6 +80,8 @@ internal sealed class PasswordResetService(
     private readonly IDirectory _directory = directory ?? throw new ArgumentNullException(nameof(directory));
     private readonly IJobEnqueuer _enqueuer = enqueuer ?? throw new ArgumentNullException(nameof(enqueuer));
     private readonly IPasswordHashGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+    private readonly IEmailRecoveries _recoveries = recoveries ?? throw new ArgumentNullException(nameof(recoveries));
+    private readonly ITenants _tenants = tenants ?? throw new ArgumentNullException(nameof(tenants));
 
     public async Task<MovedSignIn> OpenAsync(CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
     {
@@ -119,6 +125,12 @@ internal sealed class PasswordResetService(
             // No lock: a request never waits on a sign-up or sign-in for the same address. Only an active password is reset;
             // a credential that changed since this read gets no link, and the request costs what an unknown address does.
             var account = await _identity.FindSignInAccountAsync(context, address, cancellationToken);
+
+            // Story 6.9b: whether the address is a Passkey-only User's, and whether the Tenant allows email recovery, are read
+            // for every request, whatever the address, so the work is the same whichever email goes out, if any.
+            var passkeyOnly = await _recoveries.FindEligibleUserAsync(context, address, cancellationToken);
+            var recoveryAllowed = await _tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is { EmailRecoveryEffective: true };
+
             var link = account is { CredentialId: { } credentialId }
                 ? await _identity.IssueResetLinkAsync(context, account.UserId, credentialId, transaction.ApplicationId, cancellationToken)
                 : null;
@@ -128,6 +140,17 @@ internal sealed class PasswordResetService(
                     context,
                     NotificationsContract.SendEmailJob,
                     ResetPayload(account!.UserId, link),
+                    runAfter: null,
+                    cancellationToken);
+            }
+            else if (passkeyOnly is { } recovering && recoveryAllowed)
+            {
+                // A Passkey-only User gets the email recovery offer in place of a reset link, under the same neutral answer.
+                var offer = await _recoveries.IssueOfferLinkAsync(context, recovering, transaction.ApplicationId, cancellationToken);
+                await _enqueuer.EnqueueAsync(
+                    context,
+                    NotificationsContract.SendEmailJob,
+                    EmailRecoveryService.LinkPayload(recovering, NotificationsContract.EmailRecoveryOfferTemplate, offer),
                     runAfter: null,
                     cancellationToken);
             }

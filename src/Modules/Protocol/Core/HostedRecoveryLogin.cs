@@ -98,6 +98,60 @@ internal static partial class LoginEndpoints
     }
 
     /// <summary>
+    /// "No codes? Recover by email" at "Use a recovery code" (Story 6.9b): Forgot password, the email typed carried as its
+    /// identifier, as the Password step's "Forgot password?" reaches it. Only while the step shows the link: the Tenant's email
+    /// recovery effective and the database Connection enabled. A stale version, another step, or the link not offered gets the
+    /// current step, unchanged. Nothing is looked up for the address, so the answer is the same whoever typed it.
+    /// </summary>
+    private static async Task RecoveryLoginResetAsync(HttpContext http)
+    {
+        var login = Login.Of(http);
+        if (await login.CheckAsync() is not { } binding)
+        {
+            return;
+        }
+
+        using var body = await ReadBodyAsync(http, login.Cancellation);
+        if (StepVersion(body) is not { } stepVersion)
+        {
+            await login.InvalidRequestAsync();
+            return;
+        }
+
+        var email = Text(body, "email");
+        await using var scope = await TenantScope.BeginAsync(login.Services.Database.Source, login.Tenant.TenantId, login.Cancellation);
+        var context = scope.CreateCommandContext();
+        if (await login.UsableAsync(scope, binding) is not { } transaction)
+        {
+            return;
+        }
+
+        if (stepVersion != transaction.StepVersion
+            || !transaction.RecoveryLoginPending
+            || !await SignInStepResponses.EmailRecoveryAsync(login.Services.Tenants, context, transaction, login.Cancellation)
+            || !(await login.Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, login.Cancellation)).PasswordEnabled)
+        {
+            await login.AnswerCurrentAsync(context, transaction, binding);
+            return;
+        }
+
+        var moved = await login.Services.RecoveryLogin.ResetAsync(context, transaction, email, login.Cancellation);
+        var identifier = AuthenticationContract.TryNormalizeEmail(email, out var normalized) ? normalized : null;
+        var next = await login.CurrentAsync(
+            context,
+            transaction with
+            {
+                CompletedSteps = [SignInSteps.Identifier, SignInSteps.Reset],
+                Identifier = identifier,
+                StepVersion = moved.StepVersion,
+                ExpiresAt = moved.ExpiresAt,
+            },
+            binding);
+        await scope.CommitAsync(login.Cancellation);
+        await login.AnswerAsync(StatusCodes.Status200OK, next);
+    }
+
+    /// <summary>
     /// "Continue" at "Use a recovery code": a source or Tenant already past <see cref="RecoveryLoginLimits"/> gets 429 before any
     /// lookup. A Passkey-only User's confirmed, unused code is used, every Session of the User ends, the security notice is
     /// enqueued and the answer is the required Passkey creation, with no Session or cookie, all in one command. Every refusal

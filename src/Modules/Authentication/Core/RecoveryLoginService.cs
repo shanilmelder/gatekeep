@@ -48,6 +48,18 @@ internal sealed class RecoveryLoginService(
         RETURNING step_version
         """;
 
+    // Story 6.9b: "No codes? Recover by email": Forgot password, as the Password step's "Forgot password?" reaches it, with the
+    // address typed as the identifier.
+    private const string RecordReset =
+        """
+        UPDATE signin_transaction
+        SET completed_steps = ARRAY[@identifier_step, @reset]::text[], identifier = @identifier,
+            step_version = step_version + 1, expires_at = @expires_at
+        WHERE tenant_id = @tenant_id AND id = @id AND completed_at IS NULL AND completed_steps = ARRAY[@step]::text[]
+          AND enrolling_user_id IS NULL AND mfa_user_id IS NULL
+        RETURNING step_version
+        """;
+
     // A used code: the transaction holds the User for the required Passkey creation, with no Session (Story 6.5a's enrolment).
     private const string RecordEnrolling =
         """
@@ -106,6 +118,30 @@ internal sealed class RecoveryLoginService(
             ("tenant_id", tenantId),
             ("id", transaction.Id),
             ("step", SignInSteps.RecoveryLogin),
+            ("expires_at", expiresAt));
+        await _audit.AppendAsync(context, new AuditEvent(Extended, Actor.Anonymous), detail: null, cancellationToken);
+        return new MovedSignIn(stepVersion, expiresAt);
+    }
+
+    public async Task<MovedSignIn> ResetAsync(CommandContext context, SignInTransaction transaction, string? email, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var tenantId = TenantOf(context);
+        RequireAtStep(transaction);
+
+        var identifier = AuthenticationContract.TryNormalizeEmail(email, out var normalized) ? normalized : null;
+        var expiresAt = _time.GetUtcNow() + SecurityLimits.SignInTransactionLifetime;
+        var stepVersion = await StepAsync(
+            context,
+            RecordReset,
+            "The sign-in transaction isn't at \"Use a recovery code\".",
+            cancellationToken,
+            ("tenant_id", tenantId),
+            ("id", transaction.Id),
+            ("step", SignInSteps.RecoveryLogin),
+            ("identifier_step", SignInSteps.Identifier),
+            ("reset", SignInSteps.Reset),
+            ("identifier", identifier),
             ("expires_at", expiresAt));
         await _audit.AppendAsync(context, new AuditEvent(Extended, Actor.Anonymous), detail: null, cancellationToken);
         return new MovedSignIn(stepVersion, expiresAt);

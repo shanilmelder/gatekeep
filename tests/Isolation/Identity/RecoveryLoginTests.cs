@@ -48,10 +48,13 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         // The email-and-code screen: no email, no code, nothing about any account.
         Assert.Equal(StepNames.RecoveryLogin, SignUpFlow.Name(step));
         Assert.Equal(
-            ["email", "error", "tenant"],
+            ["email", "emailRecovery", "error", "tenant"],
             SignUpFlow.Data(step).EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal(JsonValueKind.Null, SignUpFlow.Data(step).GetProperty("email").ValueKind);
         Assert.Equal(JsonValueKind.Null, SignUpFlow.Data(step).GetProperty("error").ValueKind);
+
+        // Story 6.9b: email recovery isn't allowed in this Tenant, so "No codes? Recover by email" doesn't show.
+        Assert.False(SignUpFlow.Data(step).GetProperty("emailRecovery").GetBoolean());
         Assert.Equal(1L, await flow.RowsAsync("signin_transaction", "completed_steps = ARRAY['recovery_login']::text[] AND enrolling_user_id IS NULL"));
         Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
 
@@ -848,6 +851,186 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         Assert.Equal(0L, await flow.RowsAsync("signin_transaction", "enrolling_user_id IS NOT NULL"));
     }
 
+    [Fact]
+    public async Task Recover_by_email_goes_straight_to_Forgot_password_with_the_email_typed_and_looks_nothing_up()
+    {
+        var (flow, user) = await SetUpAsync();
+        await EmailRecoveryFlow.AllowAsync(flow, flow.TenantA);
+        await using var host = await flow.StartHostAsync(resetLimits: SignUpFlow.GenerousReset);
+        var browser = await flow.BeginAsync(host, HostA);
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        Assert.True(SignUpFlow.Data(step).GetProperty("emailRecovery").GetBoolean());
+        var jobs = host.Jobs.Jobs.Count;
+        var hmacs = host.Custody.Calls(KeyOperation.Hmac);
+
+        using var forgot = await RecoveryLoginFlow.ResetAsync(browser, step, "  Passkey.Only@Example.com ");
+
+        // Forgot password, the address typed carried (normalized) and stored as the transaction's identifier.
+        Assert.Equal(StepNames.ForgotPassword, SignUpFlow.Name(forgot));
+        Assert.Equal(Email, SignUpFlow.Data(forgot).GetProperty("email").GetString());
+        Assert.Equal(SignUpBrowser.Version(step) + 1, SignUpBrowser.Version(forgot));
+        Assert.Equal(1L, await flow.RowsAsync(
+            "signin_transaction", $"completed_steps = ARRAY['identifier', 'reset']::text[] AND identifier = '{Email}' AND enrolling_user_id IS NULL"));
+
+        // Nothing about the address was looked up or sent: no email, no HMAC, no code used, no failure.
+        Assert.Equal(jobs, host.Jobs.Jobs.Count);
+        Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
+        Assert.Equal(0L, await flow.EventsAsync(RecoveryLoginFlow.FailedEvent));
+
+        // The page shows the same Forgot password, and "Send reset link" from it sends the Passkey-only User the offer.
+        using (var page = await browser.PageAsync())
+        {
+            Assert.Equal(StepNames.ForgotPassword, SignUpFlow.Name(page));
+            Assert.Equal(Email, SignUpFlow.Data(page).GetProperty("email").GetString());
+        }
+
+        using var sent = await browser.RequestResetAsync(forgot, Email);
+        Assert.Equal(StepNames.LinkSent, SignUpFlow.Name(sent));
+        var offer = Assert.Single(host.Jobs.Jobs.Skip(jobs));
+        Assert.Equal(NotificationsContract.EmailRecoveryOfferTemplate, offer.TemplateId);
+        Assert.Equal(user, offer.UserId);
+    }
+
+    [Fact]
+    public async Task Recover_by_email_with_no_valid_address_typed_is_Forgot_password_with_none()
+    {
+        var (flow, _) = await SetUpAsync();
+        await EmailRecoveryFlow.AllowAsync(flow, flow.TenantA);
+        await using var host = await flow.StartHostAsync();
+        var browser = await flow.BeginAsync(host, HostA);
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+
+        using var forgot = await RecoveryLoginFlow.ResetAsync(browser, step, "not an address");
+
+        Assert.Equal(StepNames.ForgotPassword, SignUpFlow.Name(forgot));
+        Assert.Equal(JsonValueKind.Null, SignUpFlow.Data(forgot).GetProperty("email").ValueKind);
+        Assert.Equal(1L, await flow.RowsAsync("signin_transaction", "completed_steps = ARRAY['identifier', 'reset']::text[] AND identifier IS NULL"));
+    }
+
+    [Theory]
+    [InlineData("not_allowed")]
+    [InlineData("always")]
+    [InlineData("connection_disabled")]
+    public async Task Recover_by_email_where_the_step_doesnt_offer_it_answers_the_current_step_and_writes_nothing(string why)
+    {
+        var (flow, _) = await SetUpAsync();
+        await EmailRecoveryFlow.AllowAsync(flow, flow.TenantA);
+        await using var host = await flow.StartHostAsync();
+        var browser = await flow.BeginAsync(host, HostA);
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        switch (why)
+        {
+            case "not_allowed":
+                await flow.Database.ExecuteAsync($"UPDATE tenant_settings SET email_recovery_allowed = false WHERE tenant_id = '{flow.TenantA}'");
+                break;
+            case "always":
+                await EnrolmentFlow.SetAlwaysAsync(flow, flow.TenantA);
+                break;
+            default:
+                await flow.Database.ExecuteAsync($"UPDATE application_connection SET enabled = false WHERE tenant_id = '{flow.TenantA}'");
+                break;
+        }
+
+        var before = await EnrolmentFlow.TransactionAsync(flow);
+        var events = await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'");
+
+        using var response = await browser.Http.PostAsync(
+            ProtocolContract.RecoveryLoginResetPath, new { stepVersion = SignUpBrowser.Version(step), email = Email }, SignUpBrowser.Csrf(step));
+        using var answered = await HostedBrowser.StepAsync(response);
+
+        if (why == "connection_disabled")
+        {
+            Assert.Equal(StepNames.GenericError, SignUpFlow.Name(answered));
+        }
+        else
+        {
+            Assert.Equal(StepNames.RecoveryLogin, SignUpFlow.Name(answered));
+            Assert.False(SignUpFlow.Data(answered).GetProperty("emailRecovery").GetBoolean());
+        }
+
+        Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+        Assert.Equal(events, await flow.CountAsync($"SELECT count(*) FROM audit_event WHERE tenant_id = '{flow.TenantA}'"));
+    }
+
+    [Fact]
+    public async Task Recover_by_email_off_the_step_or_with_a_stale_version_answers_the_current_step_and_writes_nothing()
+    {
+        var (flow, _) = await SetUpAsync();
+        await EmailRecoveryFlow.AllowAsync(flow, flow.TenantA);
+        await using var host = await flow.StartHostAsync();
+        var browser = await flow.BeginAsync(host, HostA);
+
+        // At Login: not the step.
+        var login = await browser.Http.LoginStepAsync();
+        var atLogin = await EnrolmentFlow.TransactionAsync(flow);
+        using (var answered = await browser.PostAsync(ProtocolContract.RecoveryLoginResetPath, new { stepVersion = login.StepVersion, email = Email }, login.Csrf))
+        {
+            Assert.Equal(StepNames.Login, SignUpFlow.Name(answered));
+            Assert.Equal(atLogin, await EnrolmentFlow.TransactionAsync(flow));
+        }
+
+        // At the step, a version behind or ahead.
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        var current = SignUpBrowser.Version(step);
+        var atStep = await EnrolmentFlow.TransactionAsync(flow);
+        foreach (var version in new[] { current - 1, current + 1 })
+        {
+            using var answered = await browser.PostAsync(ProtocolContract.RecoveryLoginResetPath, new { stepVersion = version, email = Email }, SignUpBrowser.Csrf(step));
+            Assert.Equal(StepNames.RecoveryLogin, SignUpFlow.Name(answered));
+            Assert.Equal(atStep, await EnrolmentFlow.TransactionAsync(flow));
+        }
+
+        // Without a step version at all: refused as malformed.
+        using (var malformed = await browser.Http.PostAsync(ProtocolContract.RecoveryLoginResetPath, new { email = Email }, SignUpBrowser.Csrf(step)))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        }
+
+        Assert.Equal(atStep, await EnrolmentFlow.TransactionAsync(flow));
+
+        // Past it, at Forgot password, a second request answers Forgot password unchanged.
+        using var forgot = await RecoveryLoginFlow.ResetAsync(browser, step, Email);
+        var atForgot = await EnrolmentFlow.TransactionAsync(flow);
+        using var again = await browser.PostAsync(
+            ProtocolContract.RecoveryLoginResetPath, new { stepVersion = SignUpBrowser.Version(forgot), email = "other@example.com" }, SignUpBrowser.Csrf(forgot));
+        Assert.Equal(StepNames.ForgotPassword, SignUpFlow.Name(again));
+        Assert.Equal(Email, SignUpFlow.Data(again).GetProperty("email").GetString());
+        Assert.Equal(atForgot, await EnrolmentFlow.TransactionAsync(flow));
+    }
+
+    [Fact]
+    public async Task Recover_by_email_without_the_Origin_or_the_CSRF_token_is_refused_with_nothing_written()
+    {
+        var (flow, _) = await SetUpAsync();
+        await EmailRecoveryFlow.AllowAsync(flow, flow.TenantA);
+        await using var host = await flow.StartHostAsync();
+        var browser = await flow.BeginAsync(host, HostA);
+        var cookie = browser.Http.Cookies[ProtocolContract.TransactionCookie];
+        using var step = await RecoveryLoginFlow.StartAsync(browser);
+        var before = await EnrolmentFlow.TransactionAsync(flow);
+        var body = new { stepVersion = SignUpBrowser.Version(step), email = Email };
+
+        foreach (var (sentCsrf, origin) in new (string?, string?)[]
+        {
+            (null, null),
+            ("not-the-token", null),
+            (SignUpBrowser.Csrf(step), HostedBrowser.NoOrigin),
+            (SignUpBrowser.Csrf(step), "https://evil.example"),
+        })
+        {
+            using var refused = await browser.Http.PostAsync(ProtocolContract.RecoveryLoginResetPath, body, sentCsrf, origin);
+            Assert.NotEqual(HttpStatusCode.OK, refused.StatusCode);
+            Assert.True(refused.StatusCode < HttpStatusCode.InternalServerError, $"answered {(int)refused.StatusCode}.");
+            browser.Http.Cookies[ProtocolContract.TransactionCookie] = cookie;
+        }
+
+        Assert.Equal(before, await EnrolmentFlow.TransactionAsync(flow));
+
+        // The step still moves with both.
+        using var forgot = await RecoveryLoginFlow.ResetAsync(browser, step, Email);
+        Assert.Equal(StepNames.ForgotPassword, SignUpFlow.Name(forgot));
+    }
+
     /// <summary>Tenant A, its database Connection on, and a Passkey-only User: no password, one Passkey.</summary>
     private async Task<(SignUpFlow Flow, Guid User)> SetUpAsync()
     {
@@ -965,6 +1148,10 @@ internal static class RecoveryLoginFlow
     /// <summary>"Back to login" at "Use a recovery code".</summary>
     public static Task<JsonDocument> BackAsync(SignUpBrowser browser, JsonDocument step) =>
         browser.PostAsync(ProtocolContract.RecoveryLoginBackPath, new { stepVersion = SignUpBrowser.Version(step) }, SignUpBrowser.Csrf(step));
+
+    /// <summary>Story 6.9b: "No codes? Recover by email" at "Use a recovery code" with <paramref name="email"/>, answered 200.</summary>
+    public static Task<JsonDocument> ResetAsync(SignUpBrowser browser, JsonDocument step, string email) =>
+        browser.PostAsync(ProtocolContract.RecoveryLoginResetPath, new { stepVersion = SignUpBrowser.Version(step), email }, SignUpBrowser.Csrf(step));
 
     /// <summary>"Continue" at "Use a recovery code", answered 200.</summary>
     public static Task<JsonDocument> UseAsync(SignUpBrowser browser, JsonDocument step, string email, string code) =>

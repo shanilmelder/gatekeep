@@ -273,6 +273,51 @@ public static class ProtocolContract
     /// <summary>Back at Login's "Use a recovery code" (Story 6.8b): <c>{stepVersion}</c>, answered with Login.</summary>
     public const string RecoveryLoginBackPath = "/login/api/recovery-login/back";
 
+    /// <summary>
+    /// "No codes? Recover by email" at Login's "Use a recovery code" (Story 6.9b): <c>{stepVersion, email}</c>, answered with
+    /// Forgot password carrying the email typed, only while the Tenant offers email recovery; else the current step, unchanged.
+    /// Nothing is looked up for the address.
+    /// </summary>
+    public const string RecoveryLoginResetPath = "/login/api/recovery-login/reset";
+
+    /// <summary>
+    /// The email recovery offer page (Story 6.9b): <c>?token=</c>, the link Forgot password emails a Passkey-only User where the
+    /// Tenant allows email recovery. A GET only shows "Recover your account" and its "Start recovery" button; it writes nothing.
+    /// </summary>
+    public const string RecoverPath = "/login/recover";
+
+    /// <summary>
+    /// "Start recovery" (Story 6.9b): <c>{token}</c> with the link-bound CSRF token, answered with "Your recovery starts in 24
+    /// hours." once the offer link is used and a recovery waits out its delay, else Link expired. Counts under
+    /// <see cref="EmailRecoveryLimits"/>.
+    /// </summary>
+    public const string EmailRecoveryStartPath = "/login/api/email-recovery/start";
+
+    /// <summary>The email recovery cancel page (Story 6.9b): <c>?token=</c>, the start notice's link. A GET writes nothing.</summary>
+    public const string RecoverCancelPath = "/login/recover/cancel";
+
+    /// <summary>
+    /// "Cancel recovery" (Story 6.9b): <c>{token}</c> with the link-bound CSRF token, answered with "Recovery cancelled." once the
+    /// recovery is cancelled, else Link expired. Counts under <see cref="EmailRecoveryLimits"/>.
+    /// </summary>
+    public const string EmailRecoveryCancelPath = "/login/api/email-recovery/cancel";
+
+    /// <summary>The email recovery enrol page (Story 6.9b): <c>?token=</c>, the ready email's single-use link. A GET writes nothing.</summary>
+    public const string RecoverEnrolPath = "/login/recover/enrol";
+
+    /// <summary>
+    /// "Create passkey" on the enrol page (Story 6.9b): <c>{token}</c> with the link-bound CSRF token, answered with WebAuthn
+    /// creation options whose challenge the recovery holds, else Link expired. Counts under <see cref="EmailRecoveryLimits"/>.
+    /// </summary>
+    public const string EmailRecoveryPasskeyOptionsPath = "/login/api/email-recovery/passkey/options";
+
+    /// <summary>
+    /// The created Passkey (Story 6.9b): <c>{token, credential}</c> with the link-bound CSRF token, answered with the User's fresh
+    /// Recovery Codes, shown once, after which the page says to sign in; else Link expired. No Session is started. Counts under
+    /// <see cref="EmailRecoveryLimits"/>.
+    /// </summary>
+    public const string EmailRecoveryPasskeyPath = "/login/api/email-recovery/passkey";
+
     /// <summary>The cookie binding a sign-in transaction to the browser (Story 4.2): host-only, Secure, HttpOnly, SameSite=Lax.</summary>
     public const string TransactionCookie = "__Host-gk_txn";
 
@@ -653,6 +698,45 @@ public sealed record RecoveryLoginLimits(
         "signin.recovery_login.source", Gatekeep.Kernel.Limits.SecurityLimits.RecoveryLoginSourceFailures, Gatekeep.Kernel.Limits.SecurityLimits.SignInWindow);
 
     public static RecoveryLoginLimits Default { get; } = new(TenantPolicy, SourcePolicy);
+}
+
+/// <summary>
+/// The limits email recovery's link requests count under (Story 6.9b, NFR-6), never by account, link or address. Start, cancel,
+/// the enrol page's options and its Passkey each count per source under a policy of their own, so one route's requests never
+/// use up another's; start, options and Passkey then count per Tenant too, under one shared policy, as
+/// <see cref="RecoveryLoginLimits"/>. Cancel counts per source only: a flood across the Tenant can't stop a User cancelling a
+/// recovery someone else started. Every request is counted before any lookup, so the count tells no link or account apart;
+/// past a limit the answer is 429. The defaults are <see cref="Default"/>, from <c>SecurityLimits</c>; a host registers its own
+/// only to test them.
+/// </summary>
+public sealed record EmailRecoveryLimits(
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy Tenant,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy StartSource,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy CancelSource,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy OptionsSource,
+    Gatekeep.Kernel.RateLimiting.RateLimitPolicy PasskeySource)
+{
+    /// <summary>Start, options and Passkey requests per Tenant: <c>recovery.email_recovery.tenant</c>, 300 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy TenantPolicy = new(
+        "recovery.email_recovery.tenant", Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryTenantAttempts, Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryWindow);
+
+    /// <summary>"Start recovery" requests per source: <c>recovery.email_recovery_start.source</c>, 10 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy StartSourcePolicy = new(
+        "recovery.email_recovery_start.source", Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoverySourceAttempts, Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryWindow);
+
+    /// <summary>"Cancel recovery" requests per source: <c>recovery.email_recovery_cancel.source</c>, 10 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy CancelSourcePolicy = new(
+        "recovery.email_recovery_cancel.source", Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoverySourceAttempts, Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryWindow);
+
+    /// <summary>"Create passkey" options requests per source: <c>recovery.email_recovery_options.source</c>, 10 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy OptionsSourcePolicy = new(
+        "recovery.email_recovery_options.source", Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoverySourceAttempts, Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryWindow);
+
+    /// <summary>Created Passkeys per source: <c>recovery.email_recovery_passkey.source</c>, 10 per 15 minutes.</summary>
+    public static readonly Gatekeep.Kernel.RateLimiting.RateLimitPolicy PasskeySourcePolicy = new(
+        "recovery.email_recovery_passkey.source", Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoverySourceAttempts, Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryWindow);
+
+    public static EmailRecoveryLimits Default { get; } = new(TenantPolicy, StartSourcePolicy, CancelSourcePolicy, OptionsSourcePolicy, PasskeySourcePolicy);
 }
 
 /// <summary>

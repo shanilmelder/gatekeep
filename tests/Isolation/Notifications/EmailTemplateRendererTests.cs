@@ -14,7 +14,7 @@ public sealed class EmailTemplateRendererTests
     private const string LinkBase = "https://acme.tenants.gatekeep.test/";
 
     [Fact]
-    public void Five_templates_with_fixed_IDs_each_have_a_default_naming_the_Tenant_never_Gatekeep()
+    public void Templates_with_fixed_IDs_each_have_a_default_naming_the_Tenant_never_Gatekeep()
     {
         Assert.Equal(
             new[]
@@ -24,6 +24,9 @@ public sealed class EmailTemplateRendererTests
                 Guid.Parse("01930000-0000-7000-8000-0000000045e3"),
                 Guid.Parse("01930000-0000-7000-8000-0000000045e4"),
                 Guid.Parse("01930000-0000-7000-8000-0000000045e5"),
+                Guid.Parse("01930000-0000-7000-8000-0000000045e6"),
+                Guid.Parse("01930000-0000-7000-8000-0000000045e7"),
+                Guid.Parse("01930000-0000-7000-8000-0000000045e8"),
             },
             NotificationsContract.EmailTemplateIds);
         Assert.Equal(
@@ -34,6 +37,9 @@ public sealed class EmailTemplateRendererTests
                 NotificationsContract.OneTimeCodeTemplate,
                 NotificationsContract.AccountLockedTemplate,
                 NotificationsContract.SecurityNotificationTemplate,
+                NotificationsContract.EmailRecoveryOfferTemplate,
+                NotificationsContract.EmailRecoveryStartedTemplate,
+                NotificationsContract.EmailRecoveryReadyTemplate,
             },
             NotificationsContract.EmailTemplateIds);
 
@@ -51,9 +57,19 @@ public sealed class EmailTemplateRendererTests
     [Theory]
     [InlineData("verification", "login/verify-email")]
     [InlineData("password_reset", "login/reset-password")]
+    [InlineData("email_recovery_offer", "login/recover")]
+    [InlineData("email_recovery_started", "login/recover/cancel")]
+    [InlineData("email_recovery_ready", "login/recover/enrol")]
     public void Link_is_the_stored_base_the_templates_path_and_the_encoded_token(string template, string path)
     {
-        var id = template == "verification" ? NotificationsContract.VerificationTemplate : NotificationsContract.PasswordResetTemplate;
+        var id = template switch
+        {
+            "verification" => NotificationsContract.VerificationTemplate,
+            "password_reset" => NotificationsContract.PasswordResetTemplate,
+            "email_recovery_offer" => NotificationsContract.EmailRecoveryOfferTemplate,
+            "email_recovery_started" => NotificationsContract.EmailRecoveryStartedTemplate,
+            _ => NotificationsContract.EmailRecoveryReadyTemplate,
+        };
 
         var render = NotificationsContract.RenderEmail(id, new("s", "{{link}}"), "Acme", LinkBase, "a+b/c=d&e f");
 

@@ -201,6 +201,8 @@ public sealed class TenantKeyedTypeTests
         "Gatekeep.Modules.Protocol.Contracts.RecoveryCodeLimits",
         // Story 6.8b: and refused Recovery Codes from Login.
         "Gatekeep.Modules.Protocol.Contracts.RecoveryLoginLimits",
+        // Story 6.9b: and email recovery's link requests.
+        "Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits",
         "Gatekeep.Modules.Notifications.Contracts.NotificationsContract",
     ];
 

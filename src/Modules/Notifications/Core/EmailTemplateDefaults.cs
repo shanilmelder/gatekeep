@@ -15,7 +15,7 @@ internal enum EmailCredentialUse
     Code,
 }
 
-/// <summary>One of the five templates: its fixed ID, its name, what its credential becomes, its link path and its default text.</summary>
+/// <summary>One of the built-in templates: its fixed ID, its name, what its credential becomes, its link path and its default text.</summary>
 internal sealed record EmailTemplateDefinition(
     Guid Id,
     string Name,
@@ -24,7 +24,7 @@ internal sealed record EmailTemplateDefinition(
     EmailTemplateText Default);
 
 /// <summary>
-/// The five built-in templates and their default text (Story 4.5), every string in this one file. The copy is short and
+/// The built-in templates and their default text (Story 4.5; Story 6.9b adds the three email recovery ones), every string in this one file. The copy is short and
 /// plain, names the Tenant and never Gatekeep. A Tenant's override (Story 15.4) replaces a template's subject and body,
 /// never what it may substitute.
 /// </summary>
@@ -40,11 +40,23 @@ internal static class EmailTemplateDefaults
     /// <summary>Where Hosted Login serves the reset page (Story 4.11), under the email link base.</summary>
     public const string ResetPasswordPath = "login/reset-password";
 
+    /// <summary>Where Hosted Login serves the email recovery offer page (Story 6.9b), under the email link base.</summary>
+    public const string RecoverPath = "login/recover";
+
+    /// <summary>Where Hosted Login serves the email recovery cancel page (Story 6.9b), under the email link base.</summary>
+    public const string RecoverCancelPath = "login/recover/cancel";
+
+    /// <summary>Where Hosted Login serves the email recovery enrol page (Story 6.9b), under the email link base.</summary>
+    public const string RecoverEnrolPath = "login/recover/enrol";
+
     public static readonly Guid Verification = Guid.Parse("01930000-0000-7000-8000-0000000045e1");
     public static readonly Guid PasswordReset = Guid.Parse("01930000-0000-7000-8000-0000000045e2");
     public static readonly Guid OneTimeCode = Guid.Parse("01930000-0000-7000-8000-0000000045e3");
     public static readonly Guid AccountLocked = Guid.Parse("01930000-0000-7000-8000-0000000045e4");
     public static readonly Guid SecurityNotification = Guid.Parse("01930000-0000-7000-8000-0000000045e5");
+    public static readonly Guid EmailRecoveryOffer = Guid.Parse("01930000-0000-7000-8000-0000000045e6");
+    public static readonly Guid EmailRecoveryStarted = Guid.Parse("01930000-0000-7000-8000-0000000045e7");
+    public static readonly Guid EmailRecoveryReady = Guid.Parse("01930000-0000-7000-8000-0000000045e8");
 
     public static readonly IReadOnlyList<EmailTemplateDefinition> All =
     [
@@ -93,6 +105,33 @@ internal static class EmailTemplateDefaults
                 "Security notice for your {{tenant_name}} account",
                 "There was a security change on your {{tenant_name}} account.\n\n"
                 + "If you made it, there's nothing to do. If you didn't, contact {{tenant_name}} for help.")),
+        // Story 6.9b: a Passkey-only User's email recovery: Forgot password's offer, the start's notice with its cancel link,
+        // and, once the delay has passed, the single-use link to enrol a new Passkey.
+        new(
+            EmailRecoveryOffer,
+            "email_recovery_offer",
+            EmailCredentialUse.Link,
+            RecoverPath,
+            new(
+                "Recover your {{tenant_name}} account",
+                "Someone asked to recover your account. Open this link to start a 24-hour recovery: {{link}}. "
+                + "If this wasn't you, ignore this email.")),
+        new(
+            EmailRecoveryStarted,
+            "email_recovery_started",
+            EmailCredentialUse.Link,
+            RecoverCancelPath,
+            new(
+                "{{tenant_name}} account recovery started",
+                "Recovery of your account starts in 24 hours. If this wasn't you, cancel it now: {{link}}")),
+        new(
+            EmailRecoveryReady,
+            "email_recovery_ready",
+            EmailCredentialUse.Link,
+            RecoverEnrolPath,
+            new(
+                "Set up a new passkey for {{tenant_name}}",
+                "Your recovery is ready. This link works once, for 24 hours: {{link}}")),
     ];
 
     public static EmailTemplateDefinition? Find(Guid id) => All.FirstOrDefault(t => t.Id == id);

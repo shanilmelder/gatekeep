@@ -177,7 +177,7 @@ internal static class SignInStepResponses
     /// key"; (Story 6.1) the Passkey offer
     /// while it is pending, required for an enrolment;
     /// (Story 6.2) "Save your recovery codes" while a first enrolment's codes are unconfirmed; (Story 6.8b) Login's "Use a recovery
-    /// code" until a code is used;
+    /// code" until a code is used, with (Story 6.9b) "No codes? Recover by email" when <paramref name="emailRecovery"/>;
     /// once authenticated, the redirect that resumes the authorization request; once a sign-up or an unverified User's sign-in is registered, Email verification
     /// required; at Signup, Signup with <paramref name="policy"/>; after a reset request, the neutral confirmation with "Back
     /// to login", and at Forgot password, Forgot password (Story 4.11); past Login's email, the Password step while the database
@@ -199,7 +199,8 @@ internal static class SignInStepResponses
         bool resent = false,
         bool credentialStep = false,
         int? attemptsLeft = null,
-        IReadOnlyList<string>? methods = null)
+        IReadOnlyList<string>? methods = null,
+        bool emailRecovery = false)
     {
         var expiresIn = ExpiresIn(transaction.ExpiresAt, now);
 
@@ -314,7 +315,7 @@ internal static class SignInStepResponses
         if (transaction.RecoveryLoginPending)
         {
             return policy.PasswordEnabled
-                ? StepResponse.RecoveryLogin(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), email, error)
+                ? StepResponse.RecoveryLogin(tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), email, error, emailRecovery)
                 : StepResponse.GenericError(tenant.Name, TemporarilyUnavailable, traceId);
         }
 
@@ -334,6 +335,22 @@ internal static class SignInStepResponses
 
         return StepResponse.Login(
             tenant.Name, transaction.StepVersion, expiresIn, SignInCsrf.Derive(binding), email ?? transaction.Identifier, error, policy.Enabled);
+    }
+
+    /// <summary>
+    /// Whether Login's "Use a recovery code" shows "No codes? Recover by email" (Story 6.9b): only while it is the step, and the
+    /// Tenant's email recovery is effective (MFA policy Never and allowed). It reveals only the Tenant's setting, never a User's.
+    /// Nothing is read at any other step.
+    /// </summary>
+    public static async Task<bool> EmailRecoveryAsync(
+        Gatekeep.Modules.Tenancy.Contracts.ITenants tenants, CommandContext context, SignInTransaction transaction, CancellationToken cancellationToken)
+    {
+        if (!transaction.RecoveryLoginPending || context.TenantId is not { } tenantId)
+        {
+            return false;
+        }
+
+        return await tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken) is { EmailRecoveryEffective: true };
     }
 
     /// <summary>
@@ -603,6 +620,12 @@ internal static partial class LoginEndpoints
         endpoints.MapPost(ProtocolContract.RecoveryLoginStartPath, (RequestDelegate)RecoveryLoginStartAsync);
         endpoints.MapPost(ProtocolContract.RecoveryLoginPath, (RequestDelegate)RecoveryLoginAsync);
         endpoints.MapPost(ProtocolContract.RecoveryLoginBackPath, (RequestDelegate)RecoveryLoginBackAsync);
+
+        // Story 6.9b: its "No codes? Recover by email", straight to Forgot password with the email typed.
+        endpoints.MapPost(ProtocolContract.RecoveryLoginResetPath, (RequestDelegate)RecoveryLoginResetAsync);
+
+        // Story 6.9b: a Passkey-only User's recovery by email, its three link pages and their buttons.
+        MapEmailRecovery(endpoints);
 
         // Story 4.13: the logout confirmation's "Log out". The end-session page itself is OpenIddict's endpoint, through its
         // passthrough (EndSessionPassthrough).
@@ -1022,10 +1045,11 @@ internal static partial class LoginEndpoints
 
         var expiresAt = await login.Services.Authentication.ExtendAsync(context, transaction.Id, login.Cancellation);
         var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, login.Services.MfaChallenge, context, transaction, login.Cancellation);
+        var emailRecovery = await SignInStepResponses.EmailRecoveryAsync(login.Services.Tenants, context, transaction, login.Cancellation);
         await scope.CommitAsync(login.Cancellation);
 
         var current = SignInStepResponses.Current(
-            login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered, methods: methods);
+            login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered, methods: methods, emailRecovery: emailRecovery);
         await login.Pages.WriteAsync(http, StatusCodes.Status200OK, current, login.Cancellation);
     }
 
@@ -1117,13 +1141,14 @@ internal static partial class LoginEndpoints
         var policy = await login.Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, login.Cancellation);
         var expiresAt = await login.Services.Authentication.ExtendAsync(context, transaction.Id, login.Cancellation);
         var methods = await SignInStepResponses.MethodsAsync(login.Services.Enrolment, login.Services.MfaChallenge, context, transaction, login.Cancellation);
+        var emailRecovery = await SignInStepResponses.EmailRecoveryAsync(login.Services.Tenants, context, transaction, login.Cancellation);
         await scope.CommitAsync(login.Cancellation);
 
         var now = login.Services.Time.GetUtcNow();
         await login.AnswerAsync(
             StatusCodes.Status200OK,
             SignInStepResponses.Current(
-                login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered, methods: methods));
+                login.Tenant, transaction with { ExpiresAt = expiresAt }, binding, now, login.TraceId, policy, credentialStep: login.Services.CredentialStepOffered, methods: methods, emailRecovery: emailRecovery));
     }
 
     /// <summary>"Sign up" at Login (Story 4.7): Signup while sign-up is open; otherwise the current Login step, unchanged.</summary>
@@ -1927,8 +1952,9 @@ internal static partial class LoginEndpoints
         {
             var policy = await Services.SignUp.ReadPolicyAsync(context, transaction.ApplicationId, Cancellation);
             var methods = await SignInStepResponses.MethodsAsync(Services.Enrolment, Services.MfaChallenge, context, transaction, Cancellation);
+            var emailRecovery = await SignInStepResponses.EmailRecoveryAsync(Services.Tenants, context, transaction, Cancellation);
             return SignInStepResponses.Current(
-                Tenant, transaction, binding, Services.Time.GetUtcNow(), TraceId, policy, error, email, rules, resent, Services.CredentialStepOffered, attemptsLeft, methods);
+                Tenant, transaction, binding, Services.Time.GetUtcNow(), TraceId, policy, error, email, rules, resent, Services.CredentialStepOffered, attemptsLeft, methods, emailRecovery);
         }
 
         /// <summary>
@@ -1985,6 +2011,29 @@ internal static partial class LoginEndpoints
             var policy = tenantDecision.Allowed ? perSource : perTenant;
             Services.Logger?.LogInformation("A Hosted Login request was refused under {Policy}.", policy.Code);
             return TimeSpan.FromTicks(Math.Max(tenantDecision.RetryAfter.Ticks, sourceDecision.RetryAfter.Ticks));
+        }
+
+        /// <summary>
+        /// Counts this request under <paramref name="perSource"/> alone (Story 6.9b), in its own short committed scope, for a
+        /// request no flood across the Tenant may refuse. Null when it allows it; otherwise how long until it would.
+        /// </summary>
+        public async Task<TimeSpan?> LimitSourceAsync(RateLimitPolicy perSource)
+        {
+            var source = TokenEndpoint.Source(Http);
+            RateLimitDecision decision;
+            await using (var scope = await TenantScope.BeginAsync(Services.Database.Source, Tenant.TenantId, Cancellation))
+            {
+                decision = await Services.Limiter.AttemptAsync(scope.CreateCommandContext(), perSource, source, Cancellation);
+                await scope.CommitAsync(Cancellation);
+            }
+
+            if (decision.Allowed)
+            {
+                return null;
+            }
+
+            Services.Logger?.LogInformation("A Hosted Login request was refused under {Policy}.", perSource.Code);
+            return decision.RetryAfter;
         }
 
         /// <summary>

@@ -4,7 +4,7 @@ using Gatekeep.Modules.Identity.Contracts;
 namespace Gatekeep.Modules.Identity.Core;
 
 /// <summary>
-/// Identity's Tenant purge (Story 1.29): its Users, with their verification links, password credentials, password history (Stories 4.6 and 4.7), WebAuthn credentials (Story 6.1), Recovery Codes (Story 6.2) and authenticator apps (Story 6.5b), once Sessions' purge has removed what references them.
+/// Identity's Tenant purge (Story 1.29): its Users, with their verification links, password credentials, password history (Stories 4.6 and 4.7), WebAuthn credentials (Story 6.1), Recovery Codes (Story 6.2), authenticator apps (Story 6.5b) and email recoveries (Story 6.9b), once Sessions' purge has removed what references them.
 /// It runs in the Tenant's own scope, so row-level security holds it to that Tenant too, and deletes nothing of any other module (AD-1). A second run deletes nothing.
 /// </summary>
 internal sealed class IdentityPurge : ITenantPurge
@@ -14,6 +14,8 @@ internal sealed class IdentityPurge : ITenantPurge
         // Story 4.7: a link references its credential and User, and a credential its User, so they go first.
         "DELETE FROM one_time_token WHERE tenant_id = @tenant_id",
         "DELETE FROM password_credential WHERE tenant_id = @tenant_id",
+        // Story 6.9b: an email recovery references its User, and its links reference it, which went first.
+        "DELETE FROM email_recovery WHERE tenant_id = @tenant_id",
         // Story 4.6: a User's password history references the User, so it goes first.
         "DELETE FROM password_history WHERE tenant_id = @tenant_id",
         // Story 6.1: a WebAuthn credential references its User.
@@ -71,6 +73,8 @@ internal static class IdentityUserPurge
         // A link references its credential and User, and a credential its User, so they go first.
         $"DELETE FROM one_time_token WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",
         $"DELETE FROM password_credential WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",
+        // Story 6.9b: an email recovery references its User, and its links reference it, which went first.
+        $"DELETE FROM email_recovery WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",
         $"DELETE FROM password_history WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",
         // Story 6.1: and a WebAuthn credential its User.
         $"DELETE FROM webauthn_credential WHERE tenant_id = @tenant_id AND user_id IN ({MarkedUsers})",

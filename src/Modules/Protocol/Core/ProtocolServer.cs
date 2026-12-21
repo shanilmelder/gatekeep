@@ -58,6 +58,7 @@ internal static class ProtocolServer
         services.TryAddSingleton(MfaPasskeyLimits.Default);
         services.TryAddSingleton(RecoveryCodeLimits.Default);
         services.TryAddSingleton(RecoveryLoginLimits.Default);
+        services.TryAddSingleton(EmailRecoveryLimits.Default);
 
         // Story 4.9: the one hashing gate this instance holds, shared by sign-up and sign-in.
         services.TryAddSingleton(provider => AuthenticationContract.CreatePasswordHashGate(
@@ -162,7 +163,17 @@ internal static class ProtocolServer
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<IJobEnqueuer>(),
                 provider.GetService<IKeyCustody>()),
-            provider.GetRequiredService<RecoveryLoginLimits>()));
+            provider.GetRequiredService<RecoveryLoginLimits>(),
+            // Story 6.9b: a Passkey-only User's recovery by email, its links' emails and ready job enqueued through the host's
+            // enqueuer, the new Passkey verified by the same WebAuthn adapter and its fresh Recovery Codes through the host's
+            // custody, and the limits its requests count under.
+            AuthenticationContract.CreateEmailRecovery(
+                provider.GetRequiredService<IAuditAppender>(),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<IJobEnqueuer>(),
+                provider.GetRequiredService<IWebAuthnVerifier>(),
+                provider.GetService<IKeyCustody>()),
+            provider.GetRequiredService<EmailRecoveryLimits>()));
         services.AddScoped<TokenRequestTransaction>();
 
         var inert = new InertCredentials();

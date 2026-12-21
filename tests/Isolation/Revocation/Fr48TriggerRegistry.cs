@@ -71,6 +71,9 @@ public static class Fr48TriggerRegistry
         ["Factor added"] = Fr48Trigger.Covered("TotpEnrolmentTests.A_confirmed_authenticator_app_ends_every_other_Session_of_the_User_and_continues"),
         ["Factor removed"] = Fr48Trigger.Pending("16-5"),
         // Story 6.1: a Passkey created from Hosted Login's offer after email verification; the self-service add is Story 16.5's.
+        // Story 6.9b: a Passkey enrolled through email recovery ends every Session of the User the same way; its test,
+        // EmailRecoveryTests.Enrolling_a_Passkey_replaces_every_other_credential_ends_every_Session_reissues_codes_and_notifies,
+        // carries this trigger as well.
         ["Passkey added"] = Fr48Trigger.Covered("PasskeyCreateTests.A_created_Passkey_ends_every_other_Session_of_the_User_keeps_the_acting_one_and_continues"),
         ["Passkey removed"] = Fr48Trigger.Pending("16-5"),
         ["Recovery Codes regenerated"] = Fr48Trigger.Pending("16-6"),

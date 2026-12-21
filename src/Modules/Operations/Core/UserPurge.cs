@@ -67,6 +67,8 @@ internal static class UserPurge
         "user_role",
         "one_time_token",
         "password_credential",
+        // Story 6.9b: a User's email recoveries, after the links that name them.
+        "email_recovery",
         "password_history",
         // Story 6.1: a User's Passkeys.
         "webauthn_credential",

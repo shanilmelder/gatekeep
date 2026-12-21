@@ -2,12 +2,15 @@
 // Log out and Set password, from Story 6.1 the Passkey offer's, from Story 6.2 the Recovery Codes' reveal and Continue, and
 // from Story 6.3 Passkey sign-in's options and assertion at Login, and from Story 6.5a the enrolment email check's code and
 // "Send a new code" and the Factor choice, and from Story 6.5b an authenticator app's setup and its confirming code, and from
-// Story 6.6 a security key's options and its registered credential. Each is a
+// Story 6.6 a security key's options and its registered credential, and from Story 6.9b email recovery's "Start recovery",
+// "Cancel recovery" and its new Passkey's options and credential. Each is a
 // same-origin POST with the step's CSRF token in X-Gatekeep-CSRF, and each answers with a step, which the client renders as it
 // renders the page's own; only the Recovery Codes' reveal and (Story 6.5b) the authenticator app's setup may answer with a secret
-// instead, which the client keeps in memory only. The browser sends the Origin and the HttpOnly
+// instead, which the client keeps in memory only (and, from Story 6.9b, the new Passkey's credential through an email recovery,
+// answered with the fresh Recovery Codes). The browser sends the Origin and the HttpOnly
 // transaction cookie; the client never reads either. The password goes only in Create account's, Log in's, Reset
-// password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's.
+// password's and Set password's bodies, and a link only in Send a new link's, Reset password's and Set password's, and (Story
+// 6.9b) email recovery's.
 
 import { invalidStep, parseStep, type MfaMethod, type Step } from './step';
 import type { PasskeyAssertion, PasskeyCredential } from './webauthn';
@@ -107,6 +110,18 @@ export const RECOVERY_LOGIN_START_PATH = '/login/api/recovery-login/start';
 export const RECOVERY_LOGIN_PATH = '/login/api/recovery-login';
 export const RECOVERY_LOGIN_BACK_PATH = '/login/api/recovery-login/back';
 
+/** Story 6.9b: "No codes? Recover by email" at Login's "Use a recovery code": Forgot password with the email typed. */
+export const RECOVERY_LOGIN_RESET_PATH = '/login/api/recovery-login/reset';
+
+/**
+ * Story 6.9b: email recovery's "Start recovery" and "Cancel recovery", and its new Passkey's options and credential, each with
+ * the page's own link and its link-bound CSRF token.
+ */
+export const EMAIL_RECOVERY_START_PATH = '/login/api/email-recovery/start';
+export const EMAIL_RECOVERY_CANCEL_PATH = '/login/api/email-recovery/cancel';
+export const EMAIL_RECOVERY_PASSKEY_OPTIONS_PATH = '/login/api/email-recovery/passkey/options';
+export const EMAIL_RECOVERY_PASSKEY_PATH = '/login/api/email-recovery/passkey';
+
 /** Story 6.5b: a setup key's shape (RFC 4648 Base32, uppercase, unpadded) and a QR path's (only moves, lines and closes). */
 const SETUP_KEY = /^[A-Z2-7]{16,128}$/;
 const QR_PATH = /^[Mhvz0-9 -]+$/;
@@ -162,7 +177,12 @@ type ApiPath =
   | typeof MFA_RECOVERY_CODE_PATH
   | typeof RECOVERY_LOGIN_START_PATH
   | typeof RECOVERY_LOGIN_PATH
-  | typeof RECOVERY_LOGIN_BACK_PATH;
+  | typeof RECOVERY_LOGIN_RESET_PATH
+  | typeof RECOVERY_LOGIN_BACK_PATH
+  | typeof EMAIL_RECOVERY_START_PATH
+  | typeof EMAIL_RECOVERY_CANCEL_PATH
+  | typeof EMAIL_RECOVERY_PASSKEY_OPTIONS_PATH
+  | typeof EMAIL_RECOVERY_PASSKEY_PATH;
 
 /** The one request: its parsed JSON body, or undefined when there was no answer or it wasn't JSON. */
 async function request(path: ApiPath, body: object, csrfToken: string): Promise<unknown> {
@@ -313,7 +333,11 @@ export type RecoveryCodesReveal = { codes: string[] } | { step: Step };
  * step (the current one, or an error), which the client shows as any other.
  */
 export async function postRecoveryCodesReveal(stepVersion: number, csrfToken: string, tenant: string): Promise<RecoveryCodesReveal> {
-  const parsed = await request(RECOVERY_CODES_PATH, { stepVersion }, csrfToken);
+  return readReveal(await request(RECOVERY_CODES_PATH, { stepVersion }, csrfToken), tenant);
+}
+
+/** A reveal's answer: the codes, exactly 8 in their shown shape, or the step it is instead; anything else a failed request. */
+function readReveal(parsed: unknown, tenant: string): RecoveryCodesReveal {
   if (parsed === undefined) return { step: invalidStep(tenant, REQUEST_FAILED) };
   const codes = typeof parsed === 'object' && parsed !== null && 'codes' in parsed ? (parsed as { codes: unknown }).codes : undefined;
   if (codes === undefined) return { step: parseStep(parsed, tenant) };
@@ -412,6 +436,34 @@ export function postRecoveryLogin(stepVersion: number, email: string, code: stri
 /** Story 6.8b: Back at Login's "Use a recovery code": Login again. */
 export function postRecoveryLoginBack(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
   return post(RECOVERY_LOGIN_BACK_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.9b: "No codes? Recover by email" at Login's "Use a recovery code": Forgot password, carrying the email as typed. */
+export function postRecoveryLoginReset(stepVersion: number, email: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(RECOVERY_LOGIN_RESET_PATH, { stepVersion, email }, csrfToken, tenant);
+}
+
+/** Story 6.9b: "Start recovery" on the offer link's page: the page's own link, with its link-bound CSRF token. */
+export function postEmailRecoveryStart(token: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(EMAIL_RECOVERY_START_PATH, { token }, csrfToken, tenant);
+}
+
+/** Story 6.9b: "Cancel recovery" on the cancel link's page: the page's own link, with its link-bound CSRF token. */
+export function postEmailRecoveryCancel(token: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(EMAIL_RECOVERY_CANCEL_PATH, { token }, csrfToken, tenant);
+}
+
+/** Story 6.9b: "Create passkey"'s options on the enrol link's page. The answer is the page carrying them, or Link expired. */
+export function postEmailRecoveryPasskeyOptions(token: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(EMAIL_RECOVERY_PASSKEY_OPTIONS_PATH, { token }, csrfToken, tenant);
+}
+
+/**
+ * Story 6.9b: the credential the browser created on the enrol link's page, as the Passkey offer sends one. The answer is the
+ * fresh Recovery Codes, exactly 8 in their shown shape, or a step (Link expired, an error), which the client shows as any other.
+ */
+export async function postEmailRecoveryPasskey(token: string, credential: PasskeyCredential, csrfToken: string, tenant: string): Promise<RecoveryCodesReveal> {
+  return readReveal(await request(EMAIL_RECOVERY_PASSKEY_PATH, { token, credential }, csrfToken), tenant);
 }
 
 /**

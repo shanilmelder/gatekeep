@@ -50,7 +50,8 @@ public sealed class EmailSendTests(PostgresFixture postgres)
         Assert.Equal(new[] { TableRegistry.Hosted, TableRegistry.Worker, TableRegistry.Admin }, definition.EnqueuingRoles);
         Assert.True(definition.MayCarryCredential);
         Assert.False(definition.NeverDead);
-        Assert.Equal(5, NotificationsContract.EmailTemplateIds.Distinct().Count());
+        // Story 6.9b: and the three email recovery templates.
+        Assert.Equal(8, NotificationsContract.EmailTemplateIds.Distinct().Count());
     }
 
     /// <summary>The acceptance path: resolved at send time, ciphertext in the payload, erased after, host from the stored issuer.</summary>
@@ -169,6 +170,39 @@ public sealed class EmailSendTests(PostgresFixture postgres)
         Assert.Equal(1L, await EventsAsync(database, Undeliverable, user));
         Assert.Equal(1L, await EventsAsync(database, null, null));
         Assert.Equal(0L, await database.ScalarAsync<long>($"SELECT count(*) FROM job_payload WHERE job_id = '{job}'"));
+    }
+
+    /// <summary>
+    /// Story 6.9b: an email recovery's start notice and enrol email are neither counted nor held back, so whoever floods a User's
+    /// address can't suppress the cancel link or the enrol link; one live recovery per User bounds them.
+    /// </summary>
+    [Fact]
+    public async Task Email_recovery_notice_and_enrol_email_are_sent_past_the_recipient_limit()
+    {
+        var (database, custody) = await SetupAsync();
+        var user = await UserAsync(database, Address);
+        for (var i = 0; i < SecurityLimits.EmailPerRecipientLimit; i++)
+        {
+            await EnqueueAsync(database, custody, user, NotificationsContract.SecurityNotificationTemplate, credential: null);
+        }
+
+        var sender = new RecordingEmailSender();
+        await RunAsync(database, custody, sender, runs: SecurityLimits.EmailPerRecipientLimit);
+        Assert.Equal(SecurityLimits.EmailPerRecipientLimit, sender.Sends.Count);
+
+        // The User is at the limit: another email is held back, but the recovery's two are sent.
+        var notice = await EnqueueAsync(database, custody, user, NotificationsContract.EmailRecoveryStartedTemplate, Token);
+        var enrol = await EnqueueAsync(database, custody, user, NotificationsContract.EmailRecoveryReadyTemplate, Token);
+        var held = await EnqueueAsync(database, custody, user, NotificationsContract.SecurityNotificationTemplate, credential: null);
+        await RunAsync(database, custody, sender, runs: 3);
+
+        Assert.Equal(SecurityLimits.EmailPerRecipientLimit + 2, sender.Sends.Count);
+        Assert.Equal(SecurityLimits.EmailPerRecipientLimit + 2L, await EventsAsync(database, Sent, user));
+        Assert.Equal(1L, await EventsAsync(database, HeldBack, user));
+        foreach (var job in new[] { notice, enrol, held })
+        {
+            Assert.Equal("done", await database.StatusAsync(job));
+        }
     }
 
     [Fact]
@@ -419,7 +453,7 @@ public sealed class EmailSendTests(PostgresFixture postgres)
     }
 
     [Fact]
-    public async Task Migration_template_ID_check_is_exactly_the_five_contract_IDs()
+    public async Task Migration_template_ID_check_is_exactly_the_contract_IDs()
     {
         var database = await CreateAsync(postgres, registry: null);
 
@@ -430,7 +464,7 @@ public sealed class EmailSendTests(PostgresFixture postgres)
             .ToHashSet();
 
         Assert.True(ids.SetEquals(NotificationsContract.EmailTemplateIds), definition);
-        Assert.Equal(5, ids.Count);
+        Assert.Equal(8, ids.Count);
     }
 
     [Fact]

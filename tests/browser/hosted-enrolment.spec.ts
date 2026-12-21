@@ -28,7 +28,9 @@
 // email-and-code screen with the email typed kept, its copy and `code-input-recovery` field, an empty code sending nothing, a
 // wrong code showing "That code isn't valid." on the code field with the email kept, the right one going on to the required
 // Passkey creation, and "Back to login"; the link after "Sign up" while sign-up is open and after a refused email, and none
-// in a browser without WebAuthn.
+// in a browser without WebAuthn. Story 6.9b: "No codes? Recover by email" on that screen only where the Tenant allows email
+// recovery, going back to Login, posting the email typed and opening Forgot password with it, or with no email typed stopping at
+// Login.
 
 import { generateKeyPairSync } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
@@ -100,6 +102,8 @@ const text = {
   recoveryLoginTitle: 'Use a recovery code',
   recoveryLoginBody: 'Enter your email and one of the recovery codes you saved.',
   backToLogin: 'Back to login',
+  recoverByEmail: 'No codes? Recover by email',
+  forgotTitle: 'Forgot your password?',
 };
 
 /** The harness's values (hosted-step-server.mjs). */
@@ -1079,9 +1083,50 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(field).toHaveAttribute('spellcheck', 'false');
       expect(await field.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/i);
       await expect(card(page).getByRole('button')).toHaveText([text.continue, text.backToLogin]);
-      // Story 6.9's "No codes? Recover by email" isn't built: no line for it.
+      // Story 6.9b: "No codes? Recover by email" shows only where the Tenant allows email recovery; this step says it doesn't.
       await expect(card(page)).not.toContainText(/recover by email/i);
+      await expect(card(page).getByTestId('recovery-login-by-email')).toHaveCount(0);
       await expectAxe(page);
+    });
+
+    test('"No codes? Recover by email", where the Tenant allows it, opens Forgot password with the email typed', async ({ page }) => {
+      const response = await open(page, 'recovery_login_email');
+      expect(response.status()).toBe(200);
+      const byEmail = card(page).getByRole('button', { name: text.recoverByEmail });
+      await expect(byEmail).toBeVisible();
+      await expect(card(page).getByRole('button')).toHaveText([text.continue, text.recoverByEmail, text.backToLogin]);
+      await expectAxe(page);
+
+      const posts: Request[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname !== '/login/api/passkey-signin/options') posts.push(request);
+      });
+      await emailField(page).fill('known@example.com');
+      await byEmail.click();
+
+      await expect(heading(page)).toHaveText(text.forgotTitle);
+      await expect(emailField(page)).toHaveValue('known@example.com');
+      await expect(page).toHaveTitle(`${text.forgotTitle} – ${TENANT}`);
+      // One request, straight from this step: the email typed, with this step's version and CSRF token.
+      expect(posts.map((request) => new URL(request.url()).pathname)).toEqual(['/login/api/recovery-login/reset']);
+      expect(posts[0]!.postDataJSON()).toEqual({ stepVersion: 2, email: 'known@example.com' });
+      expect(posts[0]!.headers()['x-gatekeep-csrf']).toBe(RECOVERY_LOGIN_CSRF);
+      await expectAxe(page);
+    });
+
+    test('"No codes? Recover by email" with no email typed opens Forgot password with the field empty', async ({ page }) => {
+      await open(page, 'recovery_login_email');
+      const posts: Request[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname !== '/login/api/passkey-signin/options') posts.push(request);
+      });
+      await card(page).getByRole('button', { name: text.recoverByEmail }).click();
+
+      await expect(heading(page)).toHaveText(text.forgotTitle);
+      await expect(emailField(page)).toHaveValue('');
+      await page.waitForTimeout(300);
+      expect(posts.map((request) => new URL(request.url()).pathname)).toEqual(['/login/api/recovery-login/reset']);
+      expect(posts[0]!.postDataJSON()).toEqual({ stepVersion: 2, email: '' });
     });
 
     test('A wrong code shows "That code isn\'t valid." with the email kept; the right one, however typed, asks for a new Passkey', async ({ page }) => {

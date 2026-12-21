@@ -1,6 +1,12 @@
 import { HostedPage, PASSWORD_MAX_LENGTH, formatMessage, useMessages, type Messages } from '@gatekeep/ui/hosted';
 import {
   BlockedAccountScreen,
+  EmailRecoveryCancelScreen,
+  EmailRecoveryCancelledScreen,
+  EmailRecoveryDoneScreen,
+  EmailRecoveryEnrolScreen,
+  EmailRecoveryOfferScreen,
+  EmailRecoveryWaitingScreen,
   EmailVerifiedScreen,
   EnrolmentChoiceScreen,
   EnrolmentCodeScreen,
@@ -50,8 +56,11 @@ const RULE_ERRORS: Readonly<Record<string, keyof Messages>> = {
   history: 'passwordErrorHistory',
 };
 
-/** Each step's screen heading, for the page title. A redirect shows no screen, and keeps Login's. */
-function heading(step: Step, messages: Readonly<Messages>, stayed = false): string {
+/**
+ * Each step's screen heading, for the page title. A redirect shows no screen, and keeps Login's. Story 6.9b: an enrol link's
+ * page after its new Passkey shows the fresh codes while it holds them, else that the Passkey was created.
+ */
+function heading(step: Step, messages: Readonly<Messages>, stayed = false, recovered: readonly string[] | null | false = false): string {
   switch (step.step) {
     case 'generic_error':
       return messages.genericErrorTitle;
@@ -109,6 +118,17 @@ function heading(step: Step, messages: Readonly<Messages>, stayed = false): stri
       return messages.mfaRecoveryCodeTitle;
     case 'recovery_login':
       return messages.recoveryLoginTitle;
+    case 'email_recovery_offer':
+      return messages.emailRecoveryOfferTitle;
+    case 'email_recovery_waiting':
+      return messages.emailRecoveryWaitingTitle;
+    case 'email_recovery_cancel':
+      return messages.emailRecoveryCancelTitle;
+    case 'email_recovery_cancelled':
+      return messages.emailRecoveryCancelledTitle;
+    case 'email_recovery_enrol':
+      if (recovered === false) return messages.emailRecoveryEnrolTitle;
+      return recovered === null ? messages.emailRecoveryDone : messages.recoveryCodesTitle;
   }
 }
 
@@ -142,6 +162,18 @@ export interface StepControls {
   onRecoveryLoginContinue: () => void;
   /** Story 6.8b: "Back to login" at Login's "Use a recovery code". */
   onRecoveryLoginBack: () => void;
+  /** Story 6.9b: "No codes? Recover by email" at Login's "Use a recovery code", shown only where the step allows it. */
+  onRecoverByEmail: () => void;
+  /** Story 6.9b: "Start recovery" on the offer link's page, and "Cancel recovery" on the cancel link's. */
+  onEmailRecoveryStart: () => void;
+  onEmailRecoveryCancel: () => void;
+  /**
+   * Story 6.9b: "Create passkey" on the enrol link's page, which opens the browser's sheet, or undefined where this browser has
+   * no WebAuthn; and whether the new Passkey was created, after which the page shows the fresh codes (`recoveryCodes`, while
+   * held) in place of the card.
+   */
+  onEmailRecoveryCreate: (() => void) | undefined;
+  emailRecovered: boolean;
   /** Signup's "Log in". */
   onLogIn: () => void;
   /** Signup's Create account. */
@@ -344,7 +376,29 @@ function screen(step: Step, controls: StepControls, messages: Readonly<Messages>
           onCodeChange={controls.onCodeChange}
           onContinue={controls.onRecoveryLoginContinue}
           onBack={controls.onRecoveryLoginBack}
+          onRecoverByEmail={step.data.emailRecovery ? controls.onRecoverByEmail : undefined}
           error={step.data.error === 'recovery_code_invalid' ? messages.mfaRecoveryCodeInvalid : undefined}
+          pending={controls.pending}
+        />
+      );
+    case 'email_recovery_offer':
+      return <EmailRecoveryOfferScreen tenant={{ name: step.data.tenant }} onStart={controls.onEmailRecoveryStart} pending={controls.pending} />;
+    case 'email_recovery_waiting':
+      // No action: the enrol link comes by email once the delay has passed.
+      return <EmailRecoveryWaitingScreen tenant={{ name: step.data.tenant }} />;
+    case 'email_recovery_cancel':
+      return <EmailRecoveryCancelScreen tenant={{ name: step.data.tenant }} onCancel={controls.onEmailRecoveryCancel} pending={controls.pending} />;
+    case 'email_recovery_cancelled':
+      return <EmailRecoveryCancelledScreen tenant={{ name: step.data.tenant }} />;
+    case 'email_recovery_enrol':
+      if (controls.emailRecovered) {
+        return <EmailRecoveryDoneScreen tenant={{ name: step.data.tenant }} codes={controls.recoveryCodes} onDownload={controls.onCodesDownload} />;
+      }
+      return (
+        <EmailRecoveryEnrolScreen
+          tenant={{ name: step.data.tenant }}
+          onCreate={controls.onEmailRecoveryCreate}
+          error={step.data.error === 'passkey_failed' ? messages.passkeyOfferFailed : undefined}
           pending={controls.pending}
         />
       );
@@ -578,7 +632,8 @@ function initialFocus(main: HTMLElement): HTMLElement | null {
  * (Story 6.2) Continue with the codes not confirmed saved, (Story 6.5a) a wrong, expired or exhausted email code,
  * (Story 6.5b) a wrong authenticator app code, (Story 6.6) a security key already set up or that didn't work, or (Story 6.7a) a
  * wrong challenge code, or (Story 6.7b) a security key or passkey that didn't work at the challenge, or (Story 6.8a) a Recovery
- * Code that isn't valid, at the challenge or (Story 6.8b) at Login.
+ * Code that isn't valid, at the challenge or (Story 6.8b) at Login, or (Story 6.9b) a passkey that didn't work on an email
+ * recovery's enrol link page.
  */
 export function isFailed(step: Step): boolean {
   return (
@@ -598,7 +653,8 @@ export function isFailed(step: Step): boolean {
       step.step === 'mfa_security_key' ||
       step.step === 'mfa_passkey' ||
       step.step === 'mfa_recovery_code' ||
-      step.step === 'recovery_login') &&
+      step.step === 'recovery_login' ||
+      step.step === 'email_recovery_enrol') &&
     step.data.error !== null
   );
 }
@@ -611,7 +667,7 @@ export function isFailed(step: Step): boolean {
  */
 export function StepScreen({ step, controls, failed = false, shown = 0 }: { step: Step; controls: StepControls; failed?: boolean; shown?: number }) {
   const messages = useMessages();
-  const title = heading(step, messages, controls.stayed);
+  const title = heading(step, messages, controls.stayed, controls.emailRecovered && controls.recoveryCodes);
   const tenant = step.data.tenant.trim();
 
   useLayoutEffect(() => {

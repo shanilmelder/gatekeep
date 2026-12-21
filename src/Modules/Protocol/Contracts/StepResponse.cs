@@ -76,10 +76,12 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
     /// <summary>
     /// Login's "Use a recovery code" (Story 6.8b): the email to fill in, if any, and the error
     /// <see cref="RecoveryLoginErrors.Invalid"/> after a refused code, alike for every address and cause. It never holds a code,
-    /// nor says whether the address has an account.
+    /// nor says whether the address has an account. From Story 6.9b, <paramref name="emailRecovery"/> shows "No codes? Recover by
+    /// email": the Tenant's email recovery is effective, which says nothing of any User.
     /// </summary>
-    public static StepResponse RecoveryLogin(string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? email, string? error = null) =>
-        new(StepNames.RecoveryLogin, stepVersion, expiresInSeconds, new RecoveryLoginData(tenant, email, error), csrfToken);
+    public static StepResponse RecoveryLogin(
+        string tenant, int stepVersion, int expiresInSeconds, string csrfToken, string? email, string? error = null, bool emailRecovery = false) =>
+        new(StepNames.RecoveryLogin, stepVersion, expiresInSeconds, new RecoveryLoginData(tenant, email, error, emailRecovery), csrfToken);
 
     /// <summary>
     /// Email verification required (Story 4.7): the address the link went to, whether this answers "Resend email", and the
@@ -314,6 +316,39 @@ public sealed record StepResponse(string Step, int StepVersion, int? ExpiresInSe
         new(StepNames.RecoveryCodes, stepVersion, expiresInSeconds, new RecoveryCodesData(tenant, error), csrfToken);
 
     /// <summary>
+    /// "Recover your account" (Story 6.9b): a usable email recovery offer link's page, with "Start recovery".
+    /// <paramref name="csrfToken"/> is the offer-link-bound token. It holds no link: the page keeps the one in its address.
+    /// </summary>
+    public static StepResponse EmailRecoveryOffer(string tenant, string csrfToken) =>
+        new(StepNames.EmailRecoveryOffer, 1, null, new EmailRecoveryData(tenant), csrfToken);
+
+    /// <summary>
+    /// "Your recovery starts in 24 hours." (Story 6.9b): after "Start recovery", alike whether it started one or one was already
+    /// under way. No action and no CSRF token.
+    /// </summary>
+    public static StepResponse EmailRecoveryWaiting(string tenant) =>
+        new(StepNames.EmailRecoveryWaiting, 1, null, new EmailRecoveryData(tenant), null);
+
+    /// <summary>
+    /// "Cancel recovery?" (Story 6.9b): a usable cancel link's page, with "Cancel recovery". <paramref name="csrfToken"/> is the
+    /// cancel-link-bound token. It holds no link.
+    /// </summary>
+    public static StepResponse EmailRecoveryCancel(string tenant, string csrfToken) =>
+        new(StepNames.EmailRecoveryCancel, 1, null, new EmailRecoveryData(tenant), csrfToken);
+
+    /// <summary>"Recovery cancelled. Your account hasn't changed." (Story 6.9b): no action and no CSRF token.</summary>
+    public static StepResponse EmailRecoveryCancelled(string tenant) =>
+        new(StepNames.EmailRecoveryCancelled, 1, null, new EmailRecoveryData(tenant), null);
+
+    /// <summary>
+    /// "Set up a new passkey" (Story 6.9b): a usable enrol link's page, with "Create passkey". <paramref name="csrfToken"/> is the
+    /// enrol-link-bound token, and <paramref name="options"/> the creation options when this answers a request for them, else
+    /// null. It holds no link.
+    /// </summary>
+    public static StepResponse EmailRecoveryEnrol(string tenant, string csrfToken, PasskeyCreationOptionsData? options = null) =>
+        new(StepNames.EmailRecoveryEnrol, 1, null, new EmailRecoveryEnrolData(tenant, options), csrfToken);
+
+    /// <summary>
     /// A redirect (Story 4.2): the client follows <paramref name="location"/>, a same-origin path, with a top-level
     /// GET. It leaves the step and needs no CSRF token.
     /// </summary>
@@ -409,6 +444,21 @@ public static class StepNames
 
     /// <summary>"Use a recovery code" at Login (Story 6.8b): an email and a Recovery Code, for a Passkey-only account.</summary>
     public const string RecoveryLogin = "recovery_login";
+
+    /// <summary>"Recover your account", an email recovery offer link's page (Story 6.9b).</summary>
+    public const string EmailRecoveryOffer = "email_recovery_offer";
+
+    /// <summary>"Your recovery starts in 24 hours.", after "Start recovery" (Story 6.9b).</summary>
+    public const string EmailRecoveryWaiting = "email_recovery_waiting";
+
+    /// <summary>"Cancel recovery?", an email recovery cancel link's page (Story 6.9b).</summary>
+    public const string EmailRecoveryCancel = "email_recovery_cancel";
+
+    /// <summary>"Recovery cancelled. Your account hasn't changed.", after "Cancel recovery" (Story 6.9b).</summary>
+    public const string EmailRecoveryCancelled = "email_recovery_cancelled";
+
+    /// <summary>"Set up a new passkey", an email recovery enrol link's page (Story 6.9b).</summary>
+    public const string EmailRecoveryEnrol = "email_recovery_enrol";
 }
 
 /// <summary>The codes a Login field error is sent as; the client shows the catalogue's text for each.</summary>
@@ -628,9 +678,18 @@ public sealed record PasswordData(string Tenant, string? Email, string? Error);
 
 /// <summary>
 /// Login's "Use a recovery code" props (Story 6.8b): the email to fill in, if kept, and an error's code, or null. Never a code,
-/// nor anything about the account.
+/// nor anything about the account. From Story 6.9b, whether "No codes? Recover by email" shows: the Tenant's setting only.
 /// </summary>
-public sealed record RecoveryLoginData(string Tenant, string? Email, string? Error);
+public sealed record RecoveryLoginData(string Tenant, string? Email, string? Error, bool EmailRecovery = false);
+
+/// <summary>An email recovery page's props (Story 6.9b): the Tenant's display name only. Never a link, nor anything about the account.</summary>
+public sealed record EmailRecoveryData(string Tenant);
+
+/// <summary>
+/// "Set up a new passkey"'s props (Story 6.9b): the Tenant's display name and the creation options when the step answers a
+/// request for them, else null.
+/// </summary>
+public sealed record EmailRecoveryEnrolData(string Tenant, PasskeyCreationOptionsData? Options = null);
 
 /// <summary>Email verification required's props (Story 4.7): the address, whether the email was just sent again, and an error's code.</summary>
 public sealed record VerifyEmailData(string Tenant, string? Email, bool Resent, string? Error);
@@ -768,6 +827,25 @@ public interface IStepReveal
 /// response holds them again.
 /// </summary>
 public sealed class RecoveryCodesReveal : IStepReveal
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public required RevealOnce<string[]> Codes { get; init; }
+
+    /// <summary>The response as JSON, with camelCase names.</summary>
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+}
+
+/// <summary>
+/// The fresh Recovery Codes a Passkey enrolled through email recovery issued (Story 6.9b, AD-24): <c>{codes}</c>, each
+/// <c>XXXX-XXXX</c>, in order, in the one response that ever holds them, the answer to the Passkey itself, sent <c>no-store</c>.
+/// They are confirmed as they are issued, so no later response holds them again.
+/// </summary>
+public sealed class EmailRecoveryCodesReveal : IStepReveal
 {
     private static readonly JsonSerializerOptions Json = new()
     {

@@ -55,7 +55,8 @@ internal static class AuditCatalogue
         // authentication.email_code.failed (EnrolmentGateTests, EmailCodeTests); Story 6.7a: a wrong or reused authenticator app code
         // at the MFA challenge authentication.mfa.failed (MfaChallengeTests); Story 6.8b: a Recovery Code refused at Login
         // authentication.recovery_login.failed, and the new Passkey that follows a used one authentication.recovery_login.succeeded
-        // (RecoveryLoginTests).
+        // (RecoveryLoginTests); Story 6.9b: an email recovery started, cancelled and ended in a new Passkey
+        // authentication.email_recovery.started, .cancelled and .succeeded (EmailRecoveryTests).
         new("SignIn", "Sign-ins and failures", null),
         // Story 4.11: a completed reset writes identity.password.reset (PasswordResetTests, EventClassTests).
         new("PasswordReset", "Password resets", null),

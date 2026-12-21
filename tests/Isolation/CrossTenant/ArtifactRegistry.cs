@@ -51,10 +51,13 @@ public static class ArtifactRegistry
 
     /// <summary>
     /// A covered type's further kinds, each with its own cross-Tenant test, held to the same rule: the type must be covered,
-    /// and each name a real test. Story 5.3's account setup link is a verification link in shape and page.
+    /// and each name a real test. Story 5.3's account setup link is a verification link in shape and page. Story 6.9b's email
+    /// recovery links, offer, cancel and enrol, are sent from Forgot password as a reset link is, in its shape, and its
+    /// <c>email_recovery</c> row is reached only through them.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> AlsoCovered = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
     {
         ["verification link"] = ["AccountSetupTests.Tenant_As_setup_link_presented_at_Tenant_B_is_link_expired_and_refused_before_any_lookup"],
+        ["reset link"] = ["EmailRecoveryTests.Tenant_As_email_recovery_links_presented_at_Tenant_B_are_link_expired_and_change_nothing"],
     };
 }

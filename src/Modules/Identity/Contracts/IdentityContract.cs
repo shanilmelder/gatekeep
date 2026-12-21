@@ -129,6 +129,13 @@ public static class IdentityContract
         new TotpFactors(audit, custody);
 
     /// <summary>
+    /// A Passkey-only User's email recovery (Story 6.9b): its offer, cancel and enrol links, stored only as their SHA-256, and the
+    /// <c>email_recovery</c> row each step moves on, every time from <paramref name="time"/>. Host.Hosted and the ready job, as
+    /// <c>gk_worker</c>, both reach it; it writes no audit event.
+    /// </summary>
+    public static IEmailRecoveries CreateEmailRecoveries(TimeProvider time) => new EmailRecoveries(time);
+
+    /// <summary>
     /// Whether <paramref name="token"/> has a verification link's shape (Story 4.7): <c>{tenantPublicId}.{base64url of 32
     /// bytes}</c>, for any Tenant. A link page keeps only such a value, for "Send a new link".
     /// </summary>

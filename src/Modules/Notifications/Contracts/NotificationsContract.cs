@@ -91,8 +91,53 @@ public static class NotificationsContract
     /// <summary>The security notice (Stories 4.8 and 4.11): takes no credential.</summary>
     public static Guid SecurityNotificationTemplate => EmailTemplateDefaults.SecurityNotification;
 
-    /// <summary>The five template IDs, fixed for good: <c>verification</c>, <c>password_reset</c>, <c>one_time_code</c>, <c>account_locked</c> and <c>security_notification</c>.</summary>
+    /// <summary>
+    /// Forgot password's offer of email recovery to a Passkey-only User (Story 6.9b): sends <c>{{link}}</c> to <c>login/recover</c>,
+    /// so it needs a credential.
+    /// </summary>
+    public static Guid EmailRecoveryOfferTemplate => EmailTemplateDefaults.EmailRecoveryOffer;
+
+    /// <summary>
+    /// An email recovery's start notice (Story 6.9b): sends its cancel <c>{{link}}</c> to <c>login/recover/cancel</c>, so it needs a
+    /// credential.
+    /// </summary>
+    public static Guid EmailRecoveryStartedTemplate => EmailTemplateDefaults.EmailRecoveryStarted;
+
+    /// <summary>
+    /// An email recovery's enrol link once its delay has passed (Story 6.9b): sends <c>{{link}}</c> to <c>login/recover/enrol</c>, so
+    /// it needs a credential.
+    /// </summary>
+    public static Guid EmailRecoveryReadyTemplate => EmailTemplateDefaults.EmailRecoveryReady;
+
+    /// <summary>
+    /// The template IDs, fixed for good: <c>verification</c>, <c>password_reset</c>, <c>one_time_code</c>, <c>account_locked</c> and
+    /// <c>security_notification</c>, and from Story 6.9b <c>email_recovery_offer</c>, <c>email_recovery_started</c> and
+    /// <c>email_recovery_ready</c>.
+    /// </summary>
     public static IReadOnlyList<Guid> EmailTemplateIds { get; } = [.. EmailTemplateDefaults.All.Select(t => t.Id)];
+
+    /// <summary>
+    /// An email recovery's delayed ready job (Story 6.9b, AD-15): a Tenant job enqueued by Host.Hosted when a recovery starts, with
+    /// <c>run_after</c> its due time. Its payload is the enrol email's, <see cref="EmailRecoveryReadyTemplate"/> with the enrol link
+    /// encrypted under the Tenant's payload key as any link email's is, plus <see cref="EmailRecoveryIdName"/>. Host.Worker re-reads
+    /// the recovery under a lock when it runs and sends that email only while it still qualifies, so a cancelled one, or one whose
+    /// User or Tenant no longer qualifies, sends nothing; Host.Worker never encrypts a link.
+    /// </summary>
+    public static JobType EmailRecoveryReadyJob { get; } = new("notifications.email_recovery.ready");
+
+    /// <summary>The ready job's payload ID naming the recovery.</summary>
+    public const string EmailRecoveryIdName = "email_recovery_id";
+
+    /// <summary>The ready job's payload: the enrol email's User, template and link, and the recovery's ID.</summary>
+    public static JobPayload EmailRecoveryReadyPayload(Guid recoveryId, Guid userId, Secret<byte[]> enrolLink) =>
+        new(
+            new Dictionary<string, Guid>
+            {
+                [EmailUserIdName] = userId,
+                [EmailTemplateIdName] = EmailRecoveryReadyTemplate,
+                [EmailRecoveryIdName] = recoveryId,
+            },
+            enrolLink ?? throw new ArgumentNullException(nameof(enrolLink)));
 
     /// <summary>The send job's payload: the User and template IDs, and the template's link token or code, if it sends one.</summary>
     public static JobPayload EmailPayload(Guid userId, Guid templateId, Secret<byte[]>? credential = null) =>
