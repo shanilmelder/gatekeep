@@ -3,9 +3,9 @@ title: 'Story 6.9a: Let a Tenant allow email recovery for Passkey-only Users'
 type: 'feature'
 created: '2026-12-10'
 baseline_revision: 'da3383bb36da04299f391c9527703e7f62ec1daf'
-status: 'in-progress'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-6-context.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-6-4-set-mfa-policy.md'
@@ -112,6 +112,22 @@ Story 6.9 is split:
 
 ## Review Triage Log
 
+One reviewer covered all four lenses (the half is small: one setting). 12 findings. The server side is sound: the lowering decision and an absent field are both read under the settings row lock, so nothing allows email recovery without fresh re-authentication.
+
+- **Patched (11):**
+  - **Hidden switch:** its value is never saved under Always (L1).
+  - **Lowering modal:** the page rereads the settings before showing it, so a stale page can't turn another Owner's switch to Always back into Never (L1/Intent).
+  - **"Stop requiring MFA?":** it now says when email recovery will also be on (Intent).
+  - **Tests added:**
+    - cross-Tenant enabling, with B's grant left unused;
+    - raising to Always with recovery on;
+    - a turn-off save that uses up a grant;
+    - field-less request variants;
+    - a used grant, and a grant from another Tenant;
+    - the full Always→Never browser flow.
+  - **Housekeeping:** a test renamed, and the copy recorded in the Change Log.
+- **Rejected (1):** the 403 body assertion was replaced rather than kept (L2 #12).
+
 ## Design Notes
 
 - **Storing it under Always:** the value is kept and the switch hidden, so moving Always → Never restores the Admin's choice. That move is treated as a lowering, so it can't happen silently.
@@ -121,3 +137,17 @@ Story 6.9 is split:
 **Commands:**
 - None locally: CI is the only test run.
 - Build in Docker: `dotnet build Gatekeep.slnx` including the test projects, then `pnpm -r build`.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** a Tenant under MFA policy Never can allow email recovery for Passkey-only Users.
+- **Storage:** migration 20261228000000 adds `tenant_settings.email_recovery_allowed` (default false; count 66). `TenantMfaSettings` carries `EmailRecoveryAllowed`, and `EmailRecoveryEffective` is true only under Never.
+- **Lowering:** `Lowers` is true when the effective value goes from false to true (switching it on under Never, or Always→Never with it stored on). It needs a fresh assertion and writes `tenancy.tenant.mfa_policy_lowered`. Turning it off is a plain update.
+- **Admin API:** the PUT takes an optional `emailRecovery`; absent keeps the stored value, wrong types are 400, and GET/PUT answers include it.
+- **Dashboard:** the switch shows under Never only; its value is never saved under Always; the page rereads the settings before a lowering modal.
+
+**Verification:** CI run 48575144311 green (the SMTP STARTTLS email test failed once and passed on rerun; this change doesn't touch email).
+
+**Follow-up review recommended:** the Security Alert depends on Story 11.1 consuming `mfa_policy_lowered`, and 6.9b must read `EmailRecoveryEffective`, not the stored flag.
