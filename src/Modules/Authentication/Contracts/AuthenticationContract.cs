@@ -243,20 +243,28 @@ public static class AuthenticationContract
 
     /// <summary>
     /// The email recovery ready job's run (Story 6.9b), as <c>gk_worker</c> in the job's Tenant scope: the recovery
-    /// <paramref name="recoveryId"/> locked and read again, and only a pending, due one whose User may still recover, in a Tenant
-    /// still allowing it, marked ready: <see cref="EmailRecoveryReadyStatus.Sent"/>, and the caller then sends the enrol email the
-    /// job carries, in the same transaction. Any other pending one ends with nothing sent, and anything else is left alone, so a
-    /// second run does nothing. It writes no audit event.
+    /// <paramref name="recoveryId"/> locked and read again. Only for a pending, due one, run within the enrol link's lifetime of
+    /// its due time, whose User may still recover at the address it started under, in a Tenant still allowing it, is
+    /// <paramref name="send"/> called, in the same transaction, to send the enrol email the job carries; delivered (true), the
+    /// recovery is marked ready (<see cref="EmailRecoveryReadyStatus.Sent"/>), else it ends
+    /// (<see cref="EmailRecoveryReadyStatus.Undelivered"/>). Any other pending one ends with nothing sent, and anything else is
+    /// left alone, so a second run does nothing. It writes no audit event.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the recovery isn't due yet by <paramref name="time"/>.</exception>
     public static Task<EmailRecoveryReadyStatus> RunEmailRecoveryReadyAsync(
-        CommandContext context, Guid recoveryId, IAuditAppender audit, TimeProvider time, CancellationToken cancellationToken) =>
+        CommandContext context,
+        Guid recoveryId,
+        IAuditAppender audit,
+        TimeProvider time,
+        Func<CancellationToken, Task<bool>> send,
+        CancellationToken cancellationToken) =>
         EmailRecoveryService.ReadyAsync(
             context,
             recoveryId,
             IdentityContract.CreateEmailRecoveries(time ?? throw new ArgumentNullException(nameof(time))),
             TenancyContract.CreateTenants(audit ?? throw new ArgumentNullException(nameof(audit))),
             time,
+            send,
             cancellationToken);
 
     /// <summary>

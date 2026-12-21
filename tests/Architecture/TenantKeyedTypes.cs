@@ -130,9 +130,15 @@ public static class TenantKeyedTypes
         // Story 6.9b: email recovery's link requests, counted in each Tenant's own tenant_attempt rows, never by account, address
         // or link.
         ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.Tenant"] = KeyScope.Tenant,
-        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.Source"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.StartSource"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.CancelSource"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.OptionsSource"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.PasskeySource"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.TenantPolicy"] = KeyScope.Tenant,
-        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.SourcePolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.StartSourcePolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.CancelSourcePolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.OptionsSourcePolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.PasskeySourcePolicy"] = KeyScope.Tenant,
         // Story 4.11: password reset requests, counted in each Tenant's own tenant_attempt rows. The recipient key is an
         // address, counted for every address alike before any lookup, so it can't reveal an account.
         ["Gatekeep.Modules.Protocol.Contracts.PasswordResetLimits.Tenant"] = KeyScope.Tenant,

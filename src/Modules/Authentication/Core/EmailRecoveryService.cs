@@ -79,6 +79,7 @@ internal sealed class EmailRecoveryService(
             || (link.RecoveryId is { } recoveryId
                 && await _recoveries.FindAsync(context, recoveryId, lockRow: false, cancellationToken) is { } recovery
                 && recovery.UserId == link.UserId
+                && recovery.AddressUnchanged
                 && recovery.IsReadyAt(now));
     }
 
@@ -98,8 +99,9 @@ internal sealed class EmailRecoveryService(
             return EmailRecoveryStartStatus.Unusable;
         }
 
-        // A recovery under way stays the only one: the same waiting answer, nothing new. One whose enrol link ran out unused
-        // can't complete any more, so it ends and a new one starts.
+        // A recovery under way stays the only one: the same waiting answer, nothing new. One that can't complete any more ends
+        // and a new one starts: its enrol link ran out unused, or it never became ready and its ready job is now too late (one
+        // that never ran or went dead).
         if (await _recoveries.LockLiveAsync(context, link.UserId, cancellationToken) is { } live)
         {
             if (!live.IsStaleAt(now))
@@ -128,7 +130,7 @@ internal sealed class EmailRecoveryService(
             NotificationsContract.EmailRecoveryReadyPayload(started.RecoveryId, link.UserId, Ascii(started.EnrolLink)),
             started.ReadyAt,
             cancellationToken);
-        await AppendAsync(context, AuthenticationEvents.EmailRecoveryStarted, link.UserId, cancellationToken);
+        await AppendAsync(context, AuthenticationEvents.EmailRecoveryStarted, Actor.Anonymous, link.UserId, cancellationToken);
         return EmailRecoveryStartStatus.Started;
     }
 
@@ -151,7 +153,7 @@ internal sealed class EmailRecoveryService(
             return false;
         }
 
-        await AppendAsync(context, AuthenticationEvents.EmailRecoveryCancelled, link.UserId, cancellationToken);
+        await AppendAsync(context, AuthenticationEvents.EmailRecoveryCancelled, Actor.Anonymous, link.UserId, cancellationToken);
         return true;
     }
 
@@ -250,14 +252,17 @@ internal sealed class EmailRecoveryService(
             NotificationsContract.EmailPayload(account.UserId, NotificationsContract.SecurityNotificationTemplate),
             runAfter: null,
             cancellationToken);
-        await AppendAsync(context, AuthenticationEvents.EmailRecoverySucceeded, account.UserId, cancellationToken);
+        await AppendAsync(context, AuthenticationEvents.EmailRecoverySucceeded, Actor.User(account.UserId), account.UserId, cancellationToken);
         return new EmailRecoveryEnrolResult(true, codes);
     }
 
     /// <summary>
-    /// The ready job's run for <paramref name="recoveryId"/> (as <c>gk_worker</c>): the recovery locked and read again; only a
-    /// pending, due one whose User may still recover in a Tenant still allowing it is marked ready, and the caller then sends the
-    /// enrol email the job carries. Any other pending one ends; anything else is left as it is, so a second run does nothing.
+    /// The ready job's run for <paramref name="recoveryId"/> (as <c>gk_worker</c>): the recovery locked and read again. A pending,
+    /// due one is ended with nothing sent when the run is too late to give its enrol link a full window (<c>expired</c>), when its
+    /// User may no longer recover or the Tenant no longer allows it (<c>ineligible</c>), or when its User's email is no longer the
+    /// address it started under (<c>address_changed</c>). Otherwise <paramref name="send"/> sends the enrol email the job carries:
+    /// delivered, the recovery is marked ready; ended undelivered, the recovery ends (<c>undelivered</c>). Anything not pending is
+    /// left as it is, so a second run does nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant, or the recovery isn't due yet, so the runner retries.</exception>
     internal static async Task<EmailRecoveryReadyStatus> ReadyAsync(
@@ -266,9 +271,11 @@ internal sealed class EmailRecoveryService(
         IEmailRecoveries recoveries,
         ITenants tenants,
         TimeProvider time,
+        Func<CancellationToken, Task<bool>> send,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(send);
         var tenantId = TenantOf(context);
 
         if (await recoveries.FindAsync(context, recoveryId, lockRow: true, cancellationToken) is not { IsPending: true } recovery)
@@ -277,9 +284,17 @@ internal sealed class EmailRecoveryService(
         }
 
         // Due at ready_at: a run before it, on a clock behind the database's, fails so the runner retries it later.
-        if (recovery.ReadyAt > time.GetUtcNow())
+        var now = time.GetUtcNow();
+        if (recovery.ReadyAt > now)
         {
             throw new InvalidOperationException("The email recovery isn't due yet.");
+        }
+
+        // Too late to give the enrol link its full window: nothing is sent, and a new request may start again.
+        if (recovery.IsTooLateAt(now))
+        {
+            await recoveries.EndAsync(context, recovery.Id, EmailRecoveryEndReason.Expired, cancellationToken);
+            return EmailRecoveryReadyStatus.Ended;
         }
 
         var settings = await tenants.GetMfaSettingsAsync(context, tenantId, cancellationToken);
@@ -289,14 +304,30 @@ internal sealed class EmailRecoveryService(
             return EmailRecoveryReadyStatus.Ended;
         }
 
+        // The enrol link goes only to the address the recovery started under.
+        if (!recovery.AddressUnchanged)
+        {
+            await recoveries.EndAsync(context, recovery.Id, EmailRecoveryEndReason.AddressChanged, cancellationToken);
+            return EmailRecoveryReadyStatus.Ended;
+        }
+
+        // Ready only once the enrol email was delivered; one that ended undelivered ends the recovery, so no live recovery
+        // waits on a link nobody received.
+        if (!await send(cancellationToken))
+        {
+            await recoveries.EndAsync(context, recovery.Id, EmailRecoveryEndReason.Undelivered, cancellationToken);
+            return EmailRecoveryReadyStatus.Undelivered;
+        }
+
         return await recoveries.MarkReadyAsync(context, recovery.Id, cancellationToken)
             ? EmailRecoveryReadyStatus.Sent
-            : EmailRecoveryReadyStatus.Skipped;
+            : throw new InvalidOperationException("The email recovery changed under its lock.");
     }
 
     /// <summary>
     /// The enrol link and its recovery, locked in that order with the link's User, when the link opens the enrol page now: the link
-    /// usable, its User eligible, the Tenant allowing email recovery, and its recovery ready with the link within its lifetime.
+    /// usable, its User eligible, the Tenant allowing email recovery, and its recovery ready with the link within its lifetime and
+    /// its User's email still the address it started under.
     /// </summary>
     private async Task<(EmailRecoveryLink Link, EmailRecovery Recovery)?> EnrollingAsync(
         CommandContext context, Guid tenantId, Secret<string> token, CancellationToken cancellationToken)
@@ -308,6 +339,7 @@ internal sealed class EmailRecoveryService(
             || !await AllowedAsync(context, tenantId, cancellationToken)
             || await _recoveries.FindAsync(context, recoveryId, lockRow: true, cancellationToken) is not { } recovery
             || recovery.UserId != link.UserId
+            || !recovery.AddressUnchanged
             || !recovery.IsReadyAt(now))
         {
             return null;
@@ -333,8 +365,8 @@ internal sealed class EmailRecoveryService(
         return new WebAuthnUser(account.Handle, name, name);
     }
 
-    private Task AppendAsync(CommandContext context, AuditEventDefinition definition, Guid userId, CancellationToken cancellationToken) =>
-        _audit.AppendAsync(context, new AuditEvent(definition.Code, Actor.User(userId), AuditTargetKind.User, userId), detail: null, cancellationToken);
+    private Task AppendAsync(CommandContext context, AuditEventDefinition definition, Actor actor, Guid userId, CancellationToken cancellationToken) =>
+        _audit.AppendAsync(context, new AuditEvent(definition.Code, actor, AuditTargetKind.User, userId), detail: null, cancellationToken);
 
     private static Guid TenantOf(CommandContext context) =>
         context.TenantId ?? throw new InvalidOperationException("An email recovery is reached only in a Tenant context.");

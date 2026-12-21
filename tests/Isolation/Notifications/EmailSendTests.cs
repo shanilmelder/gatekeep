@@ -172,6 +172,39 @@ public sealed class EmailSendTests(PostgresFixture postgres)
         Assert.Equal(0L, await database.ScalarAsync<long>($"SELECT count(*) FROM job_payload WHERE job_id = '{job}'"));
     }
 
+    /// <summary>
+    /// Story 6.9b: an email recovery's start notice and enrol email are neither counted nor held back, so whoever floods a User's
+    /// address can't suppress the cancel link or the enrol link; one live recovery per User bounds them.
+    /// </summary>
+    [Fact]
+    public async Task Email_recovery_notice_and_enrol_email_are_sent_past_the_recipient_limit()
+    {
+        var (database, custody) = await SetupAsync();
+        var user = await UserAsync(database, Address);
+        for (var i = 0; i < SecurityLimits.EmailPerRecipientLimit; i++)
+        {
+            await EnqueueAsync(database, custody, user, NotificationsContract.SecurityNotificationTemplate, credential: null);
+        }
+
+        var sender = new RecordingEmailSender();
+        await RunAsync(database, custody, sender, runs: SecurityLimits.EmailPerRecipientLimit);
+        Assert.Equal(SecurityLimits.EmailPerRecipientLimit, sender.Sends.Count);
+
+        // The User is at the limit: another email is held back, but the recovery's two are sent.
+        var notice = await EnqueueAsync(database, custody, user, NotificationsContract.EmailRecoveryStartedTemplate, Token);
+        var enrol = await EnqueueAsync(database, custody, user, NotificationsContract.EmailRecoveryReadyTemplate, Token);
+        var held = await EnqueueAsync(database, custody, user, NotificationsContract.SecurityNotificationTemplate, credential: null);
+        await RunAsync(database, custody, sender, runs: 3);
+
+        Assert.Equal(SecurityLimits.EmailPerRecipientLimit + 2, sender.Sends.Count);
+        Assert.Equal(SecurityLimits.EmailPerRecipientLimit + 2L, await EventsAsync(database, Sent, user));
+        Assert.Equal(1L, await EventsAsync(database, HeldBack, user));
+        foreach (var job in new[] { notice, enrol, held })
+        {
+            Assert.Equal("done", await database.StatusAsync(job));
+        }
+    }
+
     [Fact]
     public async Task Sixth_email_to_one_User_in_the_window_is_held_back_and_never_sent()
     {

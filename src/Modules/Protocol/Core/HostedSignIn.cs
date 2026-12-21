@@ -621,6 +621,9 @@ internal static partial class LoginEndpoints
         endpoints.MapPost(ProtocolContract.RecoveryLoginPath, (RequestDelegate)RecoveryLoginAsync);
         endpoints.MapPost(ProtocolContract.RecoveryLoginBackPath, (RequestDelegate)RecoveryLoginBackAsync);
 
+        // Story 6.9b: its "No codes? Recover by email", straight to Forgot password with the email typed.
+        endpoints.MapPost(ProtocolContract.RecoveryLoginResetPath, (RequestDelegate)RecoveryLoginResetAsync);
+
         // Story 6.9b: a Passkey-only User's recovery by email, its three link pages and their buttons.
         MapEmailRecovery(endpoints);
 
@@ -2008,6 +2011,29 @@ internal static partial class LoginEndpoints
             var policy = tenantDecision.Allowed ? perSource : perTenant;
             Services.Logger?.LogInformation("A Hosted Login request was refused under {Policy}.", policy.Code);
             return TimeSpan.FromTicks(Math.Max(tenantDecision.RetryAfter.Ticks, sourceDecision.RetryAfter.Ticks));
+        }
+
+        /// <summary>
+        /// Counts this request under <paramref name="perSource"/> alone (Story 6.9b), in its own short committed scope, for a
+        /// request no flood across the Tenant may refuse. Null when it allows it; otherwise how long until it would.
+        /// </summary>
+        public async Task<TimeSpan?> LimitSourceAsync(RateLimitPolicy perSource)
+        {
+            var source = TokenEndpoint.Source(Http);
+            RateLimitDecision decision;
+            await using (var scope = await TenantScope.BeginAsync(Services.Database.Source, Tenant.TenantId, Cancellation))
+            {
+                decision = await Services.Limiter.AttemptAsync(scope.CreateCommandContext(), perSource, source, Cancellation);
+                await scope.CommitAsync(Cancellation);
+            }
+
+            if (decision.Allowed)
+            {
+                return null;
+            }
+
+            Services.Logger?.LogInformation("A Hosted Login request was refused under {Policy}.", perSource.Code);
+            return decision.RetryAfter;
         }
 
         /// <summary>

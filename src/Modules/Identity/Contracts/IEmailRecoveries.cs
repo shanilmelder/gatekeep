@@ -22,8 +22,17 @@ public enum EmailRecoveryEndReason
     /// <summary>The User was no longer eligible, or the Tenant no longer allowed email recovery, when it was checked.</summary>
     Ineligible,
 
-    /// <summary>Its enrol link expired unused, and a new recovery replaced it.</summary>
+    /// <summary>
+    /// It could no longer complete: its enrol link expired unused, or it never became ready within the enrol link's lifetime
+    /// past its due time (a ready job that never ran, or ran too late to give the link its full window).
+    /// </summary>
     Expired,
+
+    /// <summary>The ready job's enrol email ended undelivered (no provider, no recipient, held back, or refused), so nothing went out.</summary>
+    Undelivered,
+
+    /// <summary>The User's email is no longer the address the recovery started under.</summary>
+    AddressChanged,
 }
 
 /// <summary>
@@ -46,7 +55,9 @@ public sealed record EmailRecoveryLink(
 
 /// <summary>
 /// One email recovery of one User (Story 6.9b), from its start to its end. It waits until <see cref="ReadyAt"/>; then
-/// (<see cref="ReadySentAt"/>) its enrol link is out; it ends cancelled, completed, or ended with a reason. Times are in UTC.
+/// (<see cref="ReadySentAt"/>) its enrol link is out; it ends cancelled, completed, or ended with a reason.
+/// <see cref="AddressUnchanged"/> says whether its User's email, read with it, is still the address it started under. Times are
+/// in UTC.
 /// </summary>
 public sealed record EmailRecovery(
     Guid Id,
@@ -58,7 +69,8 @@ public sealed record EmailRecovery(
     DateTimeOffset? CompletedAt,
     DateTimeOffset? EndedAt,
     byte[]? PasskeyChallengeSha256,
-    DateTimeOffset? PasskeyChallengeExpiresAt)
+    DateTimeOffset? PasskeyChallengeExpiresAt,
+    bool AddressUnchanged)
 {
     /// <summary>Neither cancelled, completed nor ended: the one recovery a User may hold at a time.</summary>
     public bool IsLive => CancelledAt is null && CompletedAt is null && EndedAt is null;
@@ -70,8 +82,18 @@ public sealed record EmailRecovery(
     public bool IsReadyAt(DateTimeOffset now) =>
         IsLive && ReadySentAt is { } sent && sent + Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryEnrolLinkLifetime > now;
 
-    /// <summary>Live with its enrol link sent, but that link's lifetime over at <paramref name="now"/>, so nothing can complete it.</summary>
-    public bool IsStaleAt(DateTimeOffset now) => IsLive && ReadySentAt is not null && !IsReadyAt(now);
+    /// <summary>
+    /// Whether a ready job run at <paramref name="now"/> is too late: the enrol link could no longer have its full lifetime
+    /// within <c>SecurityLimits.EmailRecoveryEnrolLinkLifetime</c> of <see cref="ReadyAt"/>.
+    /// </summary>
+    public bool IsTooLateAt(DateTimeOffset now) => ReadyAt + Gatekeep.Kernel.Limits.SecurityLimits.EmailRecoveryEnrolLinkLifetime <= now;
+
+    /// <summary>
+    /// Live, but nothing can complete it at <paramref name="now"/>: its enrol link was sent and that link's lifetime is over, or it
+    /// never became ready and its ready job is now too late (<see cref="IsTooLateAt"/>), say one that never ran or went dead.
+    /// </summary>
+    public bool IsStaleAt(DateTimeOffset now) =>
+        IsLive && (ReadySentAt is null ? IsTooLateAt(now) : !IsReadyAt(now));
 }
 
 /// <summary>
@@ -148,8 +170,9 @@ public interface IEmailRecoveries
     /// Starts a recovery for <paramref name="userId"/>, due <c>SecurityLimits.EmailRecoveryDelay</c> from now, with its cancel
     /// link and its single-use enrol link, both stored until well past the recovery's end: whether the recovery is still live
     /// decides whether the cancel link does anything, and the enrol link opens only once the ready job marked it ready, for
-    /// <c>SecurityLimits.EmailRecoveryEnrolLinkLifetime</c> from then. Null, inserting nothing, when the User already holds a
-    /// live recovery.
+    /// <c>SecurityLimits.EmailRecoveryEnrolLinkLifetime</c> from then. The recovery is bound to the User's email as it is now
+    /// (its SHA-256, lower-cased), so <see cref="EmailRecovery.AddressUnchanged"/> turns false once it changes. Null, inserting
+    /// nothing, when the User already holds a live recovery or has no email.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     [StateChanging]
@@ -157,7 +180,7 @@ public interface IEmailRecoveries
 
     /// <summary>
     /// Cancels the live recovery <paramref name="recoveryId"/>, and marks every unused link it sent used, so its enrol link no
-    /// longer works. Whether it was live.
+    /// longer works; its User's unused offer links are deleted, so an older offer can't start another. Whether it was live.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     [StateChanging]
@@ -191,7 +214,10 @@ public interface IEmailRecoveries
     [StateChanging]
     Task ClearChallengeAsync(CommandContext context, Guid recoveryId, CancellationToken cancellationToken);
 
-    /// <summary>Marks the live recovery <paramref name="recoveryId"/> completed, its challenge cleared. Whether it was live.</summary>
+    /// <summary>
+    /// Marks the live recovery <paramref name="recoveryId"/> completed, its challenge cleared, and deletes its User's unused offer
+    /// links. Whether it was live.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The context has no Tenant.</exception>
     [StateChanging]
     Task<bool> CompleteAsync(CommandContext context, Guid recoveryId, CancellationToken cancellationToken);

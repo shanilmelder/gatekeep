@@ -311,7 +311,8 @@ public static class ManagementContract
         ["recovery_code"] = "Credential-equivalent HMACs: a User's Recovery Codes, which are never shown again.",
         // Story 6.5b: never exported, as a seed is a credential.
         ["totp_factor"] = "Credential-equivalent: an authenticator app's seed, as ciphertext, decrypted only at the moment of use.",
-        // Story 6.9b: never exported, as it holds a pending Passkey challenge's hash and the state of a recovery's links.
-        ["email_recovery"] = "Transient recovery state: an email recovery's times and a pending Passkey challenge's hash, ended within days.",
+        // Story 6.9b: never exported, as it holds hashes of an address and a pending Passkey challenge, and the state of a recovery's
+        // links. An ended recovery isn't deleted: its row lives until the User's purge or the Tenant's deletion removes it.
+        ["email_recovery"] = "Recovery state: an email recovery's times, its bound address's hash and a pending Passkey challenge's hash; rows stay until the User or the Tenant is purged.",
     };
 }

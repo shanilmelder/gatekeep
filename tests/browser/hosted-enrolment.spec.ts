@@ -132,7 +132,6 @@ const MFA_RECOVERY_CODE = 'K7QM-2XRP';
 const LOGIN_CSRF = 'fixture-csrf-token';
 const RECOVERY_LOGIN_CSRF = 'fixture-csrf-recovery-login';
 const RECOVERY_LOGIN_CODE = 'H3TW-9PLC';
-const PASSWORD_CSRF = 'fixture-csrf-password';
 
 const card = (page: Page) => page.locator('[data-hosted-card]');
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
@@ -1108,33 +1107,26 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(heading(page)).toHaveText(text.forgotTitle);
       await expect(emailField(page)).toHaveValue('known@example.com');
       await expect(page).toHaveTitle(`${text.forgotTitle} – ${TENANT}`);
-      // The requests the page would make itself: Back to Login, Login's Continue with the email typed, "Forgot password?".
-      expect(posts.map((request) => new URL(request.url()).pathname)).toEqual([
-        '/login/api/recovery-login/back',
-        '/login/api/identifier',
-        '/login/api/reset/open',
-      ]);
-      expect(posts[0]!.postDataJSON()).toEqual({ stepVersion: 2 });
+      // One request, straight from this step: the email typed, with this step's version and CSRF token.
+      expect(posts.map((request) => new URL(request.url()).pathname)).toEqual(['/login/api/recovery-login/reset']);
+      expect(posts[0]!.postDataJSON()).toEqual({ stepVersion: 2, email: 'known@example.com' });
       expect(posts[0]!.headers()['x-gatekeep-csrf']).toBe(RECOVERY_LOGIN_CSRF);
-      expect(posts[1]!.postDataJSON()).toEqual({ stepVersion: 1, email: 'known@example.com' });
-      expect(posts[1]!.headers()['x-gatekeep-csrf']).toBe(LOGIN_CSRF);
-      expect(posts[2]!.postDataJSON()).toEqual({ stepVersion: 2 });
-      expect(posts[2]!.headers()['x-gatekeep-csrf']).toBe(PASSWORD_CSRF);
       await expectAxe(page);
     });
 
-    test('"No codes? Recover by email" with no email typed goes back to Login only', async ({ page }) => {
+    test('"No codes? Recover by email" with no email typed opens Forgot password with the field empty', async ({ page }) => {
       await open(page, 'recovery_login_email');
-      const posts: string[] = [];
+      const posts: Request[] = [];
       page.on('request', (request) => {
-        const pathname = new URL(request.url()).pathname;
-        if (request.method() === 'POST' && pathname !== '/login/api/passkey-signin/options') posts.push(pathname);
+        if (request.method() === 'POST' && new URL(request.url()).pathname !== '/login/api/passkey-signin/options') posts.push(request);
       });
       await card(page).getByRole('button', { name: text.recoverByEmail }).click();
 
-      await expect(heading(page)).toHaveText(text.loginTitle);
+      await expect(heading(page)).toHaveText(text.forgotTitle);
+      await expect(emailField(page)).toHaveValue('');
       await page.waitForTimeout(300);
-      expect(posts).toEqual(['/login/api/recovery-login/back']);
+      expect(posts.map((request) => new URL(request.url()).pathname)).toEqual(['/login/api/recovery-login/reset']);
+      expect(posts[0]!.postDataJSON()).toEqual({ stepVersion: 2, email: '' });
     });
 
     test('A wrong code shows "That code isn\'t valid." with the email kept; the right one, however typed, asks for a new Passkey', async ({ page }) => {

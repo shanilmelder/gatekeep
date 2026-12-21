@@ -37,7 +37,7 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
         """
         SELECT EXISTS (
           SELECT 1 FROM "user" u
-          WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL
+          WHERE u.tenant_id = @tenant_id AND u.id = @user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL AND u.email IS NOT NULL
             AND NOT EXISTS (
               SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active')
             AND EXISTS (
@@ -60,7 +60,7 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
     private const string SelectLink =
         """
         SELECT t.id, t.user_id, t.application_id, t.email_recovery_id, t.expires_at, t.used_at,
-               u.blocked_at IS NULL
+               u.blocked_at IS NULL AND u.email IS NOT NULL
                AND NOT EXISTS (
                  SELECT 1 FROM password_credential c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id AND c.status = 'active')
                AND EXISTS (
@@ -81,27 +81,46 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
         WHERE tenant_id = @tenant_id AND id = @id AND used_at IS NULL AND expires_at > @now
         """;
 
+    // With whether its User's email is still the address it started under, read from only the columns gk_worker may read. A
+    // lock takes the recovery's row alone.
     private const string RecoveryColumns =
         """
-        SELECT id, user_id, application_id, ready_at, ready_sent_at, cancelled_at, completed_at, ended_at,
-               passkey_challenge_sha256, passkey_challenge_expires_at
-        FROM email_recovery
+        SELECT r.id, r.user_id, r.application_id, r.ready_at, r.ready_sent_at, r.cancelled_at, r.completed_at, r.ended_at,
+               r.passkey_challenge_sha256, r.passkey_challenge_expires_at,
+               EXISTS (
+                 SELECT 1 FROM "user" u
+                 WHERE u.tenant_id = r.tenant_id AND u.id = r.user_id AND u.email IS NOT NULL
+                   AND sha256(convert_to(lower(u.email), 'UTF8')) = r.email_sha256)
+        FROM email_recovery r
         """;
 
-    private const string SelectRecovery = RecoveryColumns + "\nWHERE tenant_id = @tenant_id AND id = @id";
+    private const string SelectRecovery = RecoveryColumns + "\nWHERE r.tenant_id = @tenant_id AND r.id = @id";
 
-    private const string LockRecovery = SelectRecovery + "\nFOR UPDATE";
+    private const string LockRecovery = SelectRecovery + "\nFOR UPDATE OF r";
 
     private const string LockLive =
         RecoveryColumns
-        + "\nWHERE tenant_id = @tenant_id AND user_id = @user_id AND cancelled_at IS NULL AND completed_at IS NULL AND ended_at IS NULL\nFOR UPDATE";
+        + "\nWHERE r.tenant_id = @tenant_id AND r.user_id = @user_id AND r.cancelled_at IS NULL AND r.completed_at IS NULL AND r.ended_at IS NULL"
+        + "\nFOR UPDATE OF r";
 
-    // At most one live recovery per User: a concurrent start that won inserts nothing here.
+    // At most one live recovery per User: a concurrent start that won inserts nothing here. Bound to the User's email as it is
+    // now, by its SHA-256, lower-cased; a User with none inserts nothing.
     private const string InsertRecovery =
         """
-        INSERT INTO email_recovery (tenant_id, id, user_id, application_id, created_at, ready_at)
-        VALUES (@tenant_id, @id, @user_id, @application_id, @now, @ready_at)
+        INSERT INTO email_recovery (tenant_id, id, user_id, application_id, created_at, ready_at, email_sha256)
+        SELECT @tenant_id::uuid, @id::uuid, u.id, @application_id::uuid, @now::timestamptz, @ready_at::timestamptz,
+               sha256(convert_to(lower(u.email), 'UTF8'))
+        FROM "user" u
+        WHERE u.tenant_id = @tenant_id::uuid AND u.id = @user_id::uuid AND u.email IS NOT NULL
         ON CONFLICT (tenant_id, user_id) WHERE ended_at IS NULL AND cancelled_at IS NULL AND completed_at IS NULL DO NOTHING
+        """;
+
+    // A cancelled or completed recovery takes its User's unused offer links with it, so an older offer can't start another.
+    private const string DeleteRecoveryOffers =
+        """
+        DELETE FROM one_time_token
+        WHERE tenant_id = @tenant_id AND purpose = @purpose AND used_at IS NULL
+          AND user_id = (SELECT r.user_id FROM email_recovery r WHERE r.tenant_id = @tenant_id AND r.id = @id)
         """;
 
     private const string Cancel =
@@ -292,9 +311,10 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
             }
         }
 
-        // Both links outlive the recovery itself: the enrol link's lifetime past the delay, twice over, so a ready job that ran
-        // late still leaves them working. The recovery's own state decides what each does: the cancel link works while it is
-        // live, and the enrol link only once it is ready, for the enrol link's lifetime from then.
+        // Both links outlive any recovery that can still complete: a ready job later than ready_at plus the enrol link's
+        // lifetime ends the recovery unsent, so it is marked ready by then at the latest, and its enrol link's window closes
+        // by ready_at plus twice that lifetime. The recovery's own state decides what each does: the cancel link works while
+        // it is live, and the enrol link only once it is ready, for the enrol link's lifetime from then.
         var storedUntil = readyAt + (2 * SecurityLimits.EmailRecoveryEnrolLinkLifetime);
         var cancelLink = await InsertLinkAsync(
             context, tenantId, userId, CancelPurpose, applicationId, recoveryId, storedUntil, now, cancellationToken);
@@ -330,6 +350,7 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await DeleteOffersAsync(context, tenantId, recoveryId, cancellationToken);
         return true;
     }
 
@@ -347,6 +368,8 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
         {
             EmailRecoveryEndReason.Ineligible => "ineligible",
             EmailRecoveryEndReason.Expired => "expired",
+            EmailRecoveryEndReason.Undelivered => "undelivered",
+            EmailRecoveryEndReason.AddressChanged => "address_changed",
             _ => throw new ArgumentOutOfRangeException(nameof(reason)),
         });
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
@@ -399,7 +422,23 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
         Add(command, "tenant_id", tenantId);
         Add(command, "id", recoveryId);
         Add(command, "now", _time.GetUtcNow());
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        {
+            return false;
+        }
+
+        await DeleteOffersAsync(context, tenantId, recoveryId, cancellationToken);
+        return true;
+    }
+
+    private static async Task DeleteOffersAsync(CommandContext context, Guid tenantId, Guid recoveryId, CancellationToken cancellationToken)
+    {
+        await using var command = context.CreateCommand();
+        command.CommandText = DeleteRecoveryOffers;
+        Add(command, "tenant_id", tenantId);
+        Add(command, "id", recoveryId);
+        Add(command, "purpose", OfferPurpose);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<Secret<string>> InsertLinkAsync(
@@ -447,7 +486,8 @@ internal sealed class EmailRecoveries(TimeProvider time) : IEmailRecoveries
             reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6),
             reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
             reader.IsDBNull(8) ? null : reader.GetFieldValue<byte[]>(8),
-            reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9));
+            reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9),
+            reader.GetBoolean(10));
     }
 
     private static string PurposeOf(EmailRecoveryLinkPurpose purpose) => purpose switch

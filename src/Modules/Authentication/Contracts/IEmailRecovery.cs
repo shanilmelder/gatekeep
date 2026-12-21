@@ -33,11 +33,17 @@ public enum EmailRecoveryStartStatus
 /// <summary>How the ready job's run for one recovery ended (Story 6.9b).</summary>
 public enum EmailRecoveryReadyStatus
 {
-    /// <summary>The recovery was pending, due, and its User still eligible: it is ready, and its enrol link enqueued.</summary>
+    /// <summary>The recovery was pending, due, and still qualified, and its enrol email was delivered: it is ready.</summary>
     Sent,
 
-    /// <summary>The recovery was pending and due, but its User or Tenant no longer qualified: it ended, and nothing was sent.</summary>
+    /// <summary>
+    /// The recovery was pending and due, but the run was too late, its User or Tenant no longer qualified, or its User's address
+    /// changed: it ended, and nothing was sent.
+    /// </summary>
     Ended,
+
+    /// <summary>The recovery qualified, but its enrol email ended undelivered: it ended, and nothing went out.</summary>
+    Undelivered,
 
     /// <summary>The recovery wasn't pending (cancelled, ended, completed or already ready), or is gone: nothing was done.</summary>
     Skipped,

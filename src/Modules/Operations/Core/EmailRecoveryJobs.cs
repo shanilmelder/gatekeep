@@ -10,10 +10,12 @@ namespace Gatekeep.Modules.Operations.Core;
 /// <summary>
 /// The Story 6.9b ready job, <c>notifications.email_recovery.ready</c> (FR-27, AD-15), as <c>gk_worker</c> in its Tenant's
 /// scope and one transaction. Its payload is the enrol email's, its link encrypted by Host.Hosted when the recovery started,
-/// plus the recovery's ID. Authentication re-reads and locks the recovery and, only for a pending, due one whose User may still
-/// recover by email in a Tenant still allowing it, marks it ready; then the email is sent exactly as the send job sends it, in
-/// the same transaction, so a transient failure rolls the mark back with it and the runner retries. Any other pending one ends
-/// with nothing sent, and a cancelled, ended, completed or already ready one is left as it is, so a second run sends nothing.
+/// plus the recovery's ID. Authentication re-reads and locks the recovery and, only for a pending, due one, run within the enrol
+/// link's lifetime of its due time, whose User may still recover by email at the address it started under in a Tenant still
+/// allowing it, has the email sent exactly as the send job sends it, in the same transaction; delivered, the recovery is marked
+/// ready, and ended undelivered (no provider, no recipient, refused), it ends. A transient failure rolls everything back and the
+/// runner retries. Any other pending one ends with nothing sent, and a cancelled, ended, completed or already ready one is left
+/// as it is, so a second run sends nothing.
 /// </summary>
 internal static class EmailRecoveryJobs
 {
@@ -32,11 +34,12 @@ internal static class EmailRecoveryJobs
         }
 
         var status = await AuthenticationContract.RunEmailRecoveryReadyAsync(
-            run.Context, recoveryId, Appender, run.Services.Time ?? TimeProvider.System, cancellationToken);
+            run.Context,
+            recoveryId,
+            Appender,
+            run.Services.Time ?? TimeProvider.System,
+            token => EmailSendJobs.DeliverAsync(run, token),
+            cancellationToken);
         run.Services.Logger?.LogInformation("Email recovery job {JobId} checked its recovery: {Status}.", run.JobId, status);
-        if (status == EmailRecoveryReadyStatus.Sent)
-        {
-            await EmailSendJobs.SendAsync(run, cancellationToken);
-        }
     }
 }

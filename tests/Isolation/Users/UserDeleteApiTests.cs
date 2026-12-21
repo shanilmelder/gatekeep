@@ -658,8 +658,8 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
             INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at)
             VALUES ('{tenant}', gen_random_uuid(), '{user}', '{credential}', 'password_reset', sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
                     now() + interval '30 minutes');
-            INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at)
-            VALUES ('{tenant}', '{recovery}', '{user}', now(), now() + interval '1 day');
+            INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at, email_sha256)
+            VALUES ('{tenant}', '{recovery}', '{user}', now(), now() + interval '1 day', sha256(convert_to('{recovery}', 'UTF8')));
             INSERT INTO one_time_token (tenant_id, id, user_id, purpose, token_hash, email_recovery_id, expires_at)
             VALUES ('{tenant}', gen_random_uuid(), '{user}', 'email_recovery_cancel', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), '{recovery}',
                     now() + interval '2 days');

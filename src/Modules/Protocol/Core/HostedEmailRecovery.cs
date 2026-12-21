@@ -45,7 +45,8 @@ internal static class RecoverEnrolLinkCsrf
 /// Hosted Login's email recovery for a Passkey-only User (Story 6.9b, FR-27). Its three link pages need no transaction and
 /// write nothing, so a mail scanner or prefetch starts, cancels or spends nothing: "Recover your account", "Cancel recovery?"
 /// and "Set up a new passkey". Each button posts the link back with its link-bound CSRF token after the exact-host
-/// <c>Origin</c> check, and is counted per source, then per Tenant, before any lookup: 429 past either. Every refusal, whatever
+/// <c>Origin</c> check, and is counted before any lookup: per source under its route's own policy, then, except a cancel, per
+/// Tenant; 429 past either. Every refusal, whatever
 /// its cause, is the one Link expired with no "Send a new link". A Passkey enrolled here answers the fresh Recovery Codes once,
 /// in a <c>no-store</c> reveal, and starts no Session: the User then signs in with it.
 /// </summary>
@@ -83,7 +84,7 @@ internal static partial class LoginEndpoints
     private static async Task EmailRecoveryStartAsync(HttpContext http)
     {
         var login = Login.Of(http);
-        if (await RecoveryRequestAsync(http, login, RecoverLinkCsrf.Matches) is not { } request)
+        if (await RecoveryRequestAsync(http, login, RecoverLinkCsrf.Matches, login.Services.EmailRecoveryLimits.StartSource) is not { } request)
         {
             return;
         }
@@ -105,7 +106,7 @@ internal static partial class LoginEndpoints
     private static async Task EmailRecoveryCancelAsync(HttpContext http)
     {
         var login = Login.Of(http);
-        if (await RecoveryRequestAsync(http, login, RecoverCancelLinkCsrf.Matches) is not { } request)
+        if (await RecoveryRequestAsync(http, login, RecoverCancelLinkCsrf.Matches, login.Services.EmailRecoveryLimits.CancelSource, perTenant: false) is not { } request)
         {
             return;
         }
@@ -126,7 +127,7 @@ internal static partial class LoginEndpoints
     private static async Task EmailRecoveryPasskeyOptionsAsync(HttpContext http)
     {
         var login = Login.Of(http);
-        if (await RecoveryRequestAsync(http, login, RecoverEnrolLinkCsrf.Matches) is not { } request)
+        if (await RecoveryRequestAsync(http, login, RecoverEnrolLinkCsrf.Matches, login.Services.EmailRecoveryLimits.OptionsSource) is not { } request)
         {
             return;
         }
@@ -161,7 +162,7 @@ internal static partial class LoginEndpoints
     private static async Task EmailRecoveryPasskeyAsync(HttpContext http)
     {
         var login = Login.Of(http);
-        if (await RecoveryRequestAsync(http, login, RecoverEnrolLinkCsrf.Matches, MaxPasskeyBodyBytes) is not { } request)
+        if (await RecoveryRequestAsync(http, login, RecoverEnrolLinkCsrf.Matches, login.Services.EmailRecoveryLimits.PasskeySource, maxBytes: MaxPasskeyBodyBytes) is not { } request)
         {
             return;
         }
@@ -219,10 +220,16 @@ internal static partial class LoginEndpoints
 
     /// <summary>
     /// A link page's request, checked before anything is read: the exact-host <c>Origin</c>, a body with the link's
-    /// <c>token</c>, its link-bound CSRF token, then the per-source and per-Tenant limits. Null once it has answered.
+    /// <c>token</c>, its link-bound CSRF token, then the route's own per-source limit and, unless <paramref name="perTenant"/> is
+    /// false, the shared per-Tenant one. Null once it has answered.
     /// </summary>
     private static async Task<RecoveryRequest?> RecoveryRequestAsync(
-        HttpContext http, Login login, Func<string, string?, bool> csrf, int maxBytes = MaxBodyBytes)
+        HttpContext http,
+        Login login,
+        Func<string, string?, bool> csrf,
+        Gatekeep.Kernel.RateLimiting.RateLimitPolicy perSource,
+        bool perTenant = true,
+        int maxBytes = MaxBodyBytes)
     {
         if (!await login.CheckOriginAsync())
         {
@@ -244,8 +251,11 @@ internal static partial class LoginEndpoints
             return null;
         }
 
-        var limits = login.Services.EmailRecoveryLimits;
-        if (await login.LimitAsync(limits.Tenant, limits.Source) is { } retryAfter)
+        // Cancel counts per source alone: a flood across the Tenant never stops a User cancelling a recovery.
+        var limited = perTenant
+            ? await login.LimitAsync(login.Services.EmailRecoveryLimits.Tenant, perSource)
+            : await login.LimitSourceAsync(perSource);
+        if (limited is { } retryAfter)
         {
             body.Dispose();
             await login.AnswerLimitedAsync(retryAfter);

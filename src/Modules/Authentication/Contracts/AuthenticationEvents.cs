@@ -155,23 +155,23 @@ public static class AuthenticationEvents
 
     /// <summary>
     /// Written when a Passkey-only User confirms Forgot password's email recovery offer (Story 6.9b, FR-27): a recovery starts,
-    /// its 24-hour delay running, with its notice and cancel link sent. The User is both Actor and target. It holds no detail:
+    /// its 24-hour delay running, with its notice and cancel link sent. The Actor is anonymous, whoever holds the offer link; the User is the target. It holds no detail:
     /// never a link or the address.
     /// </summary>
     public static readonly AuditEventDefinition EmailRecoveryStarted = new(
         new AuditTypeCode("authentication.email_recovery.started"),
-        "A User started an email recovery of their account; its enrol link follows after a 24-hour delay. The User is Actor and target.",
+        "An email recovery of a User's account was started through its offer link; its enrol link follows after a 24-hour delay. The Actor is anonymous; the User is the target.",
         AuditOutcome.Success,
         TenantLogClass.SignIn);
 
     /// <summary>
     /// Written when an email recovery is cancelled through its start notice's link (Story 6.9b, FR-27), before its enrol link
-    /// was used: no enrol link it sent works any more. The User is both Actor and target, as whoever holds the link acts for
-    /// them. It holds no detail.
+    /// was used: no enrol link it sent works any more. The Actor is anonymous, whoever holds the cancel link; the User is the
+    /// target. It holds no detail.
     /// </summary>
     public static readonly AuditEventDefinition EmailRecoveryCancelled = new(
         new AuditTypeCode("authentication.email_recovery.cancelled"),
-        "An email recovery of a User's account was cancelled through its notice's link. The User is Actor and target.",
+        "An email recovery of a User's account was cancelled through its notice's link. The Actor is anonymous; the User is the target.",
         AuditOutcome.Success,
         TenantLogClass.SignIn);
 

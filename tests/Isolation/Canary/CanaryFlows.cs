@@ -4025,8 +4025,9 @@ internal static class CanaryFlows
             + "decode('01', 'hex'), 0, gen_random_uuid(), false, false); "
             + $"INSERT INTO tenant_settings (tenant_id, mfa_policy, email_recovery_allowed) VALUES ('{JobDatabase.TenantA}', 'never', true) "
             + "ON CONFLICT (tenant_id) DO UPDATE SET mfa_policy = 'never', email_recovery_allowed = true; "
-            + "INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at) "
-            + $"VALUES ('{JobDatabase.TenantA}', '{recovery}', '{user}', now() - interval '2 days', now() - interval '1 minute'); "
+            + "INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at, email_sha256) "
+            + $"VALUES ('{JobDatabase.TenantA}', '{recovery}', '{user}', now() - interval '2 days', now() - interval '1 minute', "
+            + "sha256(convert_to('canary.user@example.test', 'UTF8'))); "
             + "INSERT INTO email_provider (tenant_id, kind, settings, from_address, secret_ciphertext) "
             + $"VALUES ('{JobDatabase.TenantA}', 'sendgrid', '{{\"region\":\"global\"}}', 'no-reply@example.test', '{ciphertext.Value}')");
 

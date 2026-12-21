@@ -32,6 +32,7 @@ import {
   postRecoveryCodesReveal,
   postRecoveryLogin,
   postRecoveryLoginBack,
+  postRecoveryLoginReset,
   postRecoveryLoginStart,
   postResend,
   postReset,
@@ -131,7 +132,8 @@ function emailOf(step: Step): string {
  * an email recovery link's page (offer, cancel or enrol) keeps its link in memory once the address bar drops it, and posts it
  * with "Start recovery", "Cancel recovery" or "Create passkey"; the enrol page's new Passkey is answered with the fresh
  * Recovery Codes, shown once and dropped on pagehide. Login's "Use a recovery code" offers "No codes? Recover by email" where
- * the Tenant allows it, which goes back to Login, posts the email typed and opens Forgot password with it.
+ * the Tenant allows it, which posts the email typed and opens Forgot password with it. The enrol page fetches its creation
+ * options as it shows, as the Passkey offer does, so "Create passkey" opens the browser's sheet within the click.
  */
 export function App({ initial }: { initial: Step }) {
   const messages = useMessages();
@@ -515,34 +517,14 @@ export function App({ initial }: { initial: Step }) {
   }
 
   /**
-   * Story 6.9b: "No codes? Recover by email" at Login's "Use a recovery code": Forgot password with the email typed. No route
-   * leads there from this step, so it follows the requests the page would make: Back to Login, then, with an email typed, Login's
-   * Continue with it (the Password step) and "Forgot password?" (Forgot password, carrying the email). With no email typed it
-   * stops at Login. One action: no other request starts until it ends, and any other answer on the way is shown as it is.
+   * Story 6.9b: "No codes? Recover by email" at Login's "Use a recovery code": one request, answered with Forgot password
+   * carrying the email typed (empty when none was).
    */
-  async function onRecoverByEmail() {
-    if (step.step !== 'recovery_login' || step.csrfToken === null || !step.data.emailRecovery || inFlight.current) return;
-    inFlight.current = true;
-    const sentOn = shownCount.current;
+  function onRecoverByEmail() {
+    if (step.step !== 'recovery_login' || step.csrfToken === null || !step.data.emailRecovery) return;
+    const { stepVersion, csrfToken } = step;
     const typed = email;
-    setPending(true);
-    const finish = (next: Step) => {
-      setPending(false);
-      inFlight.current = false;
-      if (shownCount.current === sentOn) show(next);
-    };
-
-    const login = await postRecoveryLoginBack(step.stepVersion, step.csrfToken, step.data.tenant);
-    if (login.step !== 'login' || login.csrfToken === null || typed.trim() === '' || shownCount.current !== sentOn) {
-      finish(login);
-      return;
-    }
-    const passwordStep = await postIdentifier(login.stepVersion, typed, login.csrfToken, login.data.tenant);
-    if (passwordStep.step !== 'password' || passwordStep.csrfToken === null || shownCount.current !== sentOn) {
-      finish(passwordStep);
-      return;
-    }
-    finish(await postResetOpen(passwordStep.stepVersion, passwordStep.csrfToken, passwordStep.data.tenant));
+    void send(() => postRecoveryLoginReset(stepVersion, typed, csrfToken, step.data.tenant));
   }
 
   /** Story 6.9b: "Start recovery" on the offer link's page, posting the page's own link. */
@@ -565,7 +547,8 @@ export function App({ initial }: { initial: Step }) {
    * Story 6.9b: "Create passkey" on the enrol link's page, as the Passkey offer's works: the browser's sheet opens at once with
    * the options fetched ahead, or after an options request, and the sheet and the create request are one action. A cancelled
    * sheet returns to the card with no error and sends nothing; any other failure shows the error, also sending nothing, and
-   * the User can try again. The created Passkey is answered with the fresh Recovery Codes, kept in memory only and shown once.
+   * the User can try again, with the fresh options fetched as the card shows again. The created Passkey is answered with the
+   * fresh Recovery Codes, kept in memory only and shown once.
    */
   async function onEmailRecoveryCreate() {
     if (step.step !== 'email_recovery_enrol' || step.csrfToken === null || recoveryToken.current === null || emailRecovered || inFlight.current) return;
@@ -1117,7 +1100,7 @@ export function App({ initial }: { initial: Step }) {
     onRecoveryLoginStart,
     onRecoveryLoginContinue,
     onRecoveryLoginBack,
-    onRecoverByEmail: () => void onRecoverByEmail(),
+    onRecoverByEmail,
     onEmailRecoveryStart,
     onEmailRecoveryCancel,
     onEmailRecoveryCreate: PASSKEYS_SUPPORTED ? () => void onEmailRecoveryCreate() : undefined,

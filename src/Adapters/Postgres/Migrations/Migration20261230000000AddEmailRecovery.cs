@@ -8,7 +8,8 @@ namespace Gatekeep.Adapters.Postgres.Migrations;
 /// <list type="bullet">
 /// <item>Identity's <c>email_recovery</c>: one recovery of one User, from its start to its end. It waits until
 /// <c>ready_at</c>, then (<c>ready_sent_at</c>) its enrol link is out, and it ends cancelled, completed, or ended with a
-/// reason. At most one live recovery stands per User. It holds a pending Passkey registration's challenge only as its
+/// reason. At most one live recovery stands per User, bound to the address it started under (<c>email_sha256</c>, the SHA-256
+/// of the lower-cased email), so a changed address ends or refuses it. It holds a pending Passkey registration's challenge only as its
 /// SHA-256, with its expiry. <c>gk_hosted</c> starts, cancels and completes recoveries; <c>gk_worker</c>'s ready job marks
 /// one ready or ended, and its purges delete them, so it also deletes.</item>
 /// <item><c>one_time_token</c> gains three purposes, each naming no credential: <c>email_recovery_offer</c> (Forgot password's
@@ -40,7 +41,10 @@ public sealed class Migration20261230000000AddEmailRecovery : Migration
               cancelled_at timestamptz NULL,
               completed_at timestamptz NULL,
               ended_at timestamptz NULL,
-              ended_reason text NULL CONSTRAINT email_recovery_ended_reason CHECK (ended_reason IN ('ineligible', 'expired')),
+              ended_reason text NULL CONSTRAINT email_recovery_ended_reason CHECK (
+                ended_reason IN ('ineligible', 'expired', 'undelivered', 'address_changed')),
+              -- The address the recovery is bound to: SHA-256 of the User's email, lower-cased, when it started.
+              email_sha256 bytea NOT NULL CONSTRAINT email_recovery_email_length CHECK (octet_length(email_sha256) = 32),
               passkey_challenge_sha256 bytea NULL CONSTRAINT email_recovery_challenge_length CHECK (octet_length(passkey_challenge_sha256) = 32),
               passkey_challenge_expires_at timestamptz NULL,
               PRIMARY KEY (tenant_id, id),

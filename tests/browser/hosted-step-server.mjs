@@ -180,7 +180,9 @@
 // - POST /login/api/transaction/extend from it: the step with a fresh life.
 //
 // Story 6.9b: email recovery for a Passkey-only account. recovery_login carries emailRecovery false; recovery_login_email is the
-// same screen where the Tenant allows email recovery, with "No codes? Recover by email". email_recovery_offer,
+// same screen where the Tenant allows email recovery, with "No codes? Recover by email".
+// - POST /login/api/recovery-login/reset from it, with RECOVERY_LOGIN_CSRF: Forgot password carrying the email posted (none when
+//   empty); any other CSRF token Login. email_recovery_offer,
 // email_recovery_cancel and email_recovery_enrol are the three link pages, each opened with its link in ?token= and carrying its
 // own link-bound CSRF token; email_recovery_link_expired is the Link expired every unusable one gets, with no link kept, so no
 // "Send a new link". The stubbed requests answer as Host.Hosted does, each refusing any other CSRF token with 403:
@@ -1020,6 +1022,9 @@ function answer(pathname, body, csrf, origin) {
       return normalizedRecoveryCode(body.code) === normalizedRecoveryCode(RECOVERY_LOGIN_CODE) ? passkeyRequired() : recoveryLogin(null, 'recovery_code_invalid');
     case '/login/api/recovery-login/back':
       return login();
+    case '/login/api/recovery-login/reset':
+      if (csrf !== RECOVERY_LOGIN_CSRF) return login();
+      return forgotPassword(email === '' ? null : email);
     case '/login/api/email-recovery/start':
       return body.token === EMAIL_RECOVERY_OFFER_LINK ? emailRecoveryPage('email_recovery_waiting') : emailRecoveryLinkExpired;
     case '/login/api/email-recovery/cancel':
@@ -1050,7 +1055,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two, Story 6.6's two, Story 6.7a's one, Story 6.7b's five, Story 6.8a's one, Story 6.8b's three and Story 6.9b's four. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two, Story 6.6's two, Story 6.7a's one, Story 6.7b's five, Story 6.8a's one, Story 6.8b's three and Story 6.9b's five. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -1093,6 +1098,7 @@ const API_PATHS = new Set([
   '/login/api/recovery-login/start',
   '/login/api/recovery-login',
   '/login/api/recovery-login/back',
+  '/login/api/recovery-login/reset',
   '/login/api/email-recovery/start',
   '/login/api/email-recovery/cancel',
   '/login/api/email-recovery/passkey/options',

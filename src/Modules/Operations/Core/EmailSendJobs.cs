@@ -37,7 +37,13 @@ internal static class EmailSendJobs
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    public static async Task SendAsync(JobRun run, CancellationToken cancellationToken)
+    public static Task SendAsync(JobRun run, CancellationToken cancellationToken) => DeliverAsync(run, cancellationToken);
+
+    /// <summary>
+    /// The send, as <see cref="SendAsync"/>: true once the provider accepted the email, false when it ended without a send
+    /// (Tenant inactive, no provider or recipient, held back, not rendered, refused). A transient failure throws.
+    /// </summary>
+    public static async Task<bool> DeliverAsync(JobRun run, CancellationToken cancellationToken)
     {
         // Misconfiguration fails fast, before anything is read or counted: the runner retries, then the job goes dead.
         var custody = run.Services.Custody
@@ -55,7 +61,7 @@ internal static class EmailSendJobs
         if (tenant is not { Status: TenantStatus.Active })
         {
             Log(run, "tenant_inactive");
-            return;
+            return false;
         }
 
         // 1. The provider, as stored now.
@@ -63,7 +69,7 @@ internal static class EmailSendJobs
         if (delivery is null)
         {
             await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, "no_provider", cancellationToken);
-            return;
+            return false;
         }
 
         // 2. The recipient, resolved from the User now, so an address changed after the job was queued is the one used.
@@ -71,22 +77,25 @@ internal static class EmailSendJobs
         if (to is null)
         {
             await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, "no_recipient", cancellationToken);
-            return;
+            return false;
         }
 
         // Exactly one mailbox: a stored list could otherwise fan out under one User's count.
         if (!NotificationsContract.IsSingleMailbox(to))
         {
             await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, "invalid_recipient", cancellationToken);
-            return;
+            return false;
         }
 
-        // 3. The per-recipient limit, in this run's transaction: a retried send rolls its count back.
-        var decision = await Limiter.AttemptAsync(context, NotificationsContract.EmailRecipientPolicy, userId!.Value.ToString("D"), cancellationToken);
-        if (!decision.Allowed)
+        // 3. The per-recipient limit, in this run's transaction: a retried send rolls its count back. An email recovery's
+        // start notice and enrol email are neither counted nor held back (Story 6.9b): one live recovery per User bounds them,
+        // and holding one back would let whoever floods the address suppress the cancel link, or the link the User waited for.
+        var exempt = templateId == NotificationsContract.EmailRecoveryStartedTemplate || templateId == NotificationsContract.EmailRecoveryReadyTemplate;
+        if (!exempt
+            && !(await Limiter.AttemptAsync(context, NotificationsContract.EmailRecipientPolicy, userId!.Value.ToString("D"), cancellationToken)).Allowed)
         {
             await EndAsync(run, NotificationsEvents.EmailHeldBack, userId, "held_back", cancellationToken);
-            return;
+            return false;
         }
 
         // 4. The template, with the credential decrypted only now.
@@ -96,7 +105,7 @@ internal static class EmailSendJobs
         if (text is null)
         {
             await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, "unknown_template", cancellationToken);
-            return;
+            return false;
         }
 
         string? credential = null;
@@ -122,7 +131,7 @@ internal static class EmailSendJobs
             catch (DecoderFallbackException)
             {
                 await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, "credential_invalid", cancellationToken);
-                return;
+                return false;
             }
         }
 
@@ -130,7 +139,7 @@ internal static class EmailSendJobs
         if (render.Status != EmailRenderStatus.Rendered)
         {
             await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, Code(render.Status), cancellationToken);
-            return;
+            return false;
         }
 
         // 5. The provider's secret, decrypted at the moment of use, then the send. A rejected secret never decrypts.
@@ -142,7 +151,7 @@ internal static class EmailSendJobs
         catch (KeyCustodyException e) when (e.Failure != KeyCustodyFailure.Unavailable)
         {
             await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, "secret_rejected", cancellationToken);
-            return;
+            return false;
         }
 
         var message = new EmailMessage(delivery.Provider.FromAddress, delivery.Provider.FromName, to, render.Subject!, render.Body!);
@@ -152,10 +161,10 @@ internal static class EmailSendJobs
         {
             case EmailSendOutcome.Sent:
                 await EndAsync(run, NotificationsEvents.EmailSent, userId, result.Reason, cancellationToken);
-                return;
+                return true;
             case EmailSendOutcome.Permanent:
                 await EndAsync(run, NotificationsEvents.EmailUndeliverable, userId, result.Reason, cancellationToken);
-                return;
+                return false;
             default:
                 // The reason is a fixed code. The runner keeps only its own fixed failure code and retries, then the job
                 // goes dead once its attempts are spent.

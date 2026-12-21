@@ -110,6 +110,9 @@ export const RECOVERY_LOGIN_START_PATH = '/login/api/recovery-login/start';
 export const RECOVERY_LOGIN_PATH = '/login/api/recovery-login';
 export const RECOVERY_LOGIN_BACK_PATH = '/login/api/recovery-login/back';
 
+/** Story 6.9b: "No codes? Recover by email" at Login's "Use a recovery code": Forgot password with the email typed. */
+export const RECOVERY_LOGIN_RESET_PATH = '/login/api/recovery-login/reset';
+
 /**
  * Story 6.9b: email recovery's "Start recovery" and "Cancel recovery", and its new Passkey's options and credential, each with
  * the page's own link and its link-bound CSRF token.
@@ -174,6 +177,7 @@ type ApiPath =
   | typeof MFA_RECOVERY_CODE_PATH
   | typeof RECOVERY_LOGIN_START_PATH
   | typeof RECOVERY_LOGIN_PATH
+  | typeof RECOVERY_LOGIN_RESET_PATH
   | typeof RECOVERY_LOGIN_BACK_PATH
   | typeof EMAIL_RECOVERY_START_PATH
   | typeof EMAIL_RECOVERY_CANCEL_PATH
@@ -432,6 +436,11 @@ export function postRecoveryLogin(stepVersion: number, email: string, code: stri
 /** Story 6.8b: Back at Login's "Use a recovery code": Login again. */
 export function postRecoveryLoginBack(stepVersion: number, csrfToken: string, tenant: string): Promise<Step> {
   return post(RECOVERY_LOGIN_BACK_PATH, { stepVersion }, csrfToken, tenant);
+}
+
+/** Story 6.9b: "No codes? Recover by email" at Login's "Use a recovery code": Forgot password, carrying the email as typed. */
+export function postRecoveryLoginReset(stepVersion: number, email: string, csrfToken: string, tenant: string): Promise<Step> {
+  return post(RECOVERY_LOGIN_RESET_PATH, { stepVersion, email }, csrfToken, tenant);
 }
 
 /** Story 6.9b: "Start recovery" on the offer link's page: the page's own link, with its link-bound CSRF token. */

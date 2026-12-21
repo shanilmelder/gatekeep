@@ -73,8 +73,8 @@ internal static class TenantSeeds
             $"VALUES ('{t}', '{n}', '{n}', 'vault:v1:c2VlZGVk', 1)"),
         // Story 6.9b: a User's email recovery, waiting out its delay.
         ("email_recovery", (t, n) =>
-            "INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at) " +
-            $"VALUES ('{t}', '{n}', '{n}', now(), now() + interval '1 day')"),
+            "INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at, email_sha256) " +
+            $"VALUES ('{t}', '{n}', '{n}', now(), now() + interval '1 day', sha256(convert_to('{n}', 'UTF8')))"),
         ("one_time_token", (t, n) =>
             "INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at) " +
             $"VALUES ('{t}', '{n}', '{n}', '{n}', 'email_verification', sha256(convert_to('{t}{n}', 'UTF8')), now() + interval '1 day')"),
