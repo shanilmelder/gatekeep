@@ -450,7 +450,8 @@ public static class TableRegistry
         }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
         {
             [Hosted] = [new ColumnGrant(Update, ["sign_count", "last_used_at"])],
-            [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
+            // Story 6.9b: the email recovery ready job reads whether a User still holds a Passkey, by its kind.
+            [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id", "kind"])],
             [Admin] = [new ColumnGrant(Select, ["tenant_id", "user_id", "kind", "created_at", "last_used_at", "backed_up"])],
         }, RowGuard),
         // Story 6.2: a User's Recovery Codes, only as HMACs under the Tenant's hmac key. Host.Hosted issues them, replacing
@@ -464,6 +465,18 @@ public static class TableRegistry
         {
             [Hosted] = [new ColumnGrant(Update, ["confirmed_at", "used_at"])],
             [Worker] = [new ColumnGrant(Select, ["tenant_id", "user_id"])],
+        }, RowGuard),
+        // Story 6.9b: a Passkey-only User's email recovery, from its start to its end, holding a pending Passkey registration's
+        // challenge only as its SHA-256. Host.Hosted starts, cancels and completes it; the ready job, as gk_worker, marks it ready
+        // or ended; a Tenant's deletion and a deleted User's purge, as gk_worker, delete it. gk_admin gets nothing.
+        new("email_recovery", TableClass.Tenant, "Identity", TableUse.Runtime, new Dictionary<string, IReadOnlyList<string>>
+        {
+            [Hosted] = [Select, Insert],
+            [Worker] = [Select, Delete],
+        }, new Dictionary<string, IReadOnlyList<ColumnGrant>>
+        {
+            [Hosted] = [new ColumnGrant(Update, ["cancelled_at", "completed_at", "ended_at", "ended_reason", "passkey_challenge_sha256", "passkey_challenge_expires_at"])],
+            [Worker] = [new ColumnGrant(Update, ["ready_sent_at", "ended_at", "ended_reason"])],
         }, RowGuard),
         // Story 6.5b: a User's authenticator app, its seed only as Transit ciphertext under the Tenant's totp key. Host.Hosted
         // stores and reads it and updates only its last use; a Tenant's deletion and a deleted User's purge, as gk_worker,

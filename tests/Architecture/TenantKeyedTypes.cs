@@ -48,6 +48,8 @@ public static class TenantKeyedTypes
         ["sessions.expired_state.sweep"] = KeyScope.DeploymentWide("Not one Tenant's job: it reads only active Tenant IDs and the job table, and enqueues one sessions.expired_state.purge job in each Tenant's own scope. It deletes nothing. Story 5.5: for a Tenant with a deleted User it starts or retries that Tenant's identity.user.purge Operation, a Deployment control row."),
         ["sessions.expired_state.purge"] = KeyScope.Tenant,
         ["notifications.email.send"] = KeyScope.Tenant,
+        // Story 6.9b: an email recovery's delayed ready job, in its Tenant's own scope.
+        ["notifications.email_recovery.ready"] = KeyScope.Tenant,
     };
 
     /// <summary>
@@ -125,6 +127,12 @@ public static class TenantKeyedTypes
         ["Gatekeep.Modules.Protocol.Contracts.RecoveryLoginLimits.Source"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.RecoveryLoginLimits.TenantPolicy"] = KeyScope.Tenant,
         ["Gatekeep.Modules.Protocol.Contracts.RecoveryLoginLimits.SourcePolicy"] = KeyScope.Tenant,
+        // Story 6.9b: email recovery's link requests, counted in each Tenant's own tenant_attempt rows, never by account, address
+        // or link.
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.Tenant"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.Source"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.TenantPolicy"] = KeyScope.Tenant,
+        ["Gatekeep.Modules.Protocol.Contracts.EmailRecoveryLimits.SourcePolicy"] = KeyScope.Tenant,
         // Story 4.11: password reset requests, counted in each Tenant's own tenant_attempt rows. The recipient key is an
         // address, counted for every address alike before any lookup, so it can't reveal an account.
         ["Gatekeep.Modules.Protocol.Contracts.PasswordResetLimits.Tenant"] = KeyScope.Tenant,

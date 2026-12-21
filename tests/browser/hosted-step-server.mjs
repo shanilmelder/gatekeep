@@ -179,6 +179,21 @@
 // - POST /login/api/recovery-login/back from it: Login.
 // - POST /login/api/transaction/extend from it: the step with a fresh life.
 //
+// Story 6.9b: email recovery for a Passkey-only account. recovery_login carries emailRecovery false; recovery_login_email is the
+// same screen where the Tenant allows email recovery, with "No codes? Recover by email". email_recovery_offer,
+// email_recovery_cancel and email_recovery_enrol are the three link pages, each opened with its link in ?token= and carrying its
+// own link-bound CSRF token; email_recovery_link_expired is the Link expired every unusable one gets, with no link kept, so no
+// "Send a new link". The stubbed requests answer as Host.Hosted does, each refusing any other CSRF token with 403:
+// - POST /login/api/email-recovery/start, with the offer's token: EMAIL_RECOVERY_OFFER_LINK gets "Your recovery starts in 24
+//   hours."; EMAIL_RECOVERY_LIMITED_LINK the limited 429 Generic error temporarily_unavailable; any other link Link expired.
+// - POST /login/api/email-recovery/cancel, with the cancel page's token: EMAIL_RECOVERY_CANCEL_LINK gets "Recovery cancelled.";
+//   any other link Link expired.
+// - POST /login/api/email-recovery/passkey/options, with the enrol page's token: EMAIL_RECOVERY_ENROL_LINK gets the page
+//   carrying creation options for RP localhost with EMAIL_RECOVERY_CHALLENGE; any other link Link expired.
+// - POST /login/api/email-recovery/passkey, with the enrol page's token: EMAIL_RECOVERY_ENROL_LINK and a credential whose client
+//   data is a webauthn.create for EMAIL_RECOVERY_CHALLENGE at this server's origin get { codes: RECOVERY_CODES }, the reveal that
+//   is not a step; anything else Link expired.
+//
 //   node hosted-step-server.mjs <port>
 
 import { createHash } from 'node:crypto';
@@ -600,13 +615,44 @@ const mfaRecoveryCode = (error = null) => ({
   csrfToken: MFA_RECOVERY_CODE_CSRF,
 });
 
-const recoveryLogin = (email = null, error = null) => ({
+const recoveryLogin = (email = null, error = null, emailRecovery = false) => ({
   step: 'recovery_login',
   stepVersion: 2,
   expiresInSeconds: LIFE,
-  data: { tenant: 'Northwind', email, error },
+  data: { tenant: 'Northwind', email, error, emailRecovery },
   csrfToken: RECOVERY_LOGIN_CSRF,
 });
+
+/** Story 6.9b: the email recovery link pages' link-bound CSRF tokens, and the links each page is opened with in ?token=. */
+export const EMAIL_RECOVERY_OFFER_CSRF = 'fixture-email-recovery-offer-csrf';
+export const EMAIL_RECOVERY_CANCEL_CSRF = 'fixture-email-recovery-cancel-csrf';
+export const EMAIL_RECOVERY_ENROL_CSRF = 'fixture-email-recovery-enrol-csrf';
+export const EMAIL_RECOVERY_OFFER_LINK = 'ten_aaaaaaaaaaaaaaaaaaaaaaaaaa.DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD';
+export const EMAIL_RECOVERY_CANCEL_LINK = 'ten_aaaaaaaaaaaaaaaaaaaaaaaaaa.EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE';
+export const EMAIL_RECOVERY_ENROL_LINK = 'ten_aaaaaaaaaaaaaaaaaaaaaaaaaa.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF';
+export const EMAIL_RECOVERY_LIMITED_LINK = 'ten_aaaaaaaaaaaaaaaaaaaaaaaaaa.GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG';
+
+/** Story 6.9b: the challenge the enrol page's stubbed options carry, as base64url: 32 bytes. */
+export const EMAIL_RECOVERY_CHALLENGE = Buffer.alloc(32, 14).toString('base64url');
+
+const emailRecoveryPage = (step, csrfToken = null) => ({ step, stepVersion: 1, expiresInSeconds: null, data: { tenant: 'Northwind' }, csrfToken });
+
+const emailRecoveryEnrol = (options = null) => ({
+  step: 'email_recovery_enrol',
+  stepVersion: 1,
+  expiresInSeconds: null,
+  data: { tenant: 'Northwind', options },
+  csrfToken: EMAIL_RECOVERY_ENROL_CSRF,
+});
+
+/** Story 6.9b: every refusal on the email recovery routes: Link expired with no link kept. */
+const emailRecoveryLinkExpired = {
+  step: 'link_expired',
+  stepVersion: 1,
+  expiresInSeconds: null,
+  data: { tenant: 'Northwind', token: null, purpose: 'verification' },
+  csrfToken: null,
+};
 
 /** Story 6.8a: a typed code as the server normalizes it: upper case, hyphens and spaces gone. */
 const normalizedRecoveryCode = (code) => (typeof code === 'string' ? code.replace(/[-\s]/g, '').toUpperCase() : '');
@@ -778,6 +824,11 @@ const fixtures = {
   mfa_recovery_code_exhausted: JSON.stringify(mfaRecoveryCode('code_attempts_exhausted')),
   recovery_login: JSON.stringify(recoveryLogin()),
   recovery_login_invalid: JSON.stringify(recoveryLogin('passkey.only@example.com', 'recovery_code_invalid')),
+  recovery_login_email: JSON.stringify(recoveryLogin(null, null, true)),
+  email_recovery_offer: JSON.stringify(emailRecoveryPage('email_recovery_offer', EMAIL_RECOVERY_OFFER_CSRF)),
+  email_recovery_cancel: JSON.stringify(emailRecoveryPage('email_recovery_cancel', EMAIL_RECOVERY_CANCEL_CSRF)),
+  email_recovery_enrol: JSON.stringify(emailRecoveryEnrol()),
+  email_recovery_link_expired: JSON.stringify(emailRecoveryLinkExpired),
   enrolment_security_key_registered: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REGISTERED_CSRF)),
   enrolment_security_key_refusing: JSON.stringify(enrolmentSecurityKey(null, null, SECURITY_KEY_REFUSE_CSRF)),
   recovery_codes_reveal_failing: JSON.stringify(recoveryCodes(null, RECOVERY_FAIL_CSRF)),
@@ -969,6 +1020,16 @@ function answer(pathname, body, csrf, origin) {
       return normalizedRecoveryCode(body.code) === normalizedRecoveryCode(RECOVERY_LOGIN_CODE) ? passkeyRequired() : recoveryLogin(null, 'recovery_code_invalid');
     case '/login/api/recovery-login/back':
       return login();
+    case '/login/api/email-recovery/start':
+      return body.token === EMAIL_RECOVERY_OFFER_LINK ? emailRecoveryPage('email_recovery_waiting') : emailRecoveryLinkExpired;
+    case '/login/api/email-recovery/cancel':
+      return body.token === EMAIL_RECOVERY_CANCEL_LINK ? emailRecoveryPage('email_recovery_cancelled') : emailRecoveryLinkExpired;
+    case '/login/api/email-recovery/passkey/options':
+      return body.token === EMAIL_RECOVERY_ENROL_LINK ? emailRecoveryEnrol({ ...passkeyOptions, challenge: EMAIL_RECOVERY_CHALLENGE }) : emailRecoveryLinkExpired;
+    case '/login/api/email-recovery/passkey':
+      return body.token === EMAIL_RECOVERY_ENROL_LINK && createdHere(body.credential, origin, EMAIL_RECOVERY_CHALLENGE)
+        ? { codes: [...RECOVERY_CODES] }
+        : emailRecoveryLinkExpired;
     case '/login/api/logout':
       return loggedOut(
         body.idTokenHint === ID_TOKEN_HINT && body.postLogoutRedirectUri === APP_LOGOUT_URL
@@ -989,7 +1050,7 @@ function answer(pathname, body, csrf, origin) {
   return password(email);
 }
 
-/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two, Story 6.6's two, Story 6.7a's one, Story 6.7b's five, Story 6.8a's one and Story 6.8b's three. */
+/** The stubbed API's paths: Story 4.2's two, Story 4.7's sign-up and verification requests, Story 4.9's two, Story 4.11's five, Story 4.13's one, Story 5.3's one, Story 6.1's three, Story 6.2's two, Story 6.3's two, Story 6.5a's three, Story 6.5b's two, Story 6.6's two, Story 6.7a's one, Story 6.7b's five, Story 6.8a's one, Story 6.8b's three and Story 6.9b's four. */
 const API_PATHS = new Set([
   '/login/api/identifier',
   '/login/api/transaction/extend',
@@ -1032,7 +1093,19 @@ const API_PATHS = new Set([
   '/login/api/recovery-login/start',
   '/login/api/recovery-login',
   '/login/api/recovery-login/back',
+  '/login/api/email-recovery/start',
+  '/login/api/email-recovery/cancel',
+  '/login/api/email-recovery/passkey/options',
+  '/login/api/email-recovery/passkey',
 ]);
+
+/** Story 6.9b: each email recovery request's link-bound CSRF token. */
+const EMAIL_RECOVERY_CSRF_BY_PATH = {
+  '/login/api/email-recovery/start': EMAIL_RECOVERY_OFFER_CSRF,
+  '/login/api/email-recovery/cancel': EMAIL_RECOVERY_CANCEL_CSRF,
+  '/login/api/email-recovery/passkey/options': EMAIL_RECOVERY_ENROL_CSRF,
+  '/login/api/email-recovery/passkey': EMAIL_RECOVERY_ENROL_CSRF,
+};
 
 /** The fixtures a real step page answers 200 for: every step but Generic error and the unreadable ones. */
 const OK_FIXTURES = new Set([
@@ -1044,7 +1117,8 @@ const OK_FIXTURES = new Set([
   'enrolment_code', 'enrolment_choice', 'passkey_required', 'enrolment_totp', 'enrolment_totp_reveal_failing',
   'enrolment_totp_reveal_malformed', 'enrolment_security_key', 'enrolment_security_key_registered', 'enrolment_security_key_refusing',
   'mfa_totp', 'mfa_totp_other', 'mfa_security_key', 'mfa_security_key_only', 'mfa_security_key_exhausted', 'mfa_passkey', 'mfa_choice',
-  'mfa_recovery_code', 'mfa_recovery_code_exhausted', 'recovery_login', 'recovery_login_invalid',
+  'mfa_recovery_code', 'mfa_recovery_code_exhausted', 'recovery_login', 'recovery_login_invalid', 'recovery_login_email',
+  'email_recovery_offer', 'email_recovery_cancel', 'email_recovery_enrol', 'email_recovery_link_expired',
 ]);
 
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
@@ -1075,7 +1149,9 @@ const server = createServer((request, response) => {
               ? [LOGOUT_CSRF]
               : url.pathname === '/login/api/setup/complete'
                 ? [SETUP_CSRF]
-                : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF, ENROLMENT_CODE_CSRF, ENROLMENT_CHOICE_CSRF, PASSKEY_REQUIRED_CSRF, ENROLMENT_TOTP_CSRF, ENROLMENT_TOTP_FAIL_CSRF, ENROLMENT_TOTP_MALFORMED_CSRF, ...SECURITY_KEY_CSRFS, MFA_TOTP_CSRF, ...MFA_CSRFS, RECOVERY_LOGIN_CSRF];
+                : Object.hasOwn(EMAIL_RECOVERY_CSRF_BY_PATH, url.pathname)
+                  ? [EMAIL_RECOVERY_CSRF_BY_PATH[url.pathname]]
+                  : [CSRF, SIGNUP_CSRF, VERIFY_CSRF, PASSWORD_CSRF, FORGOT_CSRF, RESET_SENT_CSRF, PASSKEY_CSRF, PASSKEY_REFUSE_CSRF, RECOVERY_CSRF, RECOVERY_FAIL_CSRF, RECOVERY_MALFORMED_CSRF, LOGIN_PASSKEY_REFUSE_CSRF, ENROLMENT_CODE_CSRF, ENROLMENT_CHOICE_CSRF, PASSKEY_REQUIRED_CSRF, ENROLMENT_TOTP_CSRF, ENROLMENT_TOTP_FAIL_CSRF, ENROLMENT_TOTP_MALFORMED_CSRF, ...SECURITY_KEY_CSRFS, MFA_TOTP_CSRF, ...MFA_CSRFS, RECOVERY_LOGIN_CSRF];
       if (!allowed.includes(presented)) return json(403, { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'csrf_mismatch' } });
       let body;
       try {
@@ -1090,6 +1166,11 @@ const server = createServer((request, response) => {
       // Story 6.5a: a wrong code over the source's limit gets the existing limited answer, as Host.Hosted answers it.
       // Story 6.7a: and the authenticator app challenge's.
       if ((url.pathname === '/login/api/enrolment/email-code' || url.pathname === '/login/api/mfa/totp') && body?.code === LIMITED_CODE) {
+        const limited = { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } };
+        return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
+      }
+      // Story 6.9b: "Start recovery" over the source's limit gets the limited answer, as Host.Hosted answers it.
+      if (url.pathname === '/login/api/email-recovery/start' && body?.token === EMAIL_RECOVERY_LIMITED_LINK) {
         const limited = { ...genericError('Northwind'), data: { ...genericError('Northwind').data, code: 'temporarily_unavailable' } };
         return send(429, 'application/json; charset=utf-8', JSON.stringify(limited), { 'Cache-Control': 'no-store', Pragma: 'no-cache', 'Retry-After': '900' });
       }

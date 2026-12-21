@@ -37,6 +37,8 @@ internal static class ProductionJobs
 
     public static readonly JobType SendEmail = NotificationsContract.SendEmailJob;
 
+    public static readonly JobType EmailRecoveryReady = NotificationsContract.EmailRecoveryReadyJob;
+
     public static readonly JobRegistry Registry = new(
     [
         new JobDefinition(
@@ -212,6 +214,17 @@ internal static class ProductionJobs
             runAs: JobRole.Worker,
             maxAttempts: EmailSendJobs.MaxAttempts,
             handler: EmailSendJobs.SendAsync,
+            mayCarryCredential: true),
+        // Story 6.9b: Host.Hosted queues an email recovery's ready job when it starts, due 24 hours later, carrying the enrol email,
+        // its link encrypted as any link email's is; the run re-reads and locks the recovery and sends that email only while the
+        // recovery still qualifies. Five attempts, then dead, as the send job.
+        new JobDefinition(
+            EmailRecoveryReady,
+            JobScope.Tenant,
+            enqueuingRoles: [JobRole.Hosted],
+            runAs: JobRole.Worker,
+            maxAttempts: EmailSendJobs.MaxAttempts,
+            handler: EmailRecoveryJobs.ReadyAsync,
             mayCarryCredential: true),
     ]);
 

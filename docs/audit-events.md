@@ -26,6 +26,9 @@ Every audit type code Gatekeep writes, declared in its module's contract. Codes 
 | `audit.retention.checkpoint` | Audit | Success | Retention deleted a chain's sealed prefix past the Log period. Names the last deleted row's epoch, seq and hash. | None |
 | `authentication.email_code.failed` | Authentication | Failure | A one-time email code was spent by too many wrong attempts. Anonymous; the target is the User. | Sign-ins and failures |
 | `authentication.email_code.sent` | Authentication | Success | A one-time email code was issued and its email queued. Anonymous; the target is the User. The code isn't in the event. | Sign-ins and failures |
+| `authentication.email_recovery.cancelled` | Authentication | Success | An email recovery of a User's account was cancelled through its notice's link. The User is Actor and target. | Sign-ins and failures |
+| `authentication.email_recovery.started` | Authentication | Success | A User started an email recovery of their account; its enrol link follows after a 24-hour delay. The User is Actor and target. | Sign-ins and failures |
+| `authentication.email_recovery.succeeded` | Authentication | Success | A User recovered their account by email with a new Passkey; their other credentials and Sessions ended. The User is Actor and target. | Sign-ins and failures |
 | `authentication.enrolment.required` | Authentication | Success | The Tenant's MFA policy sent a User with no Passkey or Factor to enrol one before any Session. The User is Actor and target. | Sign-ins and failures |
 | `authentication.mfa.failed` | Authentication | Failure | A User's second factor at the MFA challenge failed: a wrong or reused code, or a refused key or passkey. The User is Actor and target. | Sign-ins and failures |
 | `authentication.passkey_signin.failed` | Authentication | Failure | A Passkey sign-in at Hosted Login was refused after the Passkey's signature verified. Anonymous; the target is the User. | Sign-ins and failures |
@@ -123,7 +126,7 @@ Each class a Tenant's Log must cover, and the codes that prove it. A pending cla
 
 | Class | Codes | Status |
 | --- | --- | --- |
-| Sign-ins and failures | `authentication.email_code.failed`, `authentication.email_code.sent`, `authentication.enrolment.required`, `authentication.mfa.failed`, `authentication.passkey_signin.failed`, `authentication.passkey_signin.succeeded`, `authentication.recovery_login.failed`, `authentication.recovery_login.succeeded`, `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
+| Sign-ins and failures | `authentication.email_code.failed`, `authentication.email_code.sent`, `authentication.email_recovery.cancelled`, `authentication.email_recovery.started`, `authentication.email_recovery.succeeded`, `authentication.enrolment.required`, `authentication.mfa.failed`, `authentication.passkey_signin.failed`, `authentication.passkey_signin.succeeded`, `authentication.recovery_login.failed`, `authentication.recovery_login.succeeded`, `authentication.signin.failed`, `authentication.signin.succeeded` | Proved |
 | Password resets | `identity.password.reset` | Proved |
 | Email changes | None yet | Pending: Story 16.8 |
 | Factor events | `identity.passkey.created`, `identity.passkey.removed`, `identity.security_key.added`, `identity.security_key.removed`, `identity.totp_factor.added` | Proved |

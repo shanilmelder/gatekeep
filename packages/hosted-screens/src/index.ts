@@ -47,3 +47,10 @@ export { MfaChoiceScreen, type MfaChoiceScreenProps, type MfaMethod } from './Mf
 export { MfaRecoveryCodeScreen, type MfaRecoveryCodeScreenProps } from './MfaRecoveryCodeScreen';
 // Story 6.8b: "Use a recovery code" at Login, for a Passkey-only account.
 export { RecoveryLoginScreen, type RecoveryLoginScreenProps } from './RecoveryLoginScreen';
+// Story 6.9b: email recovery for a Passkey-only account: the offer, cancel and enrol link pages and their answers.
+export { EmailRecoveryOfferScreen, type EmailRecoveryOfferScreenProps } from './EmailRecoveryOfferScreen';
+export { EmailRecoveryWaitingScreen, type EmailRecoveryWaitingScreenProps } from './EmailRecoveryWaitingScreen';
+export { EmailRecoveryCancelScreen, type EmailRecoveryCancelScreenProps } from './EmailRecoveryCancelScreen';
+export { EmailRecoveryCancelledScreen, type EmailRecoveryCancelledScreenProps } from './EmailRecoveryCancelledScreen';
+export { EmailRecoveryEnrolScreen, type EmailRecoveryEnrolScreenProps } from './EmailRecoveryEnrolScreen';
+export { EmailRecoveryDoneScreen, type EmailRecoveryDoneScreenProps } from './EmailRecoveryDoneScreen';

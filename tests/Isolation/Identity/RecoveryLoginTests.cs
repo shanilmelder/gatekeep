@@ -48,10 +48,13 @@ public sealed class RecoveryLoginTests(PostgresFixture postgres, OpenBaoFixture 
         // The email-and-code screen: no email, no code, nothing about any account.
         Assert.Equal(StepNames.RecoveryLogin, SignUpFlow.Name(step));
         Assert.Equal(
-            ["email", "error", "tenant"],
+            ["email", "emailRecovery", "error", "tenant"],
             SignUpFlow.Data(step).EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal(JsonValueKind.Null, SignUpFlow.Data(step).GetProperty("email").ValueKind);
         Assert.Equal(JsonValueKind.Null, SignUpFlow.Data(step).GetProperty("error").ValueKind);
+
+        // Story 6.9b: email recovery isn't allowed in this Tenant, so "No codes? Recover by email" doesn't show.
+        Assert.False(SignUpFlow.Data(step).GetProperty("emailRecovery").GetBoolean());
         Assert.Equal(1L, await flow.RowsAsync("signin_transaction", "completed_steps = ARRAY['recovery_login']::text[] AND enrolling_user_id IS NULL"));
         Assert.Equal(hmacs, host.Custody.Calls(KeyOperation.Hmac));
 

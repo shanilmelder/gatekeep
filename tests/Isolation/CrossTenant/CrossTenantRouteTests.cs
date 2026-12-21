@@ -502,6 +502,66 @@ public sealed class CrossTenantRouteTests(PostgresFixture postgres, OpenBaoFixtu
                 break;
             }
 
+            case ProtocolContract.RecoverPath:
+            case ProtocolContract.EmailRecoveryStartPath:
+            case ProtocolContract.RecoverCancelPath:
+            case ProtocolContract.EmailRecoveryCancelPath:
+            case ProtocolContract.RecoverEnrolPath:
+            case ProtocolContract.EmailRecoveryPasskeyOptionsPath:
+            case ProtocolContract.EmailRecoveryPasskeyPath:
+            {
+                // Story 6.9b: Tenant A's real email recovery links, offer, cancel and enrol, for a Passkey-only User of A whose
+                // recovery is ready, at B's host, with each link's own link-bound CSRF token: refused by their prefix before any
+                // lookup, as Link expired. Neither Tenant changes, B logs nothing of A, and the links still open their pages at A.
+                var seeded = await Gatekeep.Tests.Isolation.Identity.EmailRecoveryFlow.SeedReadyAsync(database, a.TenantId);
+                var snapshot = await Gatekeep.Tests.Isolation.Identity.EmailRecoveryFlow.SnapshotAsync(database, a.TenantId);
+                var eventsB = await database.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{b.TenantId}'");
+                var jobs = host.Jobs.Jobs.Count;
+                var (token, page) = entry.Pattern switch
+                {
+                    ProtocolContract.RecoverPath or ProtocolContract.EmailRecoveryStartPath => (seeded.Offer, ProtocolContract.RecoverPath),
+                    ProtocolContract.RecoverCancelPath or ProtocolContract.EmailRecoveryCancelPath => (seeded.Cancel, ProtocolContract.RecoverCancelPath),
+                    _ => (seeded.Enrol, ProtocolContract.RecoverEnrolPath),
+                };
+
+                var atB = new HostedBrowser(host, HostB);
+                string body;
+                if (method == "GET")
+                {
+                    using var response = await atB.GetAsync($"{entry.Pattern}?token={Uri.EscapeDataString(token)}");
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    body = await response.Content.ReadAsStringAsync(Cancellation);
+                    using var step = StepPage.Read(body);
+                    Assert.Equal(StepNames.LinkExpired, step.RootElement.GetProperty("step").GetString());
+                }
+                else
+                {
+                    using var response = await atB.PostAsync(
+                        entry.Pattern, new { token, credential = new { } }, Gatekeep.Tests.Isolation.Identity.EmailRecoveryFlow.Csrf(page, token));
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    body = await response.Content.ReadAsStringAsync(Cancellation);
+                    using var step = JsonDocument.Parse(body);
+                    Assert.Equal(StepNames.LinkExpired, step.RootElement.GetProperty("step").GetString());
+                }
+
+                Assert.DoesNotContain(HostA, body, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(a.TenantId.ToString(), body, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(jobs, host.Jobs.Jobs.Count);
+                Assert.Equal(snapshot, await Gatekeep.Tests.Isolation.Identity.EmailRecoveryFlow.SnapshotAsync(database, a.TenantId));
+                Assert.Equal(eventsB, await database.ScalarAsync<long>($"SELECT count(*) FROM audit_event WHERE tenant_id = '{b.TenantId}'"));
+                Assert.Equal(0L, await database.ScalarAsync<long>($"SELECT count(*) FROM email_recovery WHERE tenant_id = '{b.TenantId}'"));
+                Assert.Empty(atB.SetCookies);
+
+                // The cancel link still opens its page at A: the recovery there is untouched.
+                using (var opened = await new HostedBrowser(host, HostA).GetAsync($"{ProtocolContract.RecoverCancelPath}?token={Uri.EscapeDataString(seeded.Cancel)}"))
+                using (var step = StepPage.Read(await opened.Content.ReadAsStringAsync(Cancellation)))
+                {
+                    Assert.Equal(StepNames.EmailRecoveryCancel, step.RootElement.GetProperty("step").GetString());
+                }
+
+                break;
+            }
+
             case ProtocolContract.EndSessionPath:
             case ProtocolContract.LogoutPath:
             {

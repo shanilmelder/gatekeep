@@ -62,8 +62,16 @@ internal sealed class TokenEndpointServices(
     MfaPasskeyLimits? mfaPasskeyLimits = null,
     RecoveryCodeLimits? recoveryCodeLimits = null,
     IRecoveryLogin? recoveryLogin = null,
-    RecoveryLoginLimits? recoveryLoginLimits = null)
+    RecoveryLoginLimits? recoveryLoginLimits = null,
+    IEmailRecovery? emailRecovery = null,
+    EmailRecoveryLimits? emailRecoveryLimits = null)
 {
+    /// <summary>A Passkey-only User's recovery by email (Story 6.9b).</summary>
+    public IEmailRecovery EmailRecovery { get; } = emailRecovery ?? throw new ArgumentNullException(nameof(emailRecovery));
+
+    /// <summary>The limits email recovery's link requests count under (Story 6.9b).</summary>
+    public EmailRecoveryLimits EmailRecoveryLimits { get; } = emailRecoveryLimits ?? EmailRecoveryLimits.Default;
+
     /// <summary>Login's "Use a recovery code", for a Passkey-only account (Story 6.8b).</summary>
     public IRecoveryLogin RecoveryLogin { get; } = recoveryLogin ?? throw new ArgumentNullException(nameof(recoveryLogin));
 

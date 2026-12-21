@@ -50,7 +50,8 @@ public sealed class EmailSendTests(PostgresFixture postgres)
         Assert.Equal(new[] { TableRegistry.Hosted, TableRegistry.Worker, TableRegistry.Admin }, definition.EnqueuingRoles);
         Assert.True(definition.MayCarryCredential);
         Assert.False(definition.NeverDead);
-        Assert.Equal(5, NotificationsContract.EmailTemplateIds.Distinct().Count());
+        // Story 6.9b: and the three email recovery templates.
+        Assert.Equal(8, NotificationsContract.EmailTemplateIds.Distinct().Count());
     }
 
     /// <summary>The acceptance path: resolved at send time, ciphertext in the payload, erased after, host from the stored issuer.</summary>
@@ -419,7 +420,7 @@ public sealed class EmailSendTests(PostgresFixture postgres)
     }
 
     [Fact]
-    public async Task Migration_template_ID_check_is_exactly_the_five_contract_IDs()
+    public async Task Migration_template_ID_check_is_exactly_the_contract_IDs()
     {
         var database = await CreateAsync(postgres, registry: null);
 
@@ -430,7 +431,7 @@ public sealed class EmailSendTests(PostgresFixture postgres)
             .ToHashSet();
 
         Assert.True(ids.SetEquals(NotificationsContract.EmailTemplateIds), definition);
-        Assert.Equal(5, ids.Count);
+        Assert.Equal(8, ids.Count);
     }
 
     [Fact]

@@ -314,6 +314,7 @@ internal static class CanaryFlows
 
         // Story 4.5: the first production type carrying a credential, a link token, plus the provider's secret.
         new("notifications.email", [new(SurfaceKind.JobType, "notifications.email.send")], EmailSendAsync),
+        new("notifications.email_recovery", [new(SurfaceKind.JobType, "notifications.email_recovery.ready")], EmailRecoveryReadyAsync),
         new("custody.openbao", [], CustodyAsync),
         new("audit.appender", [], AppenderAsync),
 
@@ -3987,6 +3988,86 @@ internal static class CanaryFlows
             + $"'{(failing ? Gatekeep.Modules.Notifications.Contracts.NotificationsEvents.EmailUndeliverable : Gatekeep.Modules.Notifications.Contracts.NotificationsEvents.EmailSent).Code.Value}'"));
 
         // The provider got the link: the path really ran. What it received left the Deployment, so it isn't scanned.
+        Assert.All(sender.Sends, s => Assert.Contains(Uri.EscapeDataString(token.Value), s.Message.Body, StringComparison.Ordinal));
+        Assert.All(sender.Sends, s => Assert.Equal(providerSecret.Value, s.Secret));
+    }
+
+    /// <summary>
+    /// Story 6.9b: an email recovery's ready job, through the real job. Its enrol link and the provider's secret are canaries:
+    /// the link travels only as payload ciphertext, from the start of the recovery to its ready email, and neither may reach a
+    /// table, an event or a log line. The job re-reads the recovery, marks it ready and sends the enrol email in one run.
+    /// Normally the provider accepts it; failing, it answers a transient error on every attempt, so each run rolls back,
+    /// marking nothing, until the job goes dead.
+    /// </summary>
+    private static async Task EmailRecoveryReadyAsync(CanaryFlowContext context, FlowRun run, bool failing)
+    {
+        const int MaxAttempts = 5;
+
+        var token = run.Plant("email-recovery-enrol-link");
+        var providerSecret = run.Plant("email-provider-secret");
+        var database = await JobDatabase.CreateAsync(context.Postgres, registry: null);
+        run.Database = database.Name;
+        var custody = new FakeKeyCustody();
+        var user = Guid.CreateVersion7();
+        var recovery = Guid.CreateVersion7();
+
+        var ciphertext = await custody.EncryptAsync(
+            KeyName.ForTenant(TenantKeyClass.Email, JobDatabase.TenantA),
+            JobDatabase.TenantA,
+            new Secret<byte[]>(Encoding.UTF8.GetBytes(providerSecret.Value)),
+            CanaryFlowContext.Cancellation);
+
+        // A Passkey-only User of a Tenant that allows email recovery, whose recovery is due.
+        await database.SuperuserAsync(
+            $"INSERT INTO \"user\" (tenant_id, id, email, email_verified_at) VALUES ('{JobDatabase.TenantA}', '{user}', 'canary.user@example.test', now()); "
+            + "INSERT INTO webauthn_credential (tenant_id, id, user_id, kind, credential_id, public_key, sign_count, aaguid, backup_eligible, backed_up) "
+            + $"VALUES ('{JobDatabase.TenantA}', gen_random_uuid(), '{user}', 'passkey', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), "
+            + "decode('01', 'hex'), 0, gen_random_uuid(), false, false); "
+            + $"INSERT INTO tenant_settings (tenant_id, mfa_policy, email_recovery_allowed) VALUES ('{JobDatabase.TenantA}', 'never', true) "
+            + "ON CONFLICT (tenant_id) DO UPDATE SET mfa_policy = 'never', email_recovery_allowed = true; "
+            + "INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at) "
+            + $"VALUES ('{JobDatabase.TenantA}', '{recovery}', '{user}', now() - interval '2 days', now() - interval '1 minute'); "
+            + "INSERT INTO email_provider (tenant_id, kind, settings, from_address, secret_ciphertext) "
+            + $"VALUES ('{JobDatabase.TenantA}', 'sendgrid', '{{\"region\":\"global\"}}', 'no-reply@example.test', '{ciphertext.Value}')");
+
+        var job = await database.InScopeAsync(
+            TableRegistry.Hosted,
+            JobDatabase.TenantA,
+            c => OperationsContract.CreateEnqueuer(OperationsContract.ProductionRegistry, custody).EnqueueAsync(
+                c,
+                Gatekeep.Modules.Notifications.Contracts.NotificationsContract.EmailRecoveryReadyJob,
+                Gatekeep.Modules.Notifications.Contracts.NotificationsContract.EmailRecoveryReadyPayload(
+                    recovery, user, new Secret<byte[]>(Encoding.ASCII.GetBytes(token.Value))),
+                runAfter: null,
+                CanaryFlowContext.Cancellation));
+
+        var sender = new Gatekeep.Tests.Isolation.Notifications.RecordingEmailSender
+        {
+            Result = failing ? EmailSendResult.Transient("http_503") : EmailSendResult.Sent,
+        };
+
+        var captured = new CapturedConsole();
+        using (var logging = CapturedLogging.Create(captured, LogLevel.Trace))
+        {
+            var logger = logging.GetRequiredService<ILoggerFactory>().CreateLogger("Gatekeep.Jobs");
+            await using var runner = OperationsContract.CreateRunner(
+                OperationsContract.ProductionRegistry, database.Databases, JobDatabase.FastOptions, custody, logger, email: sender);
+
+            for (var attempt = 1; attempt <= (failing ? MaxAttempts : 1); attempt++)
+            {
+                await database.MakeDueAsync(job);
+                Assert.True(await runner.RunOnceAsync(CanaryFlowContext.Cancellation));
+            }
+        }
+
+        run.Capture("email recovery job log", captured.Text);
+
+        Assert.Equal(failing ? "dead" : "done", await database.StatusAsync(job));
+        Assert.Equal(failing ? MaxAttempts : 1, sender.Sends.Count);
+        Assert.Equal(failing ? 0L : 1L, await database.ScalarAsync<long>(
+            $"SELECT count(*) FROM email_recovery WHERE tenant_id = '{JobDatabase.TenantA}' AND id = '{recovery}' AND ready_sent_at IS NOT NULL"));
+
+        // The provider got the enrol link: the path really ran. What it received left the Deployment, so it isn't scanned.
         Assert.All(sender.Sends, s => Assert.Contains(Uri.EscapeDataString(token.Value), s.Message.Body, StringComparison.Ordinal));
         Assert.All(sender.Sends, s => Assert.Equal(providerSecret.Value, s.Secret));
     }

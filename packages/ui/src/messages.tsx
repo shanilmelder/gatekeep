@@ -354,6 +354,33 @@ export interface Messages {
    */
   recoveryLoginTitle: string;
   recoveryLoginBody: string;
+  /**
+   * Story 6.9b: "No codes? Recover by email" on Login's "Use a recovery code", shown only where the Tenant allows email recovery.
+   * It opens Forgot password with the email typed.
+   */
+  recoveryLoginByEmail: string;
+  /** Story 6.9b: the email recovery offer link's page: heading, body and "Start recovery". */
+  emailRecoveryOfferTitle: string;
+  emailRecoveryOfferBody: string;
+  emailRecoveryStart: string;
+  /** Story 6.9b: the answer to "Start recovery", which has no action. */
+  emailRecoveryWaitingTitle: string;
+  /** Story 6.9b: the cancel link's page: heading and "Cancel recovery". */
+  emailRecoveryCancelTitle: string;
+  emailRecoveryCancel: string;
+  /** Story 6.9b: the answer to "Cancel recovery", which has no action. */
+  emailRecoveryCancelledTitle: string;
+  /**
+   * Story 6.9b: the enrol link's page: heading, and the line shown in place of `passkeyOfferCreate` in a browser with no
+   * WebAuthn. A failed sheet shows `passkeyOfferFailed`.
+   */
+  emailRecoveryEnrolTitle: string;
+  emailRecoveryNoPasskeys: string;
+  /**
+   * Story 6.9b: after the new Passkey, under the fresh Recovery Codes (`recoveryCodesTitle` and the rest), followed by
+   * `passwordChangedClose`. There is no "Sign in": no sign-in outlives the recovery's delay.
+   */
+  emailRecoveryDone: string;
   /** The logout confirmation (Story 4.13): heading and body (placeholder {tenant}), "Stay signed in" and "Log out". */
   logoutTitle: string;
   logoutBody: string;
@@ -1672,6 +1699,17 @@ export const defaultMessages: Readonly<Messages> = Object.freeze({
   loginRecoveryCode: 'Use a recovery code',
   recoveryLoginTitle: 'Use a recovery code',
   recoveryLoginBody: 'Enter your email and one of the recovery codes you saved.',
+  recoveryLoginByEmail: 'No codes? Recover by email',
+  emailRecoveryOfferTitle: 'Recover your account',
+  emailRecoveryOfferBody: "We'll email you a link to set up a new passkey in 24 hours. If this wasn't you, ignore this email.",
+  emailRecoveryStart: 'Start recovery',
+  emailRecoveryWaitingTitle: 'Your recovery starts in 24 hours.',
+  emailRecoveryCancelTitle: 'Cancel recovery?',
+  emailRecoveryCancel: 'Cancel recovery',
+  emailRecoveryCancelledTitle: "Recovery cancelled. Your account hasn't changed.",
+  emailRecoveryEnrolTitle: 'Set up a new passkey',
+  emailRecoveryNoPasskeys: "This browser can't create passkeys. Open this link in a browser that can.",
+  emailRecoveryDone: 'Passkey created. Sign in with it now.',
   logoutTitle: 'Log out of {tenant}?',
   logoutBody: "You'll be signed out of all {tenant} apps on this browser.",
   logoutStay: 'Stay signed in',

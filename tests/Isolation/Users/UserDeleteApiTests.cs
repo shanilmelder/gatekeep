@@ -40,9 +40,9 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     private const string Purge = "identity.user.purge";
 
     /// <summary>The User's rows as <see cref="CountsAsync"/> counts them, once <see cref="SeedEverythingAsync"/> has run.</summary>
-    private const string Everything = "2/1/1/5/1/1/1/1/8/1/1/1";
+    private const string Everything = "2/1/1/5/2/1/1/1/8/1/1/1/1";
 
-    private const string Nothing = "0/0/0/0/0/0/0/0/0/0/0/0";
+    private const string Nothing = "0/0/0/0/0/0/0/0/0/0/0/0/0";
 
     private static readonly string[] Stages = ["identity.user.purge"];
 
@@ -610,12 +610,13 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
     /// A row of the User in each of the purge's 9 tables: a Session with a Token Family holding a refresh token, an access
     /// token with no family found only by its <c>usr_</c> subject, three sign-in transactions (one whose sign-up made it, one
     /// that authenticated its Session, and one whose identifier is its email in upper case), a password, its history,
-    /// a link and (Story 6.1) a Passkey, whose user reference is RESTRICT, so the User's row goes only once it is gone. Each transaction carries the User's ID in its parameters, so it can be counted once the User is gone.
+    /// a link, (Story 6.9b) an email recovery with its cancel link, and (Story 6.1) a Passkey, whose user reference is RESTRICT, so the User's row goes only once it is gone. Each transaction carries the User's ID in its parameters, so it can be counted once the User is gone.
     /// </summary>
     private static async Task SeedEverythingAsync(AdminHost host, Guid tenant, Guid user, Guid application)
     {
         var session = await InsertSessionAsync(host, tenant, user, application);
         var credential = Guid.CreateVersion7();
+        var recovery = Guid.CreateVersion7();
         await PostgresFixture.ExecuteAsync(
             host.Superuser,
             $"""
@@ -657,13 +658,18 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
             INSERT INTO one_time_token (tenant_id, id, user_id, credential_id, purpose, token_hash, expires_at)
             VALUES ('{tenant}', gen_random_uuid(), '{user}', '{credential}', 'password_reset', sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
                     now() + interval '30 minutes');
+            INSERT INTO email_recovery (tenant_id, id, user_id, created_at, ready_at)
+            VALUES ('{tenant}', '{recovery}', '{user}', now(), now() + interval '1 day');
+            INSERT INTO one_time_token (tenant_id, id, user_id, purpose, token_hash, email_recovery_id, expires_at)
+            VALUES ('{tenant}', gen_random_uuid(), '{user}', 'email_recovery_cancel', sha256(convert_to(gen_random_uuid()::text, 'UTF8')), '{recovery}',
+                    now() + interval '2 days');
             """);
     }
 
     /// <summary>
     /// The User's tokens (by family or subject), families, Sessions, sign-in transactions (by their seed mark), links,
     /// passwords, password history, Passkeys, (Story 6.2) Recovery Codes, (Story 6.5a) email codes, (Story 6.5b) authenticator
-    /// apps and its own row, counted, as <c>t/a/s/x/o/p/h/w/r/e/f/u</c>. From Story 6.5a one of the transactions holds the User for enrolment,
+    /// apps, (Story 6.9b) email recoveries and its own row, counted, as <c>t/a/s/x/o/p/h/w/r/e/f/m/u</c>. From Story 6.5a one of the transactions holds the User for enrolment,
     /// and from Story 6.7a another holds them only at an MFA challenge (<c>mfa_user_id</c>).
     /// </summary>
     private static Task<string> CountsAsync(AdminHost host, Guid tenant, Guid user) =>
@@ -683,6 +689,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT count(*) FROM recovery_code WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM email_code WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM totp_factor WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
+              (SELECT count(*) FROM email_recovery WHERE tenant_id = '{tenant}' AND user_id = '{user}'),
               (SELECT count(*) FROM "user" WHERE tenant_id = '{tenant}' AND id = '{user}'))
             """);
 
@@ -703,6 +710,7 @@ public sealed class UserDeleteApiTests(PostgresFixture postgres)
               (SELECT string_agg(to_jsonb(r)::text, ',' ORDER BY r.id) FROM recovery_code r WHERE r.tenant_id = '{tenant}' AND r.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(e)::text, ',' ORDER BY e.id) FROM email_code e WHERE e.tenant_id = '{tenant}' AND e.user_id = '{user}'),
               (SELECT string_agg(to_jsonb(f)::text, ',' ORDER BY f.id) FROM totp_factor f WHERE f.tenant_id = '{tenant}' AND f.user_id = '{user}'),
+              (SELECT string_agg(to_jsonb(m)::text, ',' ORDER BY m.id) FROM email_recovery m WHERE m.tenant_id = '{tenant}' AND m.user_id = '{user}'),
               (SELECT to_jsonb(u)::text FROM "user" u WHERE u.tenant_id = '{tenant}' AND u.id = '{user}'))
             """);
 

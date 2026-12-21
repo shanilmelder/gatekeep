@@ -205,7 +205,8 @@ public static class AuthenticationContract
     /// Password reset through Hosted Login (Story 4.11) over the Kernel audit port. <paramref name="time"/> sets every
     /// expiry. The reset email and security notice are enqueued through <paramref name="enqueuer"/>, the host's, whose
     /// custody encrypts the link; an unknown address's request has it encrypt a discarded one. Every hash passes
-    /// <paramref name="gate"/>, the gate sign-up and sign-in share. Access ends through Sessions' own <c>ISessions</c>.
+    /// <paramref name="gate"/>, the gate sign-up and sign-in share. Access ends through Sessions' own <c>ISessions</c>. From
+    /// Story 6.9b, a Passkey-only User whose Tenant allows email recovery is sent its offer instead, through the same enqueuer.
     /// </summary>
     public static IPasswordReset CreatePasswordReset(IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IPasswordHashGate gate) =>
         new PasswordResetService(
@@ -215,7 +216,48 @@ public static class AuthenticationContract
             IdentityContract.CreateIdentity(audit, time),
             DirectoryContract.CreateDirectory(audit, time),
             enqueuer,
-            gate ?? throw new ArgumentNullException(nameof(gate)));
+            gate ?? throw new ArgumentNullException(nameof(gate)),
+            IdentityContract.CreateEmailRecoveries(time),
+            TenancyContract.CreateTenants(audit));
+
+    /// <summary>
+    /// A Passkey-only User's recovery by email (Story 6.9b, FR-27) over the Kernel audit port: its links and row kept by
+    /// Identity, every expiry by <paramref name="time"/>, the notices and the delayed ready job, which carries the enrol email,
+    /// enqueued through <paramref name="enqueuer"/>, the host's, whose custody encrypts each link; the new Passkey verified by
+    /// <paramref name="verifier"/>, the host's stateless WebAuthn adapter; access ended through Sessions' own <c>ISessions</c>;
+    /// and the fresh Recovery Codes HMAC'd through <paramref name="custody"/>, the host's. With no custody, completing a
+    /// recovery throws <see cref="KeyCustodyException"/> and nothing is kept. No Session is ever started.
+    /// </summary>
+    public static IEmailRecovery CreateEmailRecovery(
+        IAuditAppender audit, TimeProvider time, IJobEnqueuer enqueuer, IWebAuthnVerifier verifier, IKeyCustody? custody) =>
+        new EmailRecoveryService(
+            audit ?? throw new ArgumentNullException(nameof(audit)),
+            time ?? throw new ArgumentNullException(nameof(time)),
+            SessionsContract.CreateSessions(audit, time),
+            IdentityContract.CreateEmailRecoveries(time),
+            IdentityContract.CreatePasskeys(audit),
+            IdentityContract.CreateRecoveryCodes(audit, custody),
+            TenancyContract.CreateTenants(audit),
+            verifier ?? throw new ArgumentNullException(nameof(verifier)),
+            enqueuer ?? throw new ArgumentNullException(nameof(enqueuer)));
+
+    /// <summary>
+    /// The email recovery ready job's run (Story 6.9b), as <c>gk_worker</c> in the job's Tenant scope: the recovery
+    /// <paramref name="recoveryId"/> locked and read again, and only a pending, due one whose User may still recover, in a Tenant
+    /// still allowing it, marked ready: <see cref="EmailRecoveryReadyStatus.Sent"/>, and the caller then sends the enrol email the
+    /// job carries, in the same transaction. Any other pending one ends with nothing sent, and anything else is left alone, so a
+    /// second run does nothing. It writes no audit event.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The context has no Tenant, or the recovery isn't due yet by <paramref name="time"/>.</exception>
+    public static Task<EmailRecoveryReadyStatus> RunEmailRecoveryReadyAsync(
+        CommandContext context, Guid recoveryId, IAuditAppender audit, TimeProvider time, CancellationToken cancellationToken) =>
+        EmailRecoveryService.ReadyAsync(
+            context,
+            recoveryId,
+            IdentityContract.CreateEmailRecoveries(time ?? throw new ArgumentNullException(nameof(time))),
+            TenancyContract.CreateTenants(audit ?? throw new ArgumentNullException(nameof(audit))),
+            time,
+            cancellationToken);
 
     /// <summary>
     /// Hosted Login's Passkey offer after a sign-up's verified email (Story 6.1) over the Kernel audit port. Ceremonies are
