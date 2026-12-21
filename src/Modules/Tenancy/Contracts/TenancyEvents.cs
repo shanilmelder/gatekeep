@@ -78,22 +78,23 @@ public static class TenancyEvents
         AuditOutcome.Success);
 
     /// <summary>
-    /// Written on the Tenant's own chain when a Tenant Owner changes its MFA policy or allowed Factors other than lowering
-    /// Always to Never (Story 6.4), in the transaction that writes them. A save that changes nothing writes none. The
-    /// Actor is the Admin; the target the Tenant.
+    /// Written on the Tenant's own chain when a Tenant Owner changes its MFA policy, allowed Factors (Story 6.4) or email
+    /// recovery switch (Story 6.9a) other than by lowering, in the transaction that writes them. A save that changes nothing
+    /// writes none. The Actor is the Admin; the target the Tenant.
     /// </summary>
     public static readonly AuditEventDefinition MfaPolicyUpdated = new(
         new AuditTypeCode("tenancy.tenant.mfa_policy_updated"),
-        "A Tenant Owner raised a Tenant's MFA policy or changed its allowed Factors, other than lowering Always to Never. Records no value.",
+        "A Tenant Owner raised a Tenant's MFA policy or changed its allowed Factors or email recovery, without lowering it. Records no value.",
         AuditOutcome.Success);
 
     /// <summary>
-    /// Written on the Tenant's own chain when a Tenant Owner lowers its MFA policy from Always to Never (Story 6.4), after a
-    /// fresh WebAuthn assertion, in the transaction that writes it, whatever happens to the Factors with it. The Actor is
-    /// the Admin; the target the Tenant. Story 11.1 raises its Security Alert from it.
+    /// Written on the Tenant's own chain when a Tenant Owner lowers its MFA policy from Always to Never (Story 6.4), or makes
+    /// email recovery effective, allowing it under Never or moving to Never with it allowed (Story 6.9a), after a fresh
+    /// WebAuthn assertion, in the transaction that writes it, whatever happens to the Factors with it. The Actor is the
+    /// Admin; the target the Tenant. Story 11.1 raises its Security Alert from it.
     /// </summary>
     public static readonly AuditEventDefinition MfaPolicyLowered = new(
         new AuditTypeCode("tenancy.tenant.mfa_policy_lowered"),
-        "A Tenant Owner lowered a Tenant's MFA policy from Always to Never after a fresh WebAuthn assertion. Records no value.",
+        "A Tenant Owner lowered a Tenant's MFA policy to Never or allowed email recovery under Never, after a fresh WebAuthn assertion. Records no value.",
         AuditOutcome.Success);
 }

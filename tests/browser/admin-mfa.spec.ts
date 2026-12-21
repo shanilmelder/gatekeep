@@ -36,7 +36,12 @@ type Policy = 'never' | 'always';
 interface Settings {
   policy: Policy;
   factors: { totp: boolean; securityKey: boolean };
+  /** Story 6.9a: stored under Always too, where it counts for nothing. */
+  emailRecovery: boolean;
 }
+
+/** Whether email recovery counts: only under Never. */
+const recoveryCounts = (settings: Settings) => settings.policy === 'never' && settings.emailRecovery;
 
 const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const problem = (route: Route, status: number, code: string) =>
@@ -64,7 +69,7 @@ async function answerApi(page: Page, baseURL: string, initial: Partial<State> = 
   const requests: Request[] = [];
   const state: State = {
     capabilities: TENANT_OWNER,
-    settings: { policy: 'never', factors: { totp: true, securityKey: true } },
+    settings: { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: false },
     grant: false,
     readAnswer: null,
     completeAnswer: null,
@@ -96,8 +101,11 @@ async function answerApi(page: Page, baseURL: string, initial: Partial<State> = 
       if (pathname === LABEL && method === 'GET') return json(route, 200, { label: 'dev', status: 'active' });
       if (pathname === MFA && method === 'GET') return state.readAnswer ? state.readAnswer(route) : json(route, 200, state.settings);
       if (pathname === MFA && method === 'PUT') {
-        const sent = request.postDataJSON() as Settings;
-        if (state.settings.policy === 'always' && sent.policy === 'never') {
+        const body = request.postDataJSON() as Omit<Settings, 'emailRecovery'> & { emailRecovery?: boolean };
+        // Left out, email recovery keeps its stored value.
+        const sent: Settings = { ...body, emailRecovery: body.emailRecovery ?? state.settings.emailRecovery };
+        const lowers = (state.settings.policy === 'always' && sent.policy === 'never') || (!recoveryCounts(state.settings) && recoveryCounts(sent));
+        if (lowers) {
           if (!state.grant) return problem(route, 403, 'fresh_assertion_required');
           state.grant = false;
         }
@@ -177,6 +185,8 @@ const policy = (page: Page, name: 'Never' | 'Always') => page.getByRole('radiogr
 const totp = (page: Page) => page.getByTestId('mfa-totp');
 const securityKey = (page: Page) => page.getByTestId('mfa-security-key');
 const save = (page: Page) => page.getByTestId('mfa-save');
+const emailRecovery = (page: Page) => page.getByTestId('mfa-email-recovery');
+const recoveryDialog = (page: Page) => page.getByRole('dialog', { name: 'Allow email recovery?' });
 const lowerDialog = (page: Page) => page.getByRole('dialog', { name: 'Stop requiring MFA?' });
 const confirmLower = (page: Page) => lowerDialog(page).getByRole('button', { name: 'Stop requiring MFA' });
 const puts = (api: { requests: Request[] }) => api.requests.filter((r) => r.method() === 'PUT' && new URL(r.url()).pathname === MFA);
@@ -199,7 +209,11 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(policy(page, 'Never')).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByRole('group', { name: 'Authenticator app (TOTP)' })).toContainText('Any RFC 6238 app');
       await expect(page.getByRole('group', { name: 'Security keys (WebAuthn)' })).toContainText('Roaming FIDO2 keys');
-      await expect(page.getByRole('switch')).toHaveCount(2);
+      await expect(page.getByRole('switch')).toHaveCount(3);
+      await expect(page.getByRole('group', { name: 'Email recovery for Passkey-only Users' })).toContainText(
+        'Users with only a Passkey can recover by email after a 24-hour delay.',
+      );
+      await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'false');
       await expect(totp(page)).toHaveAttribute('aria-checked', 'true');
       await expect(securityKey(page)).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByTestId('mfa-page')).not.toContainText(/%|adaptive|override|step-up|remember browser/i);
@@ -208,7 +222,7 @@ for (const scheme of ['light', 'dark'] as const) {
     });
 
     test('the lowering modal names the action and the Tenant', async ({ page, baseURL }) => {
-      await answerApi(page, baseURL!, { settings: { policy: 'always', factors: { totp: true, securityKey: true } } });
+      await answerApi(page, baseURL!, { settings: { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false } });
 
       await page.goto(PAGE);
       await policy(page, 'Never').click();
@@ -232,7 +246,7 @@ test.describe('saving', () => {
     await expect(toast(page)).toHaveText('Changes saved');
     await expect(policy(page, 'Always')).toHaveAttribute('aria-checked', 'true');
     const sent = puts(api);
-    expect(sent.map((r) => r.postDataJSON())).toEqual([{ policy: 'always', factors: { totp: true, securityKey: true } }]);
+    expect(sent.map((r) => r.postDataJSON())).toEqual([{ policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false }]);
     expect(await sent[0]!.headerValue('x-gatekeep-csrf')).toBe(CSRF);
     expect(await sent[0]!.headerValue('x-gatekeep-tenant')).toBe(TENANT);
     await expect(lowerDialog(page)).toHaveCount(0);
@@ -240,7 +254,7 @@ test.describe('saving', () => {
   });
 
   test('a Factor toggled off saves with only that Factor changed', async ({ page, baseURL }) => {
-    const api = await answerApi(page, baseURL!, { settings: { policy: 'always', factors: { totp: true, securityKey: true } } });
+    const api = await answerApi(page, baseURL!, { settings: { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false } });
 
     await page.goto(PAGE);
     await totp(page).click();
@@ -248,7 +262,7 @@ test.describe('saving', () => {
 
     await expect(toast(page)).toHaveText('Changes saved');
     await expect(totp(page)).toHaveAttribute('aria-checked', 'false');
-    expect(puts(api).map((r) => r.postDataJSON())).toEqual([{ policy: 'always', factors: { totp: false, securityKey: true } }]);
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([{ policy: 'always', factors: { totp: false, securityKey: true }, emailRecovery: false }]);
     expect(api.count(`POST ${BEGIN}`)).toBe(0);
   });
 
@@ -268,7 +282,7 @@ test.describe('saving', () => {
 });
 
 test.describe('lowering', () => {
-  const ALWAYS: Settings = { policy: 'always', factors: { totp: true, securityKey: true } };
+  const ALWAYS: Settings = { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false };
 
   test('confirmed: the modal confirms inside itself on the Tenant begin, then saves Never once with "Changes saved"', async ({ page, baseURL }) => {
     await authenticator(page, new URL(baseURL!).hostname);
@@ -291,8 +305,8 @@ test.describe('lowering', () => {
     await expect(policy(page, 'Never')).toHaveAttribute('aria-checked', 'true');
     // Sent twice: refused for want of a grant, then with it.
     expect(puts(api).map((r) => r.postDataJSON())).toEqual([
-      { policy: 'never', factors: { totp: true, securityKey: true } },
-      { policy: 'never', factors: { totp: true, securityKey: true } },
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: false },
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: false },
     ]);
     const begin = api.requests.find((r) => new URL(r.url()).pathname === BEGIN)!;
     expect(begin.postDataJSON()).toEqual({ action: ACTION, target: null });
@@ -347,6 +361,193 @@ test.describe('lowering', () => {
   });
 });
 
+test.describe('email recovery', () => {
+  const NEVER_ON: Settings = { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: true };
+  const ALWAYS_ON: Settings = { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: true };
+
+  test('the switch shows under Never only: hidden under Always, and shown again once Never is chosen', async ({ page, baseURL }) => {
+    await answerApi(page, baseURL!, { settings: ALWAYS_ON });
+
+    await page.goto(PAGE);
+    await expect(policy(page, 'Always')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('mfa-settings')).toBeVisible();
+    await expect(emailRecovery(page)).toHaveCount(0);
+    await expect(page.getByRole('switch')).toHaveCount(2);
+
+    // The stored value is kept while it is hidden.
+    await policy(page, 'Never').click();
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+    await policy(page, 'Always').click();
+    await expect(emailRecovery(page)).toHaveCount(0);
+  });
+
+  test('allowing it under Never opens the modal and confirms inside it: refused for want of a grant, then saved with "Changes saved"', async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await emailRecovery(page).click();
+    await save(page).click();
+
+    await expect(recoveryDialog(page)).toBeVisible();
+    await expect(recoveryDialog(page)).toContainText(
+      'Users of Alpha with only a Passkey will be able to recover by email after a 24-hour delay.',
+    );
+    await expect(lowerDialog(page)).toHaveCount(0);
+    expect(puts(api)).toHaveLength(0);
+    await recoveryDialog(page).getByRole('button', { name: 'Allow email recovery' }).click();
+
+    await expect(toast(page)).toHaveText('Changes saved');
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: true },
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: true },
+    ]);
+    const begin = api.requests.find((r) => new URL(r.url()).pathname === BEGIN)!;
+    expect(begin.postDataJSON()).toEqual({ action: ACTION, target: null });
+    expect(api.state.settings.emailRecovery).toBe(true);
+  });
+
+  test('cancelled at the modal: nothing is sent and it stays off', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await emailRecovery(page).click();
+    await save(page).click();
+    await recoveryDialog(page).getByRole('button', { name: 'Cancel' }).click();
+
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    expect(puts(api)).toHaveLength(0);
+    expect(api.state.settings.emailRecovery).toBe(false);
+  });
+
+  test('turning it off is no lowering: one PUT, no modal, no confirmation', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!, { settings: NEVER_ON });
+
+    await page.goto(PAGE);
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+    await emailRecovery(page).click();
+    await save(page).click();
+
+    await expect(toast(page)).toHaveText('Changes saved');
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: false },
+    ]);
+    expect(api.count(`POST ${BEGIN}`)).toBe(0);
+  });
+
+  test('under Always a Factor change keeps the stored value, with no modal', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!, { settings: ALWAYS_ON });
+
+    await page.goto(PAGE);
+    await totp(page).click();
+    await save(page).click();
+
+    await expect(toast(page)).toHaveText('Changes saved');
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([
+      { policy: 'always', factors: { totp: false, securityKey: true }, emailRecovery: true },
+    ]);
+    expect(api.count(`POST ${BEGIN}`)).toBe(0);
+  });
+
+  test('Always to Never with it stored on is a lowering: the Stop requiring MFA modal says it, confirms, and saves it on', async ({ page, baseURL }) => {
+    await authenticator(page, new URL(baseURL!).hostname);
+    const api = await answerApi(page, baseURL!, { settings: ALWAYS_ON });
+
+    await page.goto(PAGE);
+    await policy(page, 'Never').click();
+    await save(page).click();
+
+    await expect(lowerDialog(page)).toBeVisible();
+    await expect(lowerDialog(page)).toContainText('Email recovery for Passkey-only Users will also be on.');
+    expect(puts(api)).toHaveLength(0);
+    await confirmLower(page).click();
+
+    await expect(toast(page)).toHaveText('Changes saved');
+    await expect(lowerDialog(page)).toHaveCount(0);
+    await expect(policy(page, 'Never')).toHaveAttribute('aria-checked', 'true');
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+    // Sent twice: refused for want of a grant, then with it.
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: true },
+      { policy: 'never', factors: { totp: true, securityKey: true }, emailRecovery: true },
+    ]);
+    expect(api.state.settings).toEqual(NEVER_ON);
+  });
+
+  test('stored off, Always to Never says nothing of email recovery', async ({ page, baseURL }) => {
+    await answerApi(page, baseURL!, { settings: { ...ALWAYS_ON, emailRecovery: false } });
+
+    await page.goto(PAGE);
+    await policy(page, 'Never').click();
+    await save(page).click();
+
+    await expect(lowerDialog(page)).toBeVisible();
+    await expect(lowerDialog(page)).not.toContainText('Email recovery');
+  });
+
+  test('switched on under Never and then hidden by choosing Always: the save sends the stored value, with no modal', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await emailRecovery(page).click();
+    await policy(page, 'Always').click();
+    await save(page).click();
+
+    await expect(toast(page)).toHaveText('Changes saved');
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    expect(puts(api).map((r) => r.postDataJSON())).toEqual([
+      { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false },
+    ]);
+    expect(api.count(`POST ${BEGIN}`)).toBe(0);
+    expect(api.state.settings.emailRecovery).toBe(false);
+  });
+
+  test('Always made elsewhere before allowing it: the settings are read again and shown, nothing is sent', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await expect(policy(page, 'Never')).toHaveAttribute('aria-checked', 'true');
+    await emailRecovery(page).click();
+    // Another Owner raised it to Always since this page read it.
+    api.state.settings = { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false };
+    await save(page).click();
+
+    await expect(policy(page, 'Always')).toHaveAttribute('aria-checked', 'true');
+    await expect(emailRecovery(page)).toHaveCount(0);
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    await expect(lowerDialog(page)).toHaveCount(0);
+    expect(api.count(`GET ${MFA}`)).toBe(2);
+    expect(puts(api)).toHaveLength(0);
+    expect(api.state.settings.policy).toBe('always');
+  });
+
+  test('allowed elsewhere under Never since the read: the save opens no modal and sends nothing more', async ({ page, baseURL }) => {
+    const api = await answerApi(page, baseURL!);
+
+    await page.goto(PAGE);
+    await emailRecovery(page).click();
+    api.state.settings = NEVER_ON;
+    await save(page).click();
+
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+    await expect(recoveryDialog(page)).toHaveCount(0);
+    expect(api.count(`GET ${MFA}`)).toBe(2);
+    expect(puts(api)).toHaveLength(0);
+  });
+
+  test('an Editor sees the switch read-only', async ({ page, baseURL }) => {
+    await answerApi(page, baseURL!, { capabilities: TENANT_EDITOR, settings: NEVER_ON });
+
+    await page.goto(PAGE);
+
+    await expect(emailRecovery(page)).toBeDisabled();
+    await expect(emailRecovery(page)).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
 test.describe('review', () => {
   test('Always made elsewhere: the plain save is answered fresh_assertion_required, the settings are read again and the modal opens', async ({ page, baseURL }) => {
     await authenticator(page, new URL(baseURL!).hostname);
@@ -355,7 +556,7 @@ test.describe('review', () => {
     await expect(policy(page, 'Never')).toHaveAttribute('aria-checked', 'true');
 
     // Another Owner raised it to Always since this page read it.
-    api.state.settings = { policy: 'always', factors: { totp: true, securityKey: true } };
+    api.state.settings = { policy: 'always', factors: { totp: true, securityKey: true }, emailRecovery: false };
     await policy(page, 'Never').click();
     await save(page).click();
 

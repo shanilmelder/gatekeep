@@ -183,10 +183,12 @@ public interface ITenantSettingsManagement
         CommandContext tenantContext, Principal principal, TenantRoleGrant? grant, Guid tenantId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Sets the path Tenant's MFA policy and allowed Factors (Story 6.4), under the Tenant row's lock. Needs
-    /// <c>tenant.mfa_policy.manage</c>, decided again here, which no machine principal holds. An unchanged save writes
-    /// nothing and calls no gate. <c>WhenLoweringPolicy</c> is decided on the locked value: only Always to Never calls
-    /// <paramref name="requireFreshAssertion"/>, and false from it is <see cref="ConnectionStatus.FreshAssertionRequired"/>
+    /// Sets the path Tenant's MFA policy and allowed Factors (Story 6.4), and its email recovery switch (Story 6.9a), kept
+    /// as stored when the input leaves it out, under the Tenant row's lock. Needs <c>tenant.mfa_policy.manage</c>, decided
+    /// again here, which no machine principal holds. An unchanged save writes nothing and calls no gate.
+    /// <c>WhenLoweringPolicy</c> is decided on the locked value: only a lowering (Tenancy's <c>TenantMfaSettings.Lowers</c>:
+    /// Always to Never, or email recovery becoming effective) calls <paramref name="requireFreshAssertion"/>, and false
+    /// from it is <see cref="ConnectionStatus.FreshAssertionRequired"/>
     /// with nothing written. A policy that isn't <c>never</c> or <c>always</c> is <see cref="ConnectionStatus.Invalid"/>,
     /// before anything is locked. A change writes <c>tenancy.tenant.mfa_policy_lowered</c> or <c>_updated</c> with it. The
     /// caller commits only on <see cref="ConnectionStatus.Done"/>, and uses up an unused grant when
@@ -203,11 +205,18 @@ public interface ITenantSettingsManagement
         CancellationToken cancellationToken);
 }
 
-/// <summary>A Tenant's MFA settings as the Admin API shows them (Story 6.4): the policy, <c>never</c> or <c>always</c>, and each Factor's switch.</summary>
-public sealed record ManagedMfaSettings(string Policy, bool TotpAllowed, bool SecurityKeyAllowed);
+/// <summary>
+/// A Tenant's MFA settings as the Admin API shows them (Story 6.4): the policy, <c>never</c> or <c>always</c>, each Factor's
+/// switch, and whether email recovery is allowed as stored (Story 6.9a), which counts only under <c>never</c>.
+/// </summary>
+public sealed record ManagedMfaSettings(string Policy, bool TotpAllowed, bool SecurityKeyAllowed, bool EmailRecovery);
 
-/// <summary>An MFA settings save's input as the request gave it (Story 6.4): the policy's spelling, which the save checks, and each Factor's switch.</summary>
-public sealed record TenantMfaSaveInput(string Policy, bool TotpAllowed, bool SecurityKeyAllowed);
+/// <summary>
+/// An MFA settings save's input as the request gave it (Story 6.4): the policy's spelling, which the save checks, and each
+/// Factor's switch. From Story 6.9a, whether email recovery is allowed, or null when the request left it out, which keeps
+/// the stored value.
+/// </summary>
+public sealed record TenantMfaSaveInput(string Policy, bool TotpAllowed, bool SecurityKeyAllowed, bool? EmailRecovery = null);
 
 /// <summary>
 /// An MFA settings read or save (Story 6.4): its status, the settings as they now stand when <see cref="ConnectionStatus.Done"/>,

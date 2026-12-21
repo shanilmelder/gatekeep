@@ -550,8 +550,8 @@ internal static class CanaryFlows
             new DateOnly(2026, 12, 5)),
         new(
             new(SurfaceKind.Route, "/api/v1/tenants/{tenantId}/settings/mfa"),
-            "The read has no body and returns the MFA policy, never or always, and two Factor switches; the save takes those, writes "
-            + "them and one ID-only event only when they change. No credential, seed, code or assertion is held or returned, and "
+            "The read has no body and returns the MFA policy, never or always, two Factor switches and the email recovery switch "
+            + "(Story 6.9a); the save takes those, writes them and one ID-only event only when they change. No credential, seed, code or assertion is held or returned, and "
             + "refusals are logged by fixed code only.",
             "Story 6.4 build review",
             new DateOnly(2026, 12, 6)),

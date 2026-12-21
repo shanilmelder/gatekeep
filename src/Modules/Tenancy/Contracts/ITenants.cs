@@ -345,18 +345,20 @@ public interface ITenants
     Task<bool> SavePasskeyPromptOffAsync(CommandContext context, Guid tenantId, bool promptOff, Actor actor, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The Tenant's MFA policy and allowed Factors (Story 6.4): Never with both Factors allowed with no settings row yet,
-    /// and null when there is no such Tenant. It only reads, with no lock, in the Tenant's own context; read under the lock
+    /// The Tenant's MFA policy and allowed Factors (Story 6.4), and whether email recovery is allowed (Story 6.9a): Never
+    /// with both Factors allowed and email recovery not allowed with no settings row yet, and null when there is no such
+    /// Tenant. It only reads, with no lock, in the Tenant's own context; read under the lock
     /// <see cref="LockSettingsAsync"/> takes, it is the value a save then replaces.
     /// </summary>
     /// <exception cref="InvalidOperationException">The context isn't <paramref name="tenantId"/>'s.</exception>
     Task<TenantMfaSettings?> GetMfaSettingsAsync(CommandContext context, Guid tenantId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Sets an <c>active</c> Tenant's MFA policy and allowed Factors (Story 6.4), under the Tenant row's lock, which the
-    /// caller holds (<see cref="LockSettingsAsync"/>). When <paramref name="settings"/> differ from what is stored it writes
-    /// them and one event, the Actor <paramref name="actor"/> and the target the Tenant:
-    /// <see cref="TenancyEvents.MfaPolicyLowered"/> when the policy goes from Always to Never, else
+    /// Sets an <c>active</c> Tenant's MFA policy, allowed Factors (Story 6.4) and email recovery switch (Story 6.9a), under
+    /// the Tenant row's lock, which the caller holds (<see cref="LockSettingsAsync"/>). When <paramref name="settings"/>
+    /// differ from what is stored it writes them and one event, the Actor <paramref name="actor"/> and the target the Tenant:
+    /// <see cref="TenancyEvents.MfaPolicyLowered"/> when <see cref="TenantMfaSettings.Lowers"/> holds (the policy going
+    /// from Always to Never, or email recovery becoming effective), else
     /// <see cref="TenancyEvents.MfaPolicyUpdated"/>. When they don't it writes nothing. No other setting changes. Whether it
     /// wrote.
     /// </summary>
